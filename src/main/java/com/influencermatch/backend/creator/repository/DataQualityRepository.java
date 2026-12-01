@@ -34,6 +34,18 @@ public interface DataQualityRepository extends JpaRepository<PublicCreatorMetric
 
   Optional<PublicCreatorMetric> findFirstByCreatorIdOrderByCollectedAtDescIdDesc(UUID creatorId);
 
+  @Query(value = """
+      SELECT m.* FROM public_creator_metric m WHERE m.creator_id IN (:ids)
+      AND NOT EXISTS (SELECT 1 FROM public_creator_metric newer WHERE newer.creator_id=m.creator_id
+        AND (newer.collected_at > m.collected_at OR
+          (newer.collected_at=m.collected_at AND newer.id > m.id)))
+      """, nativeQuery = true)
+  java.util.List<PublicCreatorMetric> latestForCreators(@Param("ids") java.util.Collection<UUID> ids);
+
+  @Query(value = "SELECT c.id FROM public_creator_metric m JOIN creator c ON c.id=m.creator_id WHERE "
+      + CreatorDiscoveryEligibility.SQL + " AND c.id IN (:ids)", nativeQuery = true)
+  java.util.List<UUID> discoverableCreatorIds(@Param("ids") java.util.Collection<UUID> ids);
+
   @Query("select m from PublicCreatorMetric m join fetch m.creator c where lower(c.userName) in :names and m.qualityReviewedAt is not null order by m.collectedAt desc, m.id desc")
   java.util.List<PublicCreatorMetric> reviewedByUserNames(@Param("names") java.util.Collection<String> names);
 }

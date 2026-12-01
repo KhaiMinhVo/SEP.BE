@@ -41,6 +41,20 @@ public class DataQualityController {
     return ApiResponse.ok(service.approve(id, request));
   }
 
+  @PostMapping("/audit-review/statuses")
+  public ApiResponse<java.util.List<QualityItem>> auditReviewStatuses(
+      @Valid @RequestBody @jakarta.validation.constraints.Size(min = 1, max = 200)
+      java.util.List<@jakarta.validation.constraints.NotNull UUID> creatorIds) {
+    return ApiResponse.ok(service.auditReviewStatuses(creatorIds));
+  }
+
+  @PutMapping("/creators/{creatorId}/audit-review")
+  @Operation(summary = "Save a human decision after content audit against the current metric snapshot")
+  public ApiResponse<QualityItem> reviewAuditedCreator(@PathVariable UUID creatorId,
+      @Valid @RequestBody AuditReviewRequest request) {
+    return ApiResponse.ok(service.reviewAuditedCreator(creatorId, request));
+  }
+
   @PutMapping("/{id}/reject")
   @Operation(summary = "Reject or reclassify a pending metric snapshot", description = "id is metricId. Requires a reason. Allowed types: BRAND, REJECTED, KOC, KOL. Records decision in audit log.")
   public ApiResponse<QualityItem> reject(@PathVariable UUID id, @Valid @RequestBody(required = false) RejectRequest request) {

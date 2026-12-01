@@ -31,6 +31,7 @@ public class DataQualityService {
   private final AuditService audit;
   private final Validator validator;
   private final com.influencermatch.backend.taxonomy.repository.NicheRepository niches;
+  private final com.influencermatch.backend.audit.repository.AuditLogRepository auditLogs;
 
   private boolean needsReview(PublicCreatorMetric metric) {
     String niche = metric.getNiche();
@@ -146,5 +147,83 @@ public class DataQualityService {
         c.getProfileUrl(), metric.getNiche(), metric.getContentSummary(), metric.getDataConfidence(),
         metric.getCollectedAt(), metric.getQualityReviewedBy() == null ? null : metric.getQualityReviewedBy().getId(),
         metric.getQualityReviewedAt(), metric.getCreatorType());
+  }
+
+  @Transactional(readOnly = true)
+  public List<QualityItem> auditReviewStatuses(List<UUID> creatorIds) {
+    Permissions.require(Permission.REVIEW_CREATOR_CLASSIFICATION);
+    if (creatorIds.isEmpty() || creatorIds.size() > 200) throw new BadRequestException("Chọn từ 1 đến 200 hồ sơ");
+    var latest = metrics.latestForCreators(creatorIds);
+    var visible = new java.util.HashSet<>(metrics.discoverableCreatorIds(creatorIds));
+    var decisions = new java.util.HashMap<UUID, AuditDecision>();
+    if (!latest.isEmpty()) for (var log : auditLogs.qualityDecisions(latest.stream().map(PublicCreatorMetric::getId).toList())) {
+      var old = log.getOldValue();
+      var after = log.getNewValue();
+      if (old == null) continue;
+      var profile = old.has("profile") ? old.path("profile") : old;
+      decisions.putIfAbsent(log.getEntityId(), new AuditDecision(log.getAction(), log.getDescription(), log.getUserId(), log.getCreatedAt(),
+          profile.path("creatorType").asText(), profile.path("niche").asText(),
+          old.path("discoveryEligible").isBoolean() ? old.path("discoveryEligible").asBoolean() : null,
+          after != null && after.path("discoveryEligible").isBoolean() ? after.path("discoveryEligible").asBoolean() : null));
+    }
+    return latest.stream().map(metric -> withImpact(metric, visible.contains(metric.getCreator().getId()), decisions.get(metric.getId()))).toList();
+  }
+
+  @Transactional
+  public QualityItem reviewAuditedCreator(UUID creatorId, AuditReviewRequest request) {
+    Permissions.require(Permission.REVIEW_CREATOR_CLASSIFICATION);
+    var violations = validator.validate(request);
+    if (!violations.isEmpty()) throw new ConstraintViolationException(violations);
+    boolean keep = "KEEP".equals(request.action());
+    if (keep != List.of("KOC", "KOL").contains(request.creatorType()))
+      throw new BadRequestException("Loại hồ sơ không phù hợp với quyết định");
+    creators.findLockedById(creatorId).orElseThrow(() -> new NotFoundException("Creator not found"));
+    PublicCreatorMetric metric = metrics.findFirstByCreatorIdOrderByCollectedAtDescIdDesc(creatorId)
+        .orElseThrow(() -> new NotFoundException("Metric not found"));
+    metric = metrics.findLocked(metric.getId()).orElseThrow(() -> new NotFoundException("Metric not found"));
+    em.refresh(metric);
+    if (!metric.getId().equals(request.expectedMetricId()) || !request.expectedCollectedAt().equals(metric.getCollectedAt())
+        || metric.getQualityReviewedAt() != null)
+      throw new ConflictException(ErrorCode.DATA_QUALITY_REVIEW_CONFLICT,
+          "Hồ sơ đã có dữ liệu mới hoặc đã được duyệt. Vui lòng tải lại trạng thái.");
+    QualityItem before = item(metric);
+    boolean beforeEligible = metrics.discoverableCreatorIds(List.of(creatorId)).contains(creatorId);
+    String approvedNiche = null;
+    String approvedCategory = null;
+    if (keep) {
+      if (request.niche() == null || request.niche().isBlank()) throw new BadRequestException("Chọn ngành hàng trước khi giữ hồ sơ");
+      List<String> names = new ArrayList<>();
+      for (String part : request.niche().split(",")) {
+        var niche = niches.findByNameIgnoreCaseAndActiveTrue(part.trim())
+            .orElseThrow(() -> new BadRequestException("Ngành hàng không thuộc danh mục đang bật"));
+        if (!names.contains(niche.getName())) names.add(niche.getName());
+      }
+      approvedNiche = String.join(", ", names);
+      approvedCategory = com.influencermatch.backend.discovery.service.CreatorDiscoveryContract
+          .classify(names.get(0), approvedNiche).category();
+    }
+    metric.setCreatorType(request.creatorType());
+    if (keep) { metric.setNiche(approvedNiche); metric.setCategory(approvedCategory); }
+    metric.setQualityReviewedBy(Permissions.actor());
+    metric.setQualityReviewedAt(LocalDateTime.now());
+    metrics.flush();
+    QualityItem after = item(metric);
+    boolean afterEligible = metrics.discoverableCreatorIds(List.of(creatorId)).contains(creatorId);
+    audit.record(keep ? "KEEP_AUDITED_CREATOR" : "EXCLUDE_AUDITED_CREATOR", "PublicCreatorMetric",
+        metric.getId(), new AuditReviewSnapshot(before, beforeEligible), new AuditReviewSnapshot(after, afterEligible), request.reason().trim());
+    return withImpact(metric, afterEligible, new AuditDecision(keep ? "KEEP_AUDITED_CREATOR" : "EXCLUDE_AUDITED_CREATOR",
+        request.reason().trim(), Permissions.actor().getId(), metric.getQualityReviewedAt(), before.creatorType(), before.niche(), beforeEligible, afterEligible));
+  }
+
+  private QualityItem withImpact(PublicCreatorMetric metric, boolean eligible, AuditDecision decision) {
+    QualityItem value = item(metric);
+    String reason = eligible ? "Đủ điều kiện trong nguồn tìm kiếm nhà sáng tạo"
+        : metric.getCreator().isDiscoveryHidden() ? "Hồ sơ đang được ẩn khỏi tìm kiếm"
+        : !List.of("KOC", "KOL").contains(metric.getCreatorType() == null ? "" : metric.getCreatorType()) ? "Đã loại khỏi nhóm nhà sáng tạo"
+        : metric.getFreshnessStatus() == null || !List.of("FRESH", "STALE").contains(metric.getFreshnessStatus().name()) ? "Dữ liệu đã cũ, cần thu thập bổ sung"
+        : "Chưa đủ độ tin cậy hoặc chưa xác định ngành hàng";
+    return new QualityItem(value.metricId(), value.creatorId(), value.platform(), value.userName(), value.displayName(), value.profileUrl(),
+        value.niche(), value.contentSummary(), value.dataConfidence(), value.collectedAt(), value.qualityReviewedBy(), value.qualityReviewedAt(),
+        value.creatorType(), new AuditImpact(eligible, reason, decision));
   }
 }

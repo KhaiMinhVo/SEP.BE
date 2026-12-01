@@ -5,6 +5,7 @@ import static org.mockito.Mockito.*;
 import com.influencermatch.backend.audit.service.AuditService;
 import com.influencermatch.backend.creator.dto.DataQualityDtos.ApproveRequest;
 import com.influencermatch.backend.creator.dto.DataQualityDtos.RejectRequest;
+import com.influencermatch.backend.creator.dto.DataQualityDtos.AuditReviewRequest;
 import com.influencermatch.backend.creator.model.*;
 import com.influencermatch.backend.creator.repository.*;
 import com.influencermatch.backend.creator.service.DataQualityService;
@@ -30,7 +31,8 @@ class DataQualityServiceTest {
   final AuditService audit=mock(AuditService.class);
   final ValidatorFactory factory=Validation.buildDefaultValidatorFactory();
   final com.influencermatch.backend.taxonomy.repository.NicheRepository niches=mock(com.influencermatch.backend.taxonomy.repository.NicheRepository.class);
-  final DataQualityService service=new DataQualityService(metrics,creators,em,audit,factory.getValidator(),niches);
+  final com.influencermatch.backend.audit.repository.AuditLogRepository auditLogs=mock(com.influencermatch.backend.audit.repository.AuditLogRepository.class);
+  final DataQualityService service=new DataQualityService(metrics,creators,em,audit,factory.getValidator(),niches,auditLogs);
   final com.influencermatch.backend.user.model.User reviewer=TestActors.user(Role.DATA_MANAGER);
   @BeforeEach void login(){
     TestActors.authenticate(reviewer);
@@ -136,5 +138,64 @@ class DataQualityServiceTest {
     assertThatThrownBy(()->service.approve(m.getId(),new ApproveRequest("Invented category"))).isInstanceOf(BadRequestException.class);
     assertThat(m.getQualityReviewedAt()).isNull();
     verify(metrics,never()).flush();verifyNoInteractions(audit);
+  }
+
+  @Test void auditReviewCanKeepHighConfidenceCreatorsOutsidePendingQueue(){
+    var m=pending();m.setDataConfidence(new BigDecimal("0.95"));
+    var result=service.reviewAuditedCreator(m.getCreator().getId(), new AuditReviewRequest(
+        m.getId(),m.getCollectedAt(),"KEEP","Verified original posts","KOL","Beauty"));
+    assertThat(result.creatorType()).isEqualTo("KOL");
+    assertThat(result.niche()).isEqualTo("Beauty");
+    assertThat(result.dataConfidence()).isEqualByComparingTo("0.95");
+    assertThat(result.collectedAt()).isEqualTo(m.getCollectedAt());
+    assertThat(result.qualityReviewedBy()).isEqualTo(reviewer.getId());
+    verify(audit).record(eq("KEEP_AUDITED_CREATOR"),eq("PublicCreatorMetric"),eq(m.getId()),any(),any(),eq("Verified original posts"));
+  }
+
+  @Test void auditExclusionPersistsNonCreatorTypeWithoutDeletingEvidence(){
+    var m=pending();
+    var result=service.reviewAuditedCreator(m.getCreator().getId(), new AuditReviewRequest(
+        m.getId(),m.getCollectedAt(),"EXCLUDE","Store catalogue confirmed","BRAND",null));
+    assertThat(result.creatorType()).isEqualTo("BRAND");
+    assertThat(result.niche()).isEqualTo("Old");
+    assertThat(result.dataConfidence()).isEqualByComparingTo("0.65");
+    assertThat(result.qualityReviewedAt()).isNotNull();
+    verify(audit).record(eq("EXCLUDE_AUDITED_CREATOR"),anyString(),eq(m.getId()),any(),any(),eq("Store catalogue confirmed"));
+  }
+
+  @ParameterizedTest @ValueSource(strings={"newSnapshot","updatedInPlace","alreadyReviewed"})
+  void auditReviewRefusesStaleEvidenceOrExistingManagerDecisions(String conflict){
+    var m=pending();
+    var expectedId=m.getId();var expectedTime=m.getCollectedAt();
+    switch(conflict){
+      case "newSnapshot" -> expectedId=UUID.randomUUID();
+      case "updatedInPlace" -> expectedTime=expectedTime.minusSeconds(1);
+      case "alreadyReviewed" -> m.setQualityReviewedAt(LocalDateTime.now());
+    }
+    var request=new AuditReviewRequest(expectedId,expectedTime,"EXCLUDE","Reason","REJECTED",null);
+    assertThatThrownBy(()->service.reviewAuditedCreator(m.getCreator().getId(),request)).isInstanceOf(ConflictException.class);
+    assertThat(m.getCreatorType()).isEqualTo("KOC");
+    verify(metrics,never()).flush();verifyNoInteractions(audit);
+  }
+
+  @Test void auditReviewRejectsInvalidDecisionAndTaxonomyWithoutWriting(){
+    assertThatThrownBy(()->service.reviewAuditedCreator(UUID.randomUUID(),new AuditReviewRequest(
+        UUID.randomUUID(),LocalDateTime.now(),"KEEP","Reason","BRAND","Beauty"))).isInstanceOf(BadRequestException.class);
+    verifyNoInteractions(metrics,creators,em,audit);
+    var m=pending();
+    when(niches.findByNameIgnoreCaseAndActiveTrue("Inactive")).thenReturn(Optional.empty());
+    assertThatThrownBy(()->service.reviewAuditedCreator(m.getCreator().getId(),new AuditReviewRequest(
+        m.getId(),m.getCollectedAt(),"KEEP","Reason","KOC","Inactive"))).isInstanceOf(BadRequestException.class);
+    assertThat(m.getQualityReviewedAt()).isNull();
+    assertThat(m.getCreatorType()).isEqualTo("KOC");
+    verify(metrics,never()).flush();verifyNoInteractions(audit);
+  }
+
+  @Test void auditReviewAndStatusesRequireClassificationPermission(){
+    TestActors.authenticate(TestActors.user(Role.BRAND));
+    assertThatThrownBy(()->service.auditReviewStatuses(List.of(UUID.randomUUID()))).isInstanceOf(ForbiddenException.class);
+    assertThatThrownBy(()->service.reviewAuditedCreator(UUID.randomUUID(),new AuditReviewRequest(
+        UUID.randomUUID(),LocalDateTime.now(),"EXCLUDE","Reason","BRAND",null))).isInstanceOf(ForbiddenException.class);
+    verifyNoInteractions(metrics,creators,em,audit);
   }
 }

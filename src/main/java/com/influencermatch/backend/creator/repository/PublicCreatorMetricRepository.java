@@ -85,15 +85,8 @@ public interface PublicCreatorMetricRepository
                              '#[^[:space:]#]+', ' ', 'g')) @@ plainto_tsquery('simple', term))), 0.0) AS topicConsistency
               FROM post p WHERE p.creator_id = c.id
           ) post_evidence ON true
-          WHERE c.discovery_hidden = false
-            AND m.creator_type IN ('KOL', 'KOC') AND m.freshness_status IN ('FRESH', 'STALE')
-            AND (m.quality_reviewed_at IS NOT NULL OR (
-              (m.data_confidence IS NULL OR m.data_confidence >= :#{#filters.minimumDataConfidence})
-              AND ((NULLIF(BTRIM(m.niche), '') IS NOT NULL AND UPPER(BTRIM(m.niche)) <> 'UNKNOWN')
-                OR (NULLIF(BTRIM(m.category), '') IS NOT NULL AND UPPER(BTRIM(m.category)) NOT IN ('UNKNOWN', 'GENERAL')))))
-            AND m.id = (SELECT latest.id FROM public_creator_metric latest
-                        WHERE latest.creator_id = c.id
-                        ORDER BY latest.collected_at DESC, latest.id DESC LIMIT 1)
+          WHERE
+          """ + CreatorDiscoveryEligibility.SQL + """
             AND (:hasPlatforms = false OR c.platform IN (:platforms))
             AND (COALESCE(BTRIM(CAST(:#{#filters.platform} AS text)), '') = ''
                  OR UPPER(c.platform) = UPPER(BTRIM(CAST(:#{#filters.platform} AS text))))

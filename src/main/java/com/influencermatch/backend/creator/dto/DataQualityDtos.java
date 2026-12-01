@@ -3,6 +3,7 @@ package com.influencermatch.backend.creator.dto;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
@@ -27,5 +28,26 @@ public final class DataQualityDtos {
   public record QualityItem(UUID metricId, UUID creatorId, String platform, String userName,
       String displayName, String profileUrl, String niche, String contentSummary,
       BigDecimal dataConfidence, LocalDateTime collectedAt, UUID qualityReviewedBy,
-      LocalDateTime qualityReviewedAt, String creatorType) {}
+      LocalDateTime qualityReviewedAt, String creatorType, AuditImpact auditImpact) {
+    public QualityItem(UUID metricId, UUID creatorId, String platform, String userName,
+        String displayName, String profileUrl, String niche, String contentSummary,
+        BigDecimal dataConfidence, LocalDateTime collectedAt, UUID qualityReviewedBy,
+        LocalDateTime qualityReviewedAt, String creatorType) {
+      this(metricId, creatorId, platform, userName, displayName, profileUrl, niche, contentSummary,
+          dataConfidence, collectedAt, qualityReviewedBy, qualityReviewedAt, creatorType, null);
+    }
+  }
+
+  public record AuditImpact(boolean discoveryEligible, String visibilityReason, AuditDecision decision) {}
+  public record AuditDecision(String action, String reason, UUID reviewedBy, LocalDateTime reviewedAt,
+      String beforeType, String beforeNiche, Boolean beforeEligible, Boolean afterEligible) {}
+  public record AuditReviewSnapshot(QualityItem profile, boolean discoveryEligible) {}
+
+  public record AuditReviewRequest(
+      @NotNull UUID expectedMetricId,
+      @NotNull LocalDateTime expectedCollectedAt,
+      @NotBlank @Pattern(regexp = "KEEP|EXCLUDE") String action,
+      @NotBlank @Size(max = 255) String reason,
+      @NotBlank @Pattern(regexp = "KOC|KOL|BRAND|REJECTED") String creatorType,
+      @Size(max = 120) String niche) {}
 }

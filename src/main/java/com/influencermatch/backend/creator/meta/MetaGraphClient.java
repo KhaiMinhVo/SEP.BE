@@ -113,11 +113,22 @@ public class MetaGraphClient {
       step = "token_user_id";
       String subject = data.path("user_id").asText();
       if (subject.isBlank()) throw rejected();
+      step = "token_expiration_metadata";
+      var tokenExpiration = data.path("expires_at");
+      var dataExpiration = data.path("data_access_expires_at");
+      if (!tokenExpiration.isIntegralNumber() || !tokenExpiration.canConvertToLong()
+          || tokenExpiration.asLong() < 0) throw rejected();
+      if (!dataExpiration.isMissingNode() && !dataExpiration.isNull()
+          && (!dataExpiration.isIntegralNumber() || !dataExpiration.canConvertToLong()
+              || dataExpiration.asLong() < 0)) throw rejected();
+      long expiry = tokenExpiration.asLong();
+      long dataExpiry = dataExpiration.asLong(0);
+      // An explicit zero has no timestamp. Keep a bounded proof when Meta supplies neither limit.
+      Instant now = clock.instant();
+      if (dataExpiry > 0 && (expiry == 0 || dataExpiry < expiry)) expiry = dataExpiry;
+      if (expiry == 0) expiry = now.plusSeconds(600).getEpochSecond();
       step = "token_expiration";
-      long expiry = data.path("expires_at").asLong(0);
-      long dataExpiry = data.path("data_access_expires_at").asLong(0);
-      if (dataExpiry > 0) expiry = Math.min(expiry, dataExpiry);
-      if (expiry <= clock.instant().getEpochSecond()) throw rejected();
+      if (expiry <= now.getEpochSecond()) throw rejected();
       step = "token_scopes";
       var debugScopes = new HashSet<String>();
       data.path("scopes").forEach(s -> debugScopes.add(s.asText()));

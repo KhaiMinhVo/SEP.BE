@@ -118,6 +118,37 @@ class MetaGraphClientTest {
     server.verify();
   }
 
+  @ParameterizedTest
+  @ValueSource(longs = {0, 120})
+  void verifiesExplicitZeroTokenExpiryWithBoundedProof(long dataLifetime) {
+    long dataExpiry = dataLifetime == 0 ? 0 : NOW.plusSeconds(dataLifetime).getEpochSecond();
+    debugResponse(debug("FACEBOOK").replace(
+        "\"expires_at\":" + NOW.plusSeconds(3600).getEpochSecond(),
+        "\"expires_at\":0,\"data_access_expires_at\":" + dataExpiry));
+    userAndPermissions();
+    server
+        .expect(requestTo(org.hamcrest.Matchers.startsWith(
+            "https://graph.facebook.com/v24.0/me/accounts?")))
+        .andRespond(withSuccess(
+            "{\"data\":[{\"id\":\"100\",\"name\":\"Page\",\"tasks\":[\"MANAGE\"]}]}",
+            MediaType.APPLICATION_JSON));
+    var proof = graph.verify("private-user-token", "FACEBOOK");
+    assertThat(proof.tokenExpiresAt()).isEqualTo(NOW.plusSeconds(dataLifetime == 0 ? 600 : dataLifetime));
+    assertThat(proof.assets()).extracting(MetaDtos.Asset::id).containsExactly("100");
+    server.verify();
+  }
+
+  @Test
+  void rejectsExpiredDataAccessEvenWithZeroTokenExpiry() {
+    debugResponse(debug("FACEBOOK").replace(
+        "\"expires_at\":" + NOW.plusSeconds(3600).getEpochSecond(),
+        "\"expires_at\":0,\"data_access_expires_at\":" + NOW.getEpochSecond()));
+    assertThatThrownBy(() -> graph.verify("private-user-token", "FACEBOOK"))
+        .isInstanceOfSatisfying(BusinessException.class,
+            error -> assertThat(error.code()).isEqualTo(ErrorCode.META_AUTHORIZATION_REJECTED));
+    server.verify();
+  }
+
   @Test
   void instagramUsesProfessionalIdNotItsPageIdAndSkipsUnlinkedPages() {
     debugResponse(debug("INSTAGRAM"));

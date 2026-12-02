@@ -34,7 +34,7 @@ class ChannelMetricProvidersTest {
         new MetaOAuthProperties(true, "1", "unused", null, "v26.0", "", ""),
         new InstagramOAuthProperties(true, "1", "unused", "v26.0", "", ""),
         new TikTokLoginProperties(true, "app", "unused", "", ""),
-        new InstagramUnifiedOAuthProperties(false, "", "", "", "", "", ""), builder.build());
+        new InstagramUnifiedOAuthProperties(true, "2", "unused", "456", "v26.0", "", ""), builder.build());
     for (String flag : List.of("facebookEnabled", "facebookInsights", "instagramEnabled",
         "instagramInsights", "tiktokEnabled", "tiktokVideo")) {
       ReflectionTestUtils.setField(providers, flag, true);
@@ -98,6 +98,30 @@ class ChannelMetricProvidersTest {
     assertThat(result.followers().number()).isEqualByComparingTo("0");
     assertThat(result.views().number()).isEqualByComparingTo("15.50");
     assertThat(result.sampleSize()).isEqualTo(2);
+    http.verify();
+  }
+
+  @Test
+  void unifiedInstagramReadsInsightsDirectlyWithItsSystemUserToken() {
+    var proof = new MetaDtos.Proof("business:system-user", "system-token", NOW.plusSeconds(600),
+        Set.of("instagram_basic", "instagram_manage_insights"),
+        List.of(new MetaDtos.Asset("999", null, "Creator", "creator")), NOW.plusSeconds(86400));
+    var grant = providers.metaGrant("INSTAGRAM", OAuthFlow.INSTAGRAM_UNIFIED_LOGIN, "999", proof);
+    assertThat(grant.upgrade()).isFalse();
+    assertThat(grant.expiresAt()).isEqualTo(NOW.plusSeconds(86400));
+
+    http.expect(request -> assertThat(request.getURI().getPath()).endsWith("/999"))
+        .andExpect(queryParam("fields", "followers_count"))
+        .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer system-token"))
+        .andRespond(withSuccess("{\"followers_count\":50}", MediaType.APPLICATION_JSON));
+    respond(FB + "/999/media", "{\"data\":[{\"id\":\"200\",\"media_type\":\"VIDEO\"}]}");
+    respond(FB + "/200/insights", "{\"data\":[{\"name\":\"views\",\"values\":[{\"value\":24}]}]}");
+    var result = providers.collect(providers.renew(grant, NOW.plusSeconds(601)));
+    assertThat(result.followers().number()).isEqualByComparingTo("50");
+    assertThat(result.views().number()).isEqualByComparingTo("24");
+    assertThat(result.sampleSize()).isEqualTo(1);
+    assertThatThrownBy(() -> providers.renew(grant, NOW.plusSeconds(86400)))
+        .isInstanceOf(ChannelMetricProviders.ReauthorizationRequired.class);
     http.verify();
   }
 

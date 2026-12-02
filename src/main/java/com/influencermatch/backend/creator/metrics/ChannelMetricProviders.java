@@ -115,9 +115,11 @@ class ChannelMetricProviders {
           proof.tokenExpiresAt(), null, true, insights);
     }
     if (!scopes.contains(direct ? "instagram_business_basic" : "instagram_basic")) return null;
-    return new MetricGrant(direct ? "INSTAGRAM" : flow == OAuthFlow.INSTAGRAM_UNIFIED_LOGIN
+    boolean unifiedLogin = flow == OAuthFlow.INSTAGRAM_UNIFIED_LOGIN;
+    return new MetricGrant(direct ? "INSTAGRAM" : unifiedLogin
         ? "INSTAGRAM_UNIFIED" : "INSTAGRAM_META", direct ? proof.subject() : accountId,
-        proof.token(), null, scopes, proof.tokenExpiresAt(), null, true,
+        proof.token(), null, scopes, unifiedLogin ? proof.credentialExpiresAt() : proof.tokenExpiresAt(),
+        null, !unifiedLogin,
         scopes.contains(direct ? "instagram_business_manage_insights" : "instagram_manage_insights"));
   }
 
@@ -133,6 +135,8 @@ class ChannelMetricProviders {
   MetricGrant renew(MetricGrant grant, Instant now) {
     try {
       if (grant.upgrade()) {
+        // Grants queued by older builds did not persist the system user's actual expiry.
+        if ("INSTAGRAM_UNIFIED".equals(grant.mode())) throw new ReauthorizationRequired();
         if (!grant.expiresAt().isAfter(now)) throw new ReauthorizationRequired();
         return upgrade(grant, now);
       }
@@ -159,7 +163,7 @@ class ChannelMetricProviders {
             : Set.copyOf(Arrays.asList(response.path("scope").asText().split(",")));
         return token(grant, response, now, refresh, now.plusSeconds(refreshTtl), scopes);
       }
-      if (grant.expiresAt() == null) return grant; // Graph Page token with no advertised expiry.
+      if (grant.expiresAt() == null) return grant; // Graph credential with no advertised expiry.
       if (!grant.expiresAt().isAfter(now)) throw new ReauthorizationRequired();
       if ("INSTAGRAM".equals(grant.mode()) && grant.expiresAt().isBefore(now.plus(Duration.ofDays(7)))) {
         var response = get("https://graph.instagram.com/refresh_access_token", grant.token(),
@@ -186,9 +190,8 @@ class ChannelMetricProviders {
           "grant_type", "ig_exchange_token", "client_secret", instagram.appSecret(), "access_token", grant.token()));
       return token(grant, response, now, null, null, grant.scopes());
     }
-    boolean unifiedLogin = "INSTAGRAM_UNIFIED".equals(grant.mode());
-    String app = unifiedLogin ? unified.appId() : facebook.appId();
-    String secret = unifiedLogin ? unified.appSecret() : facebook.appSecret();
+    String app = facebook.appId();
+    String secret = facebook.appSecret();
     String base = graphBase(grant.mode());
     var response = get(base + "oauth/access_token", grant.token(), Map.of("grant_type", "fb_exchange_token",
         "client_id", app, "client_secret", secret, "fb_exchange_token", grant.token()));

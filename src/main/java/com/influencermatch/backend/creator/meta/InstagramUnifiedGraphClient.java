@@ -146,18 +146,21 @@ public class InstagramUnifiedGraphClient {
       scopes.add(scope.asText());
     }
     if (!scopes.contains("instagram_basic")) throw rejected();
-    Instant proofExpiry = clock.instant().plusSeconds(600);
+    Instant now = clock.instant();
+    Instant credentialExpiry = null;
     for (String field : List.of("expires_at", "data_access_expires_at")) {
       var expiry = data.path(field);
       if (!expiry.isMissingNode() && !expiry.isNull()) {
         if (!expiry.isIntegralNumber() || !expiry.canConvertToLong() || expiry.asLong() < 0) throw rejected();
         if (expiry.asLong() > 0) {
           var at = Instant.ofEpochSecond(expiry.asLong());
-          if (!at.isAfter(clock.instant())) throw rejected();
-          if (at.isBefore(proofExpiry)) proofExpiry = at;
+          if (!at.isAfter(now)) throw rejected();
+          if (credentialExpiry == null || at.isBefore(credentialExpiry)) credentialExpiry = at;
         }
       }
     }
+    Instant proofExpiry = now.plusSeconds(600);
+    if (credentialExpiry != null && credentialExpiry.isBefore(proofExpiry)) proofExpiry = credentialExpiry;
     var me = get(endpoint("/me?fields=client_business_id"), token);
     if (me == null || !me.isObject()) throw rejected();
     String systemUser = numeric(me.path("id"));
@@ -180,7 +183,8 @@ public class InstagramUnifiedGraphClient {
         token,
         proofExpiry,
         Set.copyOf(scopes),
-        instagramAssets(token, permittedTargets));
+        instagramAssets(token, permittedTargets),
+        credentialExpiry);
   }
 
   private List<MetaDtos.Asset> instagramAssets(String token, Set<String> permittedTargets) {

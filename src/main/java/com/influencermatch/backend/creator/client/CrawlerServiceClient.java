@@ -239,8 +239,10 @@ public class CrawlerServiceClient {
 
   public com.fasterxml.jackson.databind.JsonNode linkedChannelMetrics(
       String target, String platform, String externalId) {
-    if (normalizationApiKey == null || normalizationApiKey.isBlank())
+    if (normalizationApiKey == null || normalizationApiKey.isBlank()) {
+      log.warn("Linked channel crawler request skipped: platform={}, reason=SERVICE_KEY_NOT_CONFIGURED", platform);
       throw new IllegalStateException("Crawler service key is not configured");
+    }
     return restClient.post().uri("/test-scrape")
         .header("X-Service-Key", normalizationApiKey)
         .contentType(MediaType.APPLICATION_JSON)

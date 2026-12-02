@@ -6,6 +6,8 @@ import com.influencermatch.backend.creator.client.CrawlerServiceClient;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClientResponseException;
 
 @Slf4j
 @Component
@@ -24,8 +26,10 @@ class LinkedChannelCrawlerMetrics {
       var response = crawler.linkedChannelMetrics(target, platform, externalId);
       if (response == null || !"success".equals(response.path("status").asText())
           || !platform.equals(response.path("platform").asText())
-          || !externalId.equals(response.path("author_id").asText()))
+          || !externalId.equals(response.path("author_id").asText())) {
+        log.warn("Linked channel crawl failed: platform={}, reason=UNEXPECTED_RESPONSE", platform);
         return ChannelMetricResult.failed(FAILED);
+      }
 
       var followers = ChannelMetricResult.Value.count(response.path("followers"));
       if (followers.number() != null)
@@ -43,6 +47,12 @@ class LinkedChannelCrawlerMetrics {
         return new ChannelMetricResult(followers, ChannelMetricResult.Value.unavailable(FAILED), null);
       return new ChannelMetricResult(followers,
           new ChannelMetricResult.Value(views.decimalValue(), AVAILABLE, "CRAWLER"), count.intValue());
+    } catch (RestClientResponseException error) {
+      log.warn("Linked channel crawl failed: platform={}, upstreamStatus={}", platform, error.getStatusCode().value());
+      return ChannelMetricResult.failed(FAILED);
+    } catch (ResourceAccessException error) {
+      log.warn("Linked channel crawl failed: platform={}, reason=CONNECTION_OR_TIMEOUT", platform);
+      return ChannelMetricResult.failed(FAILED);
     } catch (RuntimeException error) {
       log.warn("Linked channel crawl failed: platform={}, errorType={}", platform, error.getClass().getSimpleName());
       return ChannelMetricResult.failed(FAILED);

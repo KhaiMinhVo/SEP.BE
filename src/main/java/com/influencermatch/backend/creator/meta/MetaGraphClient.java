@@ -101,17 +101,24 @@ public class MetaGraphClient {
           get(
               endpoint("/debug_token").queryParam("input_token", token).build().encode().toUri(),
               config.appId() + "|" + config.appSecret());
-      if (debug == null) throw rejected();
+      step = "debug_token_data";
+      if (debug == null || !debug.path("data").isObject()) throw rejected();
       var data = debug.path("data");
+      step = "token_is_valid";
+      if (!data.path("is_valid").asBoolean()) throw rejected();
+      step = "token_app_id";
+      if (!config.appId().equals(data.path("app_id").asText())) throw rejected();
+      step = "token_type";
+      if (!"USER".equals(data.path("type").asText())) throw rejected();
+      step = "token_user_id";
       String subject = data.path("user_id").asText();
+      if (subject.isBlank()) throw rejected();
+      step = "token_expiration";
       long expiry = data.path("expires_at").asLong(0);
       long dataExpiry = data.path("data_access_expires_at").asLong(0);
       if (dataExpiry > 0) expiry = Math.min(expiry, dataExpiry);
-      if (!data.path("is_valid").asBoolean()
-          || !config.appId().equals(data.path("app_id").asText())
-          || !"USER".equals(data.path("type").asText())
-          || subject.isBlank()
-          || expiry <= clock.instant().getEpochSecond()) throw rejected();
+      if (expiry <= clock.instant().getEpochSecond()) throw rejected();
+      step = "token_scopes";
       var debugScopes = new HashSet<String>();
       data.path("scopes").forEach(s -> debugScopes.add(s.asText()));
       if (!debugScopes.containsAll(config.requiredScopes(platform))) throw rejected();

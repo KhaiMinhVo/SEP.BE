@@ -8,7 +8,11 @@ import java.util.List;
 record ChannelMetricResult(Value followers, Value views, Integer sampleSize) {
   enum Status { AVAILABLE, NO_DATA, PERMISSION_REQUIRED, FAILED }
 
-  record Value(BigDecimal number, Status status) {
+  record Value(BigDecimal number, Status status, String source) {
+    Value(BigDecimal number, Status status) {
+      this(number, status, number == null ? null : "PLATFORM_API");
+    }
+
     static Value unavailable(Status status) {
       return new Value(null, status);
     }

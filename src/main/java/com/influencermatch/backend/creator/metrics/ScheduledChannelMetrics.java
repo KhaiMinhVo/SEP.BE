@@ -26,6 +26,7 @@ public class ScheduledChannelMetrics {
   private final JdbcTemplate db;
   private final CreatorChannelMetrics snapshots;
   private final ChannelMetricProviders providers;
+  private final LinkedChannelCrawlerMetrics crawler;
   private final MetricGrantCipher cipher;
   private final Clock clock;
   private final TransactionTemplate tx;
@@ -35,29 +36,33 @@ public class ScheduledChannelMetrics {
   @Value("${application.channel-metrics.worker-enabled:true}")
   private boolean workerEnabled;
 
+  @Value("${application.channel-metrics.crawler-enabled:true}")
+  private boolean crawlerEnabled;
+
   ScheduledChannelMetrics(JdbcTemplate db, CreatorChannelMetrics snapshots, ChannelMetricProviders providers,
-      MetricGrantCipher cipher, Clock clock, PlatformTransactionManager manager) {
+      LinkedChannelCrawlerMetrics crawler, MetricGrantCipher cipher, Clock clock, PlatformTransactionManager manager) {
     this.db = db;
     this.snapshots = snapshots;
     this.providers = providers;
+    this.crawler = crawler;
     this.cipher = cipher;
     this.clock = clock;
     tx = new TransactionTemplate(manager);
   }
 
   record Job(UUID channel, UUID master, LocalDateTime authorizedAt, UUID revision,
-      UUID lease, String credential, int failures) {}
+      UUID lease, String credential, int failures, String platform, String externalId, String username) {}
 
   public boolean enabled(String platform) {
-    return cipher.configured() && providers.enabled(platform);
+    return providers.enabled(platform) && (cipher.configured() || crawlerEnabled && "TIKTOK".equals(platform));
   }
 
   public String metaConsent(String url, String platform, OAuthFlow flow) {
-    return enabled(platform) ? providers.consentForLink(url, platform, flow) : url;
+    return enabled(platform) ? providers.consentForLink(url, platform, flow, crawlerEnabled) : url;
   }
 
   public String tiktokConsent(String url) {
-    return enabled("TIKTOK") ? providers.tiktokConsentForLink(url) : url;
+    return !crawlerEnabled && enabled("TIKTOK") ? providers.tiktokConsentForLink(url) : url;
   }
 
   public void metaLinked(MetaDtos.Connected link, String platform, OAuthFlow flow, String id, MetaDtos.Proof proof) {
@@ -65,7 +70,8 @@ public class ScheduledChannelMetrics {
   }
 
   public void tiktokLinked(UUID creator, UUID master, String externalId, TikTokSandboxProofProvider.Authorization proof) {
-    register(creator, master, "TIKTOK", externalId, () -> providers.tiktokGrant(proof, clock.instant()));
+    register(creator, master, "TIKTOK", externalId,
+        () -> crawlerEnabled ? null : providers.tiktokGrant(proof, clock.instant()));
   }
 
   private void register(UUID channel, UUID master, String platform, String id, Supplier<MetricGrant> supplied) {
@@ -89,9 +95,11 @@ public class ScheduledChannelMetrics {
               credential=excluded.credential, next_run=excluded.next_run, status=excluded.status,
               lease_id=null, lease_until=null, failures=0
             where excluded.credential is not null or previous.credential is null
+              or excluded.status='PENDING'
               or (previous.master_id, previous.authorized_at)<>(excluded.master_id, excluded.authorized_at)
             """, channel, master, links.getFirst(), revision, payload,
-            payload == null ? null : timestamp(clock.instant()), payload == null ? "REAUTH_REQUIRED" : "PENDING");
+            payload != null || crawlerEnabled ? timestamp(clock.instant()) : null,
+            payload != null || crawlerEnabled ? "PENDING" : "REAUTH_REQUIRED");
       });
       dispatch();
     } catch (RuntimeException error) {
@@ -102,7 +110,7 @@ public class ScheduledChannelMetrics {
 
   @Scheduled(initialDelayString = "PT10S", fixedDelayString = "PT1M")
   void dispatch() {
-    if (!workerEnabled || !cipher.configured() || !running.compareAndSet(false, true)) return;
+    if (!workerEnabled || !running.compareAndSet(false, true)) return;
     worker.execute(() -> {
       try {
         pruneUnlinked();
@@ -120,6 +128,10 @@ public class ScheduledChannelMetrics {
   boolean runOne() {
     Job job = tx.execute(status -> claim());
     if (job == null) return false;
+    if (crawlerEnabled) {
+      collectWithCrawler(job);
+      return true;
+    }
     try {
       var current = cipher.decrypt(job.channel(), job.revision(), job.credential());
       var renewed = providers.renew(current, clock.instant());
@@ -139,23 +151,51 @@ public class ScheduledChannelMetrics {
     return true;
   }
 
+  private void collectWithCrawler(Job job) {
+    boolean tiktok = "TIKTOK".equals(job.platform());
+    var publicMetrics = crawler.collect(job.platform(), job.externalId(), job.username());
+    var followers = tiktok ? publicMetrics.followers() : readPlatformFollowers(job);
+    finish(job, new ChannelMetricResult(followers, publicMetrics.views(), publicMetrics.sampleSize()),
+        !tiktok && followers.status() == PERMISSION_REQUIRED);
+  }
+
+  private ChannelMetricResult.Value readPlatformFollowers(Job job) {
+    if (job.credential() == null) return ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED);
+    try {
+      var current = cipher.decrypt(job.channel(), job.revision(), job.credential());
+      var renewed = providers.renew(current, clock.instant());
+      if (renewed != current && !Boolean.TRUE.equals(tx.execute(status -> persistRenewal(job, renewed))))
+        return ChannelMetricResult.Value.unavailable(FAILED);
+      return providers.followers(renewed);
+    } catch (ChannelMetricProviders.ReauthorizationRequired
+        | com.influencermatch.backend.exception.ForbiddenException error) {
+      return ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED);
+    } catch (RuntimeException error) {
+      log.warn("Channel followers update failed: platform={}, errorType={}", job.platform(), error.getClass().getSimpleName());
+      return ChannelMetricResult.Value.unavailable(FAILED);
+    }
+  }
+
   private Job claim() {
     var now = clock.instant();
     UUID lease = UUID.randomUUID();
     var rows = db.query("""
-        select g.creator_id, g.master_id, g.authorized_at, g.revision, g.credential, g.failures
+        select g.creator_id, g.master_id, g.authorized_at, g.revision, g.credential, g.failures,
+               c.platform, c.external_id, c.user_name
           from creator_channel_metric_grant g
           join creator c on c.id=g.creator_id and c.master_id=g.master_id and c.authorized_at=g.authorized_at
           join creator_master m on m.id=c.master_id join "user" u on u.id=m.user_id
-         where g.credential is not null and g.next_run<=? and (g.lease_until is null or g.lease_until<=?)
-           and c.source_type='AUTHORIZED' and u.role='CREATOR' and u.status='ACTIVE' and u.email_verified
+         where (? or g.credential is not null) and g.next_run<=? and (g.lease_until is null or g.lease_until<=?)
+           and c.source_type='AUTHORIZED' and c.is_stable_id
+           and u.role='CREATOR' and u.status='ACTIVE' and u.email_verified
            and ((c.platform='FACEBOOK' and ?) or (c.platform='INSTAGRAM' and ?) or (c.platform='TIKTOK' and ?))
            and not exists (select 1 from role_permission_override
              where role='CREATOR' and permission='CLAIM_CREATOR_PROFILE' and not enabled)
          order by g.next_run, g.creator_id limit 1 for update of g skip locked
         """, (rs, row) -> new Job(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
           rs.getObject(3, LocalDateTime.class), rs.getObject(4, UUID.class), lease,
-          rs.getString(5), rs.getInt(6)), timestamp(now), timestamp(now), enabled("FACEBOOK"),
+          rs.getString(5), rs.getInt(6), rs.getString(7), rs.getString(8), rs.getString(9)),
+        crawlerEnabled, timestamp(now), timestamp(now), enabled("FACEBOOK"),
         enabled("INSTAGRAM"), enabled("TIKTOK"));
     if (rows.isEmpty()) return null;
     var job = rows.getFirst();
@@ -176,7 +216,8 @@ public class ScheduledChannelMetrics {
   private void finish(Job job, ChannelMetricResult result, boolean reauthorize) {
     tx.executeWithoutResult(status -> {
       if (!lockedOwner(job)) return;
-      boolean retry = !reauthorize && (result.followers().status() == FAILED || result.views().status() == FAILED);
+      boolean continueRunning = !reauthorize || crawlerEnabled;
+      boolean retry = continueRunning && (result.followers().status() == FAILED || result.views().status() == FAILED);
       int failures = retry ? Math.min(6, job.failures() + 1) : 0;
       long delay = retry ? Math.min(360, 15L << (failures - 1)) : 1440;
       var now = clock.instant();
@@ -185,7 +226,7 @@ public class ScheduledChannelMetrics {
             lease_id=null, lease_until=null, credential=case when ? then null else credential end
           where creator_id=? and revision=? and lease_id=? and lease_until>?
           """, reauthorize ? "REAUTH_REQUIRED" : "ACTIVE", failures,
-          reauthorize ? null : timestamp(now.plus(Duration.ofMinutes(delay))), reauthorize,
+          continueRunning ? timestamp(now.plus(Duration.ofMinutes(delay))) : null, reauthorize,
           job.channel(), job.revision(), job.lease(), timestamp(now));
       if (changed == 1) snapshots.save(job.channel(), job.master(), job.authorizedAt(), result);
     });
@@ -195,11 +236,12 @@ public class ScheduledChannelMetrics {
     return !db.queryForList("""
         select c.id from creator c join creator_master m on m.id=c.master_id join "user" u on u.id=m.user_id
         where c.id=? and c.master_id=? and c.authorized_at=? and c.source_type='AUTHORIZED'
+          and c.is_stable_id and c.platform=? and c.external_id=?
           and u.role='CREATOR' and u.status='ACTIVE' and u.email_verified
           and not exists (select 1 from role_permission_override
             where role='CREATOR' and permission='CLAIM_CREATOR_PROFILE' and not enabled)
         for update of c
-        """, UUID.class, job.channel(), job.master(), job.authorizedAt()).isEmpty();
+        """, UUID.class, job.channel(), job.master(), job.authorizedAt(), job.platform(), job.externalId()).isEmpty();
   }
 
   private void pruneUnlinked() {

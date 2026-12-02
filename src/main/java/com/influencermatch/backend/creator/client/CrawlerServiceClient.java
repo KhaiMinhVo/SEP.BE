@@ -237,6 +237,17 @@ public class CrawlerServiceClient {
     }
   }
 
+  public com.fasterxml.jackson.databind.JsonNode linkedChannelMetrics(
+      String target, String platform, String externalId) {
+    if (normalizationApiKey == null || normalizationApiKey.isBlank())
+      throw new IllegalStateException("Crawler service key is not configured");
+    return restClient.post().uri("/test-scrape")
+        .header("X-Service-Key", normalizationApiKey)
+        .contentType(MediaType.APPLICATION_JSON)
+        .body(Map.of("profile_url", target, "platform", platform, "expected_external_id", externalId))
+        .retrieve().body(com.fasterxml.jackson.databind.JsonNode.class);
+  }
+
   /**
    * Cào hàng loạt KOC thời gian thực theo ngành hàng hoặc danh sách (Batch Crawl - Luồng DM-05).
    */

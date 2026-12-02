@@ -75,11 +75,11 @@ class ChannelMetricProviders {
     };
   }
 
-  String consentForLink(String original, String platform, OAuthFlow flow) {
+  String consentForLink(String original, String platform, OAuthFlow flow, boolean crawlerViews) {
     if (!enabled(platform)) return original;
     var builder = UriComponentsBuilder.fromUriString(original);
     if (flow == OAuthFlow.INSTAGRAM_LOGIN) {
-      if (!instagramInsights) return original;
+      if (crawlerViews || !instagramInsights) return original;
       return builder.replaceQueryParam("scope", "instagram_business_basic,instagram_business_manage_insights")
           .build().toUriString();
     }
@@ -90,7 +90,7 @@ class ChannelMetricProviders {
     if (builder.build().getQueryParams().containsKey("config_id")) return original;
     if ("FACEBOOK".equals(platform)) {
       String scope = "pages_show_list,pages_read_engagement";
-      if (facebookInsights) scope += ",read_insights,pages_manage_engagement";
+      if (!crawlerViews && facebookInsights) scope += ",read_insights,pages_manage_engagement";
       return builder.replaceQueryParam("scope", scope).build().toUriString();
     }
     return original;
@@ -234,14 +234,19 @@ class ChannelMetricProviders {
       case "TIKTOK" -> tiktokStats(grant.subject(), grant.token(), grant.scopes());
       case "FACEBOOK" -> {
         String base = graphBase(grant.mode());
-        var followers = metric(() -> get(base + grant.subject(), grant.token(), Map.of("fields", "followers_count"))
-            .path("followers_count"));
+        var followers = followers(grant);
         yield facebookInsights && grant.insights()
             ? facebookViews(base, grant.subject(), grant.token(), followers)
             : new ChannelMetricResult(followers, ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED), null);
       }
-      default -> instagramStats(graphBase(grant.mode()), grant.subject(), grant.token(), grant.insights());
+      default -> instagramStats(graphBase(grant.mode()), grant.subject(), grant.token(), grant.insights(),
+          followers(grant));
     };
+  }
+
+  ChannelMetricResult.Value followers(MetricGrant grant) {
+    return metric(() -> get(graphBase(grant.mode()) + grant.subject(), grant.token(),
+        Map.of("fields", "followers_count")).path("followers_count"));
   }
 
   static final class ReauthorizationRequired extends RuntimeException {}
@@ -304,9 +309,8 @@ class ChannelMetricProviders {
     }
   }
 
-  private ChannelMetricResult instagramStats(String base, String subject, String token, boolean insightsAllowed) {
-    var followers = metric(() -> get(base + subject, token, Map.of("fields", "followers_count"))
-        .path("followers_count"));
+  private ChannelMetricResult instagramStats(String base, String subject, String token, boolean insightsAllowed,
+      ChannelMetricResult.Value followers) {
     if (!instagramInsights || !insightsAllowed)
       return new ChannelMetricResult(followers, ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED), null);
     try {

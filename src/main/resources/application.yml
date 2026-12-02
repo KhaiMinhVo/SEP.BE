@@ -114,6 +114,7 @@ application:
   channel-metrics:
     encryption-key: ${CHANNEL_METRICS_ENCRYPTION_KEY:}
     worker-enabled: ${CHANNEL_METRICS_WORKER_ENABLED:true}
+    crawler-enabled: ${CHANNEL_METRICS_CRAWLER_ENABLED:true}
     instagram-facebook-config-id: ${CHANNEL_METRICS_INSTAGRAM_FACEBOOK_CONFIG_ID:}
     instagram-unified-config-id: ${CHANNEL_METRICS_INSTAGRAM_UNIFIED_CONFIG_ID:}
     facebook: ${CHANNEL_METRICS_FACEBOOK_ENABLED:false}

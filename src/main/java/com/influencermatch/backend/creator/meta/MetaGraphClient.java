@@ -5,17 +5,21 @@ import com.influencermatch.backend.exception.*;
 import java.net.URI;
 import java.time.*;
 import java.util.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.*;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientResponseException;
 import org.springframework.web.util.UriComponentsBuilder;
 
 /** Fixed Graph origin; never follow a provider paging.next URL or expose provider error bodies. */
 @Component
 public class MetaGraphClient {
+  private static final Logger log = LoggerFactory.getLogger(MetaGraphClient.class);
   private final MetaOAuthProperties config;
   private final Clock clock;
   private final RestClient http;
@@ -60,6 +64,7 @@ public class MetaGraphClient {
 
   public MetaDtos.Proof exchange(String code, String platform) {
     config.requireConfigured(platform);
+    String token;
     try {
       if (code == null || code.isBlank() || code.length() > 4096) throw rejected();
       var body = new LinkedMultiValueMap<String, String>();
@@ -77,16 +82,20 @@ public class MetaGraphClient {
       if (response == null
           || !response.path("access_token").isTextual()
           || response.path("access_token").asText().isBlank()) throw rejected();
-      return verify(response.path("access_token").asText(), platform);
+      token = response.path("access_token").asText();
     } catch (BusinessException error) {
+      logFailure(platform, "token_exchange", error);
       throw error;
     } catch (Exception error) {
+      logFailure(platform, "token_exchange", error);
       throw failed();
     }
+    return verify(token, platform);
   }
 
   public MetaDtos.Proof verify(String token, String platform) {
     config.requireConfigured(platform);
+    String step = "token_validation";
     try {
       var debug =
           get(
@@ -106,8 +115,10 @@ public class MetaGraphClient {
       var debugScopes = new HashSet<String>();
       data.path("scopes").forEach(s -> debugScopes.add(s.asText()));
       if (!debugScopes.containsAll(config.requiredScopes(platform))) throw rejected();
+      step = "user_identity";
       var me = get(endpoint("/me").queryParam("fields", "id").build().toUri(), token);
       if (me == null || !subject.equals(me.path("id").asText())) throw rejected();
+      step = "granted_permissions";
       var permissions = get(endpoint("/me/permissions").build().toUri(), token);
       var scopes = new HashSet<String>();
       if (permissions == null || !permissions.path("data").isArray()) throw rejected();
@@ -119,6 +130,7 @@ public class MetaGraphClient {
                   scopes.add(p.path("permission").asText());
               });
       if (!scopes.containsAll(config.requiredScopes(platform))) throw rejected();
+      step = "managed_pages";
       var assets = new LinkedHashMap<String, MetaDtos.Asset>();
       var cursors = new HashSet<String>();
       String after = null;
@@ -163,9 +175,24 @@ public class MetaGraphClient {
       }
       throw failed();
     } catch (BusinessException error) {
+      logFailure(platform, step, error);
       throw error;
     } catch (Exception error) {
+      logFailure(platform, step, error);
       throw failed();
     }
+  }
+
+  private static void logFailure(String platform, String step, Exception error) {
+    // Provider messages and stack traces may contain token-bearing URLs.
+    Object reason;
+    if (error instanceof RestClientResponseException response) {
+      reason = response.getStatusCode().value();
+    } else if (error instanceof BusinessException business) {
+      reason = business.code();
+    } else {
+      reason = error.getClass().getSimpleName();
+    }
+    log.warn("Meta Graph verification failed: platform={}, step={}, reason={}", platform, step, reason);
   }
 }

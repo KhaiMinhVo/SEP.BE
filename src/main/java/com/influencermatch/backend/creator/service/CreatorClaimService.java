@@ -25,6 +25,7 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 @Service
 @RequiredArgsConstructor
@@ -49,6 +50,7 @@ public class CreatorClaimService {
   private final AuditService audit;
   private final EntityManager em;
   private final Validator validator;
+  private final ClaimEvidenceImages evidenceImages;
   private final Optional<com.influencermatch.backend.auth.service.DevCreatorLoginService>
       devCreatorLogin;
 
@@ -74,8 +76,19 @@ public class CreatorClaimService {
   @Transactional(noRollbackFor = CreatorOwnershipConflictException.class)
   @PreAuthorize("hasAuthority('CLAIM_CREATOR_PROFILE')")
   public ClaimResponse claim(UUID creatorId, ClaimRequest request) {
+    return claim(creatorId, request, List.of());
+  }
+
+  @Transactional(noRollbackFor = CreatorOwnershipConflictException.class)
+  @PreAuthorize("hasAuthority('CLAIM_CREATOR_PROFILE')")
+  public ClaimResponse claim(UUID creatorId, ClaimRequest request, List<MultipartFile> files) {
     Permissions.require(Permission.CLAIM_CREATOR_PROFILE);
     validate(request);
+    int evidenceCount = request.evidenceUrls().size() + files.size();
+    if (evidenceCount < 1 || evidenceCount > 5) {
+      throw new ValidationException("Gửi từ 1 đến 5 bằng chứng, gồm liên kết và ảnh.");
+    }
+    var images = evidenceImages.validate(files);
     users.lockRoleChanges();
     guard.users(Permissions.actor().getId(), Permission.CLAIM_CREATOR_PROFILE);
     User claimant = verifiedCreator(Permissions.actor().getId());
@@ -107,6 +120,7 @@ public class CreatorClaimService {
                 .cooperationInvitationId(cooperationInvitationId)
                 .status(CreatorClaimStatus.PENDING)
                 .build());
+    var savedImages = evidenceImages.insert(claim.getId(), images);
     audit.record(
         "SUBMIT_CREATOR_CLAIM",
         "CreatorClaim",
@@ -130,7 +144,7 @@ public class CreatorClaimService {
             claim.getId());
       }
     }
-    return response(claim);
+    return response(claim, savedImages);
   }
 
   @Transactional(readOnly = true)
@@ -202,7 +216,14 @@ public class CreatorClaimService {
   @PreAuthorize("hasAuthority('REVIEW_CREATOR_CLAIM')")
   public ClaimResponse detail(UUID id) {
     guard.read(Permission.REVIEW_CREATOR_CLAIM);
-    return response(findClaim(id));
+    return response(findClaim(id), evidenceImages.list(id));
+  }
+
+  @Transactional(readOnly = true)
+  @PreAuthorize("hasAuthority('REVIEW_CREATOR_CLAIM')")
+  public ClaimEvidenceImages.ImageContent evidenceImage(UUID claimId, UUID imageId) {
+    guard.read(Permission.REVIEW_CREATOR_CLAIM);
+    return evidenceImages.get(claimId, imageId);
   }
 
   @Transactional(noRollbackFor = CreatorOwnershipConflictException.class)
@@ -422,6 +443,10 @@ public class CreatorClaimService {
   }
 
   private ClaimResponse response(CreatorClaim c) {
+    return response(c, List.of());
+  }
+
+  private ClaimResponse response(CreatorClaim c, List<ClaimImage> images) {
     var channel = c.getCreator();
     var projected = verificationProjection == null ? null
         : verificationProjection.project(List.of(channel.getId()), false).get(channel.getId());
@@ -444,7 +469,7 @@ public class CreatorClaimService {
         c.getClaimant().getFullName(), c.getClaimant().getEmail(),
         channel.getOwner() != null && channel.getOwner().getId().equals(c.getClaimant().getId()),
         projected == null ? null : projected.verification(), c.getCooperationInvitationId(),
-        c.getReviewEvidenceType(), c.getReviewVerificationNote());
+        c.getReviewEvidenceType(), c.getReviewVerificationNote(), images);
   }
 
   private void validate(Object request) {

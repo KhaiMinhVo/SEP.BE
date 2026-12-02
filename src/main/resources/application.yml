@@ -111,6 +111,18 @@ application:
   google-login:
     enabled: ${GOOGLE_LOGIN_ENABLED:false}
     client-id: ${GOOGLE_LOGIN_CLIENT_ID:}
+  channel-metrics:
+    encryption-key: ${CHANNEL_METRICS_ENCRYPTION_KEY:}
+    worker-enabled: ${CHANNEL_METRICS_WORKER_ENABLED:true}
+    instagram-facebook-config-id: ${CHANNEL_METRICS_INSTAGRAM_FACEBOOK_CONFIG_ID:}
+    instagram-unified-config-id: ${CHANNEL_METRICS_INSTAGRAM_UNIFIED_CONFIG_ID:}
+    facebook: ${CHANNEL_METRICS_FACEBOOK_ENABLED:false}
+    facebook-insights: ${CHANNEL_METRICS_FACEBOOK_INSIGHTS_ENABLED:false}
+    facebook-config-id: ${CHANNEL_METRICS_FACEBOOK_CONFIG_ID:}
+    instagram: ${CHANNEL_METRICS_INSTAGRAM_ENABLED:false}
+    instagram-insights: ${CHANNEL_METRICS_INSTAGRAM_INSIGHTS_ENABLED:false}
+    tiktok: ${CHANNEL_METRICS_TIKTOK_ENABLED:false}
+    tiktok-video: ${CHANNEL_METRICS_TIKTOK_VIDEO_ENABLED:false}
   instagram:
     enabled: ${INSTAGRAM_OAUTH_ENABLED:true}
     app-id: ${INSTAGRAM_APP_ID:}

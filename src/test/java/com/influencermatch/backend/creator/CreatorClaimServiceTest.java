@@ -12,6 +12,7 @@ import com.influencermatch.backend.creator.enums.*;
 import com.influencermatch.backend.creator.model.*;
 import com.influencermatch.backend.creator.repository.*;
 import com.influencermatch.backend.creator.service.CreatorClaimService;
+import com.influencermatch.backend.creator.service.ClaimEvidenceImages;
 import com.influencermatch.backend.exception.*;
 import com.influencermatch.backend.user.enums.*;
 import com.influencermatch.backend.user.model.User;
@@ -35,6 +36,7 @@ class CreatorClaimServiceTest {
   @Mock UserRepository users;
   @Mock AuditService audit;
   @Mock EntityManager em;
+  @Mock ClaimEvidenceImages evidenceImages;
   CreatorClaimService service;
   ValidatorFactory factory;
   User owner;
@@ -42,7 +44,8 @@ class CreatorClaimServiceTest {
 
   @BeforeEach void setup() {
     factory = Validation.buildDefaultValidatorFactory();
-    service = com.influencermatch.backend.support.CreatorServiceFixtures.wire(new CreatorClaimService(creators, masters, claims, identities, users, audit, em, factory.getValidator(), Optional.empty()));
+    service = com.influencermatch.backend.support.CreatorServiceFixtures.wire(new CreatorClaimService(
+        creators, masters, claims, identities, users, audit, em, factory.getValidator(), evidenceImages, Optional.empty()));
     owner = User.builder().id(UUID.randomUUID()).role(Role.CREATOR).status(UserStatus.ACTIVE).build();
     creator = Creator.builder().id(UUID.randomUUID()).build();
     lenient().when(masters.save(any())).thenAnswer(i->{CreatorMaster m=i.getArgument(0);m.setId(UUID.randomUUID());return m;});

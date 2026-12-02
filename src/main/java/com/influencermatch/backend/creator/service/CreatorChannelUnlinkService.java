@@ -55,6 +55,8 @@ public class CreatorChannelUnlinkService {
         where creator_id = ? and claimant_id = ? and status = 'APPROVED'
         """, userId, LocalDateTime.now(clock), creatorId, userId);
     invalidateSessions(userId, creatorId, creator.getPlatform(), creator.getExternalId());
+    db.update("delete from creator_channel_metric_grant where creator_id=?", creatorId);
+    db.update("delete from creator_channel_metric where creator_id=?", creatorId);
 
     UUID masterId = creator.getMaster().getId();
     creator.setMaster(null);

@@ -77,7 +77,12 @@ public final class MetaDtos {
       String token,
       Instant tokenExpiresAt,
       Set<String> scopes,
-      List<Asset> assets) {
+      List<Asset> assets,
+      Instant credentialExpiresAt) {
+    public Proof(String subject, String token, Instant tokenExpiresAt, Set<String> scopes, List<Asset> assets) {
+      this(subject, token, tokenExpiresAt, scopes, assets, tokenExpiresAt);
+    }
+
     // For Instagram without provider expiry, tokenExpiresAt bounds proof validity only;
     // the session is never extended and the provider is rechecked before confirmation.
     @Override

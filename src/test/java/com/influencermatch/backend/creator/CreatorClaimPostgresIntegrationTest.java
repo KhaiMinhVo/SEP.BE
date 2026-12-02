@@ -11,13 +11,17 @@ import com.influencermatch.backend.security.jwt.JwtTokenProvider;
 import com.influencermatch.backend.user.enums.*;
 import com.influencermatch.backend.user.model.User;
 import com.influencermatch.backend.user.repository.UserRepository;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.util.*;
 import java.util.concurrent.*;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.context.*;
 import org.springframework.test.web.servlet.*;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -87,6 +91,63 @@ class CreatorClaimPostgresIntegrationTest {
 
   private static final String EVIDENCE =
       "{\"evidenceUrls\":[\"https://example.com/proof\"],\"note\":\"My channel\"}";
+  private static final String IMAGE_ONLY = "{\"evidenceUrls\":[],\"note\":\"My channel\"}";
+
+  @Test
+  void acceptsMixedAndImageOnlyClaimsButOnlyReviewersCanReadTheImage() throws Exception {
+    var owner = user(Role.CREATOR, true);
+    var manager = user(Role.DATA_MANAGER, true);
+    byte[] png = pngEvidence();
+    for (String payload : List.of(EVIDENCE, IMAGE_ONLY)) {
+      var target = channel();
+      var result = call(owner, imageClaim(target, payload, png), null, 201);
+      var submitted = json.readTree(result.getResponse().getContentAsString()).path("data");
+      assertThat(submitted.path("status").asText()).isEqualTo("PENDING");
+      assertThat(submitted.path("evidenceUrls").size()).isEqualTo(payload.equals(EVIDENCE) ? 1 : 0);
+      call(owner, imageClaim(target, payload, png), null, 409);
+      String detail = "/data/creator-claims/" + submitted.path("id").asText();
+      String imageId = submitted.path("evidenceImages").get(0).path("id").asText();
+      String imagePath = detail + "/evidence/images/" + imageId;
+      var reviewed = call(manager, get(detail), null, 200);
+      var images = json.readTree(reviewed.getResponse().getContentAsString()).at("/data/evidenceImages");
+      assertThat(images.size()).isEqualTo(1);
+      assertThat(images.get(0).path("id").asText()).isEqualTo(imageId);
+      call(owner, get(imagePath), null, 403);
+      var downloaded = call(manager, get(imagePath), null, 200).getResponse();
+      assertThat(downloaded.getContentType()).isEqualTo("image/png");
+      assertThat(downloaded.getHeader("Cache-Control")).contains("no-store");
+      assertThat(downloaded.getContentAsByteArray()).isEqualTo(png);
+      call(manager, get("/data/creator-claims/" + UUID.randomUUID() + "/evidence/images/" + imageId), null, 404);
+    }
+  }
+
+  @Test
+  void invalidImageOrMissingEvidenceDoesNotCreateAClaim() throws Exception {
+    var owner = user(Role.CREATOR, true);
+    var target = channel();
+    call(owner, post("/creators/" + target.getId() + "/claim"), IMAGE_ONLY, 400);
+    call(owner, imageClaim(target, EVIDENCE, new byte[] {1, 2, 3}), null, 400);
+    String fiveLinks = json.writeValueAsString(Map.of("note", "My channel", "evidenceUrls",
+        List.of("https://example.com/1", "https://example.com/2", "https://example.com/3",
+            "https://example.com/4", "https://example.com/5")));
+    call(owner, imageClaim(target, fiveLinks, pngEvidence()), null, 400);
+    assertThat(call(owner, get("/creator-claims/me"), null, 200).getResponse().getContentAsString())
+        .doesNotContain(target.getId().toString());
+    call(owner, imageClaim(target, IMAGE_ONLY, pngEvidence()), null, 201);
+  }
+
+  private static MockHttpServletRequestBuilder imageClaim(Creator target, String body, byte[] bytes) {
+    return multipart("/creators/" + target.getId() + "/claim")
+        .file(new MockMultipartFile("claim", "claim.json", "application/json",
+            body.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+        .file(new MockMultipartFile("images", "screenshot.png", "image/png", bytes));
+  }
+
+  private static byte[] pngEvidence() throws Exception {
+    var out = new ByteArrayOutputStream();
+    ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB), "png", out);
+    return out.toByteArray();
+  }
 
   private User user(Role role, boolean verified) {
     String email = UUID.randomUUID() + "@example.test";
@@ -366,6 +427,26 @@ class CreatorClaimPostgresIntegrationTest {
         .isEqualTo("REJECTED");
     assertThat(
             claimRepository.findById(UUID.fromString(resubmitted)).orElseThrow().getStatus().name())
+        .isEqualTo("PENDING");
+  }
+
+  @Test
+  void claimantPromotedToDataManagerStillCannotReviewOwnClaim() throws Exception {
+    var claimant = user(Role.CREATOR, true);
+    String id = claim(claimant, channel());
+    claimant.setRole(Role.DATA_MANAGER);
+    var promoted = users.saveAndFlush(claimant);
+    var request =
+        """
+        {"decision":"REJECTED","reason":"Self-review check",
+         "reviewEvidenceType":"NO_VALID_EVIDENCE","reviewVerificationNote":"Reviewed the link"}
+        """;
+
+    var response = call(promoted, patch("/data/creator-claims/" + id + "/review"), request, 403);
+
+    assertThat(response.getResponse().getContentAsString())
+        .contains("You cannot review your own claim");
+    assertThat(claimRepository.findById(UUID.fromString(id)).orElseThrow().getStatus().name())
         .isEqualTo("PENDING");
   }
 

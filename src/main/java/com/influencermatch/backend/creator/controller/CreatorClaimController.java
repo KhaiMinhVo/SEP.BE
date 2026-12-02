@@ -13,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.http.*;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 @RestController @RequiredArgsConstructor @Tag(name="Creator Claims")
 @SecurityRequirement(name="BearerAuth")
 public class CreatorClaimController {
@@ -27,10 +28,18 @@ public class CreatorClaimController {
         .body(ApiResponse.ok(service.lookupChannels(platform, q)));
   }
 
-  @PostMapping("/creators/{id}/claim") @PreAuthorize("hasAuthority('CLAIM_CREATOR_PROFILE')")
+  @PostMapping(value="/creators/{id}/claim", consumes=MediaType.APPLICATION_JSON_VALUE)
+  @PreAuthorize("hasAuthority('CLAIM_CREATOR_PROFILE')")
   @Operation(summary="Submit channel ownership evidence",description="Creates a PENDING claim. With a cooperation invitation token, the channel must belong to the active invitation. Evidence is private and URLs are not fetched.")
   public ResponseEntity<ApiResponse<ClaimResponse>> claim(@PathVariable UUID id,@Valid @RequestBody ClaimRequest request) {
     return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(service.claim(id,request)));
+  }
+  @PostMapping(value="/creators/{id}/claim", consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
+  @PreAuthorize("hasAuthority('CLAIM_CREATOR_PROFILE')")
+  @Operation(summary="Submit private screenshots and optional evidence links in one claim")
+  public ResponseEntity<ApiResponse<ClaimResponse>> claimWithImages(@PathVariable UUID id,
+      @Valid @RequestPart("claim") ClaimRequest request, @RequestPart("images") List<MultipartFile> images) {
+    return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.ok(service.claim(id, request, images)));
   }
   @GetMapping("/creator-claims/me") @PreAuthorize("hasAuthority('VIEW_OWN_CREATOR_CLAIM')")
   @Operation(summary="Read my claims")

@@ -163,6 +163,21 @@ public class TikTokSandboxProofProvider implements OAuthProofProvider {
   }
 
   public VerifiedAccount verify(String code) {
+    return authorize(code).account();
+  }
+
+  public record Authorization(VerifiedAccount account, String token, Set<String> scopes,
+      String refreshToken, long expiresIn, long refreshExpiresIn) {
+    public Authorization(VerifiedAccount account, String token, Set<String> scopes) {
+      this(account, token, scopes, null, 0, 0);
+    }
+    @Override
+    public String toString() {
+      return "TikTokAuthorization[redacted]";
+    }
+  }
+
+  public Authorization authorize(String code) {
     config.requireConfigured();
     if (code == null
         || code.isBlank()
@@ -175,9 +190,9 @@ public class TikTokSandboxProofProvider implements OAuthProofProvider {
     try {
       var token = exchangeToken(code);
       String accessToken = text(token, "access_token", 8192), openId = text(token, "open_id", 255);
+      var scopes = Set.copyOf(Arrays.asList(text(token, "scope", 2048).split(",")));
       if (!"Bearer".equalsIgnoreCase(text(token, "token_type", 32))
-          || !new HashSet<>(Arrays.asList(text(token, "scope", 2048).split(",")))
-              .containsAll(TikTokLoginProperties.SCOPES)
+          || !scopes.containsAll(TikTokLoginProperties.SCOPES)
           || !token.path("expires_in").isIntegralNumber()
           || !token.path("expires_in").canConvertToLong()
           || token.path("expires_in").asLong() <= 0) throw invalid();
@@ -191,8 +206,10 @@ public class TikTokSandboxProofProvider implements OAuthProofProvider {
         throw invalid();
       var user = profile.path("data").path("user");
       if (!openId.equals(text(user, "open_id", 255))) throw invalid();
-      return new VerifiedAccount(
-          openId, text(user, "username", 255), text(user, "display_name", 255));
+      return new Authorization(
+          new VerifiedAccount(openId, text(user, "username", 255), text(user, "display_name", 255)),
+          accessToken, scopes, token.path("refresh_token").asText(null),
+          token.path("expires_in").asLong(), token.path("refresh_expires_in").asLong());
     } catch (BusinessException ex) {
       throw ex;
     } catch (RestClientResponseException ex) {

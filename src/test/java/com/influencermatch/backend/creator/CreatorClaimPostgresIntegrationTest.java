@@ -431,6 +431,26 @@ class CreatorClaimPostgresIntegrationTest {
   }
 
   @Test
+  void claimantPromotedToDataManagerStillCannotReviewOwnClaim() throws Exception {
+    var claimant = user(Role.CREATOR, true);
+    String id = claim(claimant, channel());
+    claimant.setRole(Role.DATA_MANAGER);
+    var promoted = users.saveAndFlush(claimant);
+    var request =
+        """
+        {"decision":"REJECTED","reason":"Self-review check",
+         "reviewEvidenceType":"NO_VALID_EVIDENCE","reviewVerificationNote":"Reviewed the link"}
+        """;
+
+    var response = call(promoted, patch("/data/creator-claims/" + id + "/review"), request, 403);
+
+    assertThat(response.getResponse().getContentAsString())
+        .contains("You cannot review your own claim");
+    assertThat(claimRepository.findById(UUID.fromString(id)).orElseThrow().getStatus().name())
+        .isEqualTo("PENDING");
+  }
+
+  @Test
   void missingChannelAndClaimReturn404WithoutAudits() throws Exception {
     var owner = user(Role.CREATOR, true);
     var reviewer = user(Role.DATA_MANAGER, false);

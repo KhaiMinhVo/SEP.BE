@@ -41,6 +41,7 @@ public class TikTokSessionStore {
   private final com.influencermatch.backend.creator.portal.ChannelOAuthAvailability availability;
   private final Clock clock;
   private final com.influencermatch.backend.auth.service.AuthSessionStore authSessions;
+  private final com.influencermatch.backend.creator.metrics.ScheduledChannelMetrics metrics;
   private final SecureRandom random = new SecureRandom();
   @PersistenceContext private EntityManager em;
 
@@ -184,7 +185,7 @@ public class TikTokSessionStore {
                 .cooperationInvitationId(cooperationInvitationId)
                 .build());
     return new TikTokDtos.Started(
-        session.getId(), config.authorizationUrl(state), session.getExpiresAt());
+        session.getId(), metrics.tiktokConsent(config.authorizationUrl(state)), session.getExpiresAt());
   }
 
   record ResolutionTarget(boolean standalone, String externalId) {}

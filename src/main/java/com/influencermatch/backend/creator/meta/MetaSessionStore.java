@@ -45,6 +45,7 @@ public class MetaSessionStore {
   private final MetaPayloadCipher cipher;
   private final Clock clock;
   private final com.influencermatch.backend.auth.service.AuthSessionStore authSessions;
+  private final com.influencermatch.backend.creator.metrics.ScheduledChannelMetrics metrics;
   private final SecureRandom random = new SecureRandom();
   @PersistenceContext private EntityManager em;
 
@@ -224,13 +225,13 @@ public class MetaSessionStore {
                 .invitation(invitation)
                 .cooperationInvitationId(cooperationInvitationId)
                 .build());
-    return new MetaDtos.Started(
-        session.getId(),
+    String url =
         flow == OAuthFlow.INSTAGRAM_LOGIN
             ? instagram.authorizationUrl(state)
             : flow == OAuthFlow.INSTAGRAM_UNIFIED_LOGIN
                 ? instagramUnified.authorizationUrl(state)
-                : config.authorizationUrl(state, request.platform()),
+                : config.authorizationUrl(state, request.platform());
+    return new MetaDtos.Started(session.getId(), metrics.metaConsent(url, request.platform(), flow),
         session.getExpiresAt());
   }
 

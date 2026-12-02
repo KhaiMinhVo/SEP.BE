@@ -1,6 +1,7 @@
 package com.influencermatch.backend.creator.tiktok;
 
 import com.influencermatch.backend.creator.client.provider.TikTokSandboxProofProvider;
+import com.influencermatch.backend.creator.metrics.ScheduledChannelMetrics;
 import com.influencermatch.backend.exception.*;
 import java.util.Map;
 import lombok.RequiredArgsConstructor;
@@ -14,6 +15,7 @@ public class TikTokOAuthService {
   private final TikTokSandboxProofProvider provider;
   private final TikTokOwnershipService ownership;
   private final TikTokIdentityResolver resolver;
+  private final ScheduledChannelMetrics metrics;
 
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public TikTokDtos.Callback callback(
@@ -23,7 +25,8 @@ public class TikTokOAuthService {
       if (error != null)
         throw new BusinessException(
             ErrorCode.TIKTOK_AUTHORIZATION_REJECTED, "TikTok authorization was denied");
-      var proof = provider.verify(code);
+      var grant = metrics.enabled("TIKTOK") ? provider.authorize(code) : null;
+      var proof = grant == null ? provider.verify(code) : grant.account();
       var target = store.resolutionTarget(id);
       var identity = java.util.Optional.<TikTokIdentityResolver.Identity>empty();
       if (target.standalone() || target.externalId() != null) {
@@ -33,9 +36,12 @@ public class TikTokOAuthService {
           if (ex.code() != ErrorCode.TIKTOK_IDENTITY_RESOLUTION_FAILED) throw ex;
         }
       }
-      return identity
-          .map(value -> ownership.apply(id, proof, value).unwrap())
-          .orElseGet(() -> ownership.manualResolution(id, proof).unwrap());
+      if (identity.isEmpty()) return ownership.manualResolution(id, proof).unwrap();
+      var matched = identity.get();
+      var result = ownership.apply(id, proof, matched).unwrap();
+      if (grant != null && "AUTHORIZED".equals(result.status()))
+        metrics.tiktokLinked(result.creatorId(), result.masterId(), matched.authorId(), grant);
+      return result;
     } catch (RuntimeException ex) {
       store.fail(id);
       throw ex;

@@ -1,6 +1,7 @@
 package com.influencermatch.backend.creator.meta;
 
 import com.influencermatch.backend.exception.*;
+import com.influencermatch.backend.creator.metrics.ScheduledChannelMetrics;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -14,6 +15,7 @@ public class MetaOAuthService {
   private final InstagramGraphClient instagram;
   private final InstagramUnifiedGraphClient instagramUnified;
   private final MetaOwnershipService ownership;
+  private final ScheduledChannelMetrics metrics;
 
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public MetaDtos.Callback callback(
@@ -78,6 +80,8 @@ public class MetaOAuthService {
       store.failReady(id);
       throw new ForbiddenException("Meta authorization changed");
     }
-    return ownership.apply(id, accountId, fresh);
+    var connected = ownership.apply(id, accountId, fresh);
+    metrics.metaLinked(connected, selected.platform(), selected.oauthFlow(), accountId, fresh);
+    return connected;
   }
 }

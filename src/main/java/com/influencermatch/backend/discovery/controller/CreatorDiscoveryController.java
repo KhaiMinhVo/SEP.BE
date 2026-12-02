@@ -43,7 +43,11 @@ public class CreatorDiscoveryController {
             
         Page<HybridDiscoveryCreatorProjection> pool = discoveryService.discoverCreators(campaignId, searchRequest);
         
-        Page<Map<String, Object>> result = pool.map(p -> {
+        Page<Map<String, Object>> result = pool.map(CreatorDiscoveryController::toCard);
+        return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    public static Map<String, Object> toCard(HybridDiscoveryCreatorProjection p) {
             Map<String, Object> map = new HashMap<>();
             map.put("id", p.getId());
             map.put("creatorId", p.getCreatorId());
@@ -65,6 +69,7 @@ public class CreatorDiscoveryController {
             map.put("category", p.getCategory());
             map.put("engagementRate", p.getEngagementRate());
             map.put("contentSummary", p.getContentSummary());
+            map.put("bio", p.getBio());
             map.put("freshnessStatus", p.getFreshnessStatus());
             map.put("collectedAt", p.getCollectedAt());
             map.put("observedAt", p.getObservedAt());
@@ -82,8 +87,5 @@ public class CreatorDiscoveryController {
             map.put("score", null);
             map.put("finalScore", null);
             return map;
-        });
-        
-        return ResponseEntity.ok(ApiResponse.ok(result));
     }
 }

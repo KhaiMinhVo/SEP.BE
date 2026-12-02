@@ -190,6 +190,7 @@ public class CreatorIngestionService {
       metric.setCategory(classification.category());
     }
     metric.setContentSummary(request.getContentSummary());
+    metric.setBio(request.getBio() == null ? null : request.getBio().trim());
     // Activity assessment compares crawler evidence in UTC, independent of the server timezone.
     var collectedAt = LocalDateTime.now(java.time.ZoneOffset.UTC)
         .truncatedTo(java.time.temporal.ChronoUnit.MICROS);

@@ -169,7 +169,7 @@ class DiscoveryPostgresIntegrationTest extends PostgresApiTestSupport {
     var manager = account(Role.DATA_MANAGER);
     jdbc.update("update public_creator_metric set quality_reviewed_at=now(),quality_reviewed_by=? where creator_id=?",
         manager.getId(), approved.getId());
-    try (var in = getClass().getResourceAsStream("/db/migration/V57__align_observed_discovery_categories.sql")) {
+    try (var in = getClass().getResourceAsStream("/db/migration/V58__align_observed_discovery_categories.sql")) {
       jdbc.execute(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
     }
     entityManager.clear();
@@ -192,7 +192,7 @@ class DiscoveryPostgresIntegrationTest extends PostgresApiTestSupport {
     jdbc.update("update public_creator_metric set avg_comments=null where creator_id=?", incomplete.getId());
     jdbc.update("update public_creator_metric set followers=0 where creator_id=?", noFollowers.getId());
     String migration;
-    try (var in = getClass().getResourceAsStream("/db/migration/V56__normalize_crawler_engagement_rate.sql")) {
+    try (var in = getClass().getResourceAsStream("/db/migration/V57__normalize_crawler_engagement_rate.sql")) {
       migration = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
     }
     jdbc.execute(migration);

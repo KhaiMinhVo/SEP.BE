@@ -53,7 +53,7 @@ public interface PublicCreatorMetricRepository
                  m.avg_likes AS avgLikes, m.niche, m.category,
                  m.freshness_status AS freshnessStatus, m.collected_at AS collectedAt,
                  m.observed_at AS observedAt,
-                 m.engagement_rate AS engagementRate, m.content_summary AS contentSummary,
+                 m.engagement_rate AS engagementRate, m.content_summary AS contentSummary, m.bio AS bio,
                  to_tsvector('simple', COALESCE(m.content_summary, '') || ' ' || COALESCE(m.niche, ''))
                      || post_evidence.search_vector AS contentVector,
                  post_evidence.topicConsistency,

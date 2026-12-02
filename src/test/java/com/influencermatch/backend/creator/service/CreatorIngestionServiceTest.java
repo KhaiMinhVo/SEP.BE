@@ -58,11 +58,17 @@ class CreatorIngestionServiceTest {
         .userName("koc_reviewer")
         .creatorType("KOC")
         .followers(12000L)
+        .bio("  Liên hệ hợp tác qua email  ")
+        .contentSummary("Caption bài đăng: review sản phẩm")
         .build();
 
     CreatorIngestionResponse res = service.ingestCreatorData(request);
     assertThat(res.getStatus()).isEqualTo("SUCCESS");
     assertThat(res.getCreatorId()).isNotNull();
+    var saved = org.mockito.ArgumentCaptor.forClass(PublicCreatorMetric.class);
+    verify(metricRepository).save(saved.capture());
+    assertThat(saved.getValue().getBio()).isEqualTo("Liên hệ hợp tác qua email");
+    assertThat(saved.getValue().getContentSummary()).isEqualTo("Caption bài đăng: review sản phẩm");
   }
 
   @Test

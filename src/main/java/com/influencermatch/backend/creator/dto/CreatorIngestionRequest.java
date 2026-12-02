@@ -42,6 +42,7 @@ public class CreatorIngestionRequest {
   // Additional data
   private String niche;
   private String contentSummary;
+  private String bio;
   private String contact;
   private String category;
 

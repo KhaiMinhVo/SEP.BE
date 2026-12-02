@@ -42,6 +42,7 @@ public class CreatorDetailResponse {
     private String niche;
     private String category;
     private String contentSummary;
+    private String bio;
     private BigDecimal estimatedFeeMin;
     private BigDecimal estimatedFeeMax;
     private BigDecimal actualFee;

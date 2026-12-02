@@ -20,6 +20,7 @@ public interface HybridDiscoveryCreatorProjection {
     String getCategory();
     BigDecimal getEngagementRate();
     String getContentSummary();
+    String getBio();
     Double getSemanticScore();
     Double getFtsScore();
     Double getHybridScore();

@@ -67,6 +67,17 @@ public class CrawlerServiceClient {
     this.qualityRestClient = restClient;
   }
 
+  public Map<String, Object> startDiscoveryRefresh(List<Map<String, Object>> targets) {
+    return restClient.post().uri("/discovery-refresh/jobs")
+        .header("X-Service-Key", normalizationApiKey).contentType(MediaType.APPLICATION_JSON)
+        .body(Map.of("targets", targets)).retrieve().body(Map.class);
+  }
+
+  public Map<String, Object> discoveryRefreshStatus(String taskId) {
+    return restClient.get().uri("/discovery-refresh/jobs/{id}", taskId)
+        .header("X-Service-Key", normalizationApiKey).retrieve().body(Map.class);
+  }
+
   public Optional<Map<String, Object>> previewDatabaseNormalization(Map<String, Object> request) {
     return normalizationPost("/db-normalization/preview", request);
   }

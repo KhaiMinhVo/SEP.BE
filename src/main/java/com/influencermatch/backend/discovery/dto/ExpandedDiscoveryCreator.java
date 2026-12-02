@@ -24,6 +24,7 @@ public record ExpandedDiscoveryCreator(HybridDiscoveryCreatorProjection source,
     public String getCategory() { return source.getCategory(); }
     public BigDecimal getEngagementRate() { return source.getEngagementRate(); }
     public String getContentSummary() { return source.getContentSummary(); }
+    public String getBio() { return source.getBio(); }
     public Double getSemanticScore() { return source.getSemanticScore(); }
     public Double getFtsScore() { return source.getFtsScore(); }
     public Double getHybridScore() { return source.getHybridScore(); }

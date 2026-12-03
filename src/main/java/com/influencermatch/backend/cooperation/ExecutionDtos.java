@@ -35,6 +35,25 @@ public final class ExecutionDtos {
               using = com.influencermatch.backend.collaboration.dto.StrictNumbers.LongValue.class)
       long sizeBytes) {}
 
+  public record CreateSubmissionComment(
+      @NotNull
+          @Min(0)
+          @Max(86400)
+          @com.fasterxml.jackson.databind.annotation.JsonDeserialize(
+              using =
+                  com.influencermatch.backend.collaboration.dto.StrictNumbers.IntegerValue.class)
+          Integer timestampSeconds,
+      @NotBlank @Size(max = 2000) String content) {}
+
+  public record SubmissionComment(
+      UUID id,
+      UUID submissionId,
+      int timestampSeconds,
+      String content,
+      String actorRole,
+      String authorName,
+      java.time.Instant createdAt) {}
+
   public record Decision(
       @Min(1)
           @com.fasterxml.jackson.databind.annotation.JsonDeserialize(

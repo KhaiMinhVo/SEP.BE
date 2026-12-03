@@ -96,16 +96,34 @@ public class ExecutionHistoryReader {
             "select * from collaboration_deliverable where collaboration_id=? order by"
                 + " created_at,id",
             id);
-    var submissions =
-        group(
-            s.db.queryForList(
-                "select a.id,a.deliverable_id,a.revision,a.url,a.actor_id,a.source,a.source_description,"
-                    + "a.created_at,a.received_at,u.file_name video_file_name,u.size_bytes video_size_bytes"
-                    + " from collaboration_submission a join collaboration_deliverable d on d.id=a.deliverable_id"
-                    + " left join collaboration_video_upload u on u.id=a.video_upload_id"
-                    + " where d.collaboration_id=? order by"
-                    + " a.deliverable_id,a.revision",
-                id));
+    var submissionRows =
+        s.db.queryForList(
+            "select a.id,a.deliverable_id,a.revision,a.url,a.actor_id,a.source,a.source_description,"
+                + "a.created_at,a.received_at,u.file_name video_file_name,u.size_bytes video_size_bytes"
+                + " from collaboration_submission a join collaboration_deliverable d on d.id=a.deliverable_id"
+                + " left join collaboration_video_upload u on u.id=a.video_upload_id"
+                + " where d.collaboration_id=? order by"
+                + " a.deliverable_id,a.revision",
+            id);
+    var commentRows =
+        s.db.queryForList(
+            "select c.id,c.submission_id,c.timestamp_seconds,c.content,c.actor_role,"
+                + "coalesce(bp.business_name, u.full_name) author_name,c.created_at"
+                + " from collaboration_submission_comment c"
+                + " join collaboration_submission a on a.id=c.submission_id"
+                + " join collaboration_deliverable d on d.id=a.deliverable_id"
+                + " join \"user\" u on u.id=c.actor_id"
+                + " left join brand_profile bp on bp.user_id=c.actor_id and c.actor_role='BRAND'"
+                + " where d.collaboration_id=?"
+                + " order by c.timestamp_seconds asc, c.created_at asc, c.id asc",
+            id);
+    var commentsBySubmission =
+        commentRows.stream()
+            .collect(java.util.stream.Collectors.groupingBy(r -> uuid(r.get("submission_id"))));
+    for (var sub : submissionRows) {
+      sub.put("comments", commentsBySubmission.getOrDefault(uuid(sub.get("id")), List.of()));
+    }
+    var submissions = group(submissionRows);
     var reviews =
         s.db.queryForList(
             "select a.* from collaboration_content_review a join collaboration_deliverable d on"

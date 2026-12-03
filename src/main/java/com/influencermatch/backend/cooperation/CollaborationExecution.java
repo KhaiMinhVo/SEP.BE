@@ -155,8 +155,14 @@ public class CollaborationExecution {
       var row = select(unit, "id", "creatorId", "contentType", "dueAt", "acceptanceChecklist",
           "maxRevisionRounds", "revisionRounds", "revision", "submissionRevision", "status");
       var submissions = row.putArray("submissions");
-      unit.path("submissions").forEach(draft -> submissions.add(select(draft, "id", "revision",
-          "url", "videoFileName", "videoSizeBytes", "source", "createdAt", "receivedAt", "sourceDescription")));
+      unit.path("submissions").forEach(draft -> {
+        var subNode = select(draft, "id", "revision",
+            "url", "videoFileName", "videoSizeBytes", "source", "createdAt", "receivedAt", "sourceDescription");
+        var draftComments = subNode.putArray("comments");
+        draft.path("comments").forEach(comment -> draftComments.add(select(comment,
+            "id", "submissionId", "timestampSeconds", "content", "actorRole", "authorName", "createdAt")));
+        submissions.add(subNode);
+      });
       var reviews = row.putArray("reviews");
       unit.path("reviews").forEach(review -> reviews.add(select(review, "id", "submissionRevision",
           "decision", "checklist", "reason", "createdAt")));
@@ -309,6 +315,106 @@ public class CollaborationExecution {
   public CollaborationVideoStorage.Playback videoPlayback(UUID id, UUID d, UUID submission) {
     access(initial(id), false, Permission.MANAGE_OWN_COLLABORATION);
     return videos.playback(id, d, submission);
+  }
+
+  private void requireSubmissionExists(UUID id, UUID d, UUID submissionId) {
+    s.optional(
+            "select s.id from collaboration_submission s"
+                + " join collaboration_deliverable d on d.id=s.deliverable_id"
+                + " where d.collaboration_id=? and d.id=? and s.id=?",
+            id,
+            d,
+            submissionId)
+        .orElseThrow(() -> new NotFoundException("Không tìm thấy bản nộp."));
+  }
+
+  private List<ExecutionDtos.SubmissionComment> querySubmissionComments(UUID submissionId) {
+    return s.db.query(
+        "select c.id,c.submission_id,c.timestamp_seconds,c.content,c.actor_role,"
+            + "coalesce(bp.business_name, u.full_name) author_name,c.created_at"
+            + " from collaboration_submission_comment c"
+            + " join \"user\" u on u.id=c.actor_id"
+            + " left join brand_profile bp on bp.user_id=c.actor_id and c.actor_role='BRAND'"
+            + " where c.submission_id=?"
+            + " order by c.timestamp_seconds asc, c.created_at asc, c.id asc",
+        (rs, rowNum) ->
+            new ExecutionDtos.SubmissionComment(
+                rs.getObject("id", UUID.class),
+                rs.getObject("submission_id", UUID.class),
+                rs.getInt("timestamp_seconds"),
+                rs.getString("content"),
+                rs.getString("actor_role"),
+                rs.getString("author_name"),
+                rs.getTimestamp("created_at").toInstant()),
+        submissionId);
+  }
+
+  @Transactional(readOnly = true)
+  public List<ExecutionDtos.SubmissionComment> submissionComments(
+      UUID id, UUID d, UUID submissionId) {
+    access(initial(id), false, Permission.MANAGE_OWN_COLLABORATION);
+    requireSubmissionExists(id, d, submissionId);
+    return querySubmissionComments(submissionId);
+  }
+
+  @Transactional
+  public ExecutionDtos.SubmissionComment addSubmissionComment(
+      UUID id,
+      UUID d,
+      UUID submissionId,
+      ExecutionDtos.CreateSubmissionComment body,
+      String key) {
+    var c = lock(id, false, Permission.MANAGE_OWN_COLLABORATION);
+    if (!"IN_PROGRESS".equals(c.get("status"))) {
+      throw conflict("Chỉ có thể gắn góp ý khi hợp tác đang thực hiện.");
+    }
+    requireSubmissionExists(id, d, submissionId);
+    String content = body.content() == null ? "" : body.content().strip();
+    if (content.isEmpty() || content.length() > 2000) {
+      throw new ValidationException("Nội dung góp ý không được để trống và tối đa 2000 ký tự.");
+    }
+    int timestampSeconds = body.timestampSeconds();
+    String scope = "submission-comment:" + submissionId;
+    if (key != null && !key.isBlank()) {
+      var cached = deals.replay(scope, key, body);
+      if (cached != null) {
+        return s.json.convertValue(cached, ExecutionDtos.SubmissionComment.class);
+      }
+    }
+    UUID commentId = UUID.randomUUID();
+    String role = Permissions.actor().getRole().name();
+    var now = s.time();
+    s.db.update(
+        "insert into collaboration_submission_comment"
+            + " (id,submission_id,actor_id,actor_role,timestamp_seconds,content,created_at)"
+            + " values(?,?,?,?,?,?,?)",
+        commentId,
+        submissionId,
+        actor(),
+        role,
+        timestampSeconds,
+        content,
+        now);
+    audit.record(
+        "SUBMISSION_COMMENT_ADDED",
+        "COLLABORATION",
+        id,
+        null,
+        Map.of(
+            "deliverableId", d,
+            "submissionId", submissionId,
+            "commentId", commentId,
+            "timestampSeconds", timestampSeconds),
+        null);
+    var created =
+        querySubmissionComments(submissionId).stream()
+            .filter(item -> commentId.equals(item.id()))
+            .findFirst()
+            .orElseThrow();
+    if (key != null && !key.isBlank()) {
+      deals.remembered(scope, key, body, created);
+    }
+    return created;
   }
 
   private void requireSubmissionReady(Map<String, Object> c, Map<String, Object> row, long revision) {

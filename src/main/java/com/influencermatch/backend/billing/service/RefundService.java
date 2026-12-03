@@ -131,7 +131,7 @@ public class RefundService {
     return p;
   }
 
-  LocalDateTime now() { return LocalDateTime.now(clock.withZone(java.time.ZoneId.systemDefault())); }
+  LocalDateTime now() { return LocalDateTime.now(clock.withZone(java.time.ZoneOffset.UTC)); }
 
   private void requirePaid(Payment p) {
     if (p.getStatus() != PaymentStatus.PAID || p.getAmount() == null || p.getAmount().signum() <= 0

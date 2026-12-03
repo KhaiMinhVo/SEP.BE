@@ -44,11 +44,17 @@ class AdminAnalyticsServiceTest {
   @Test
   void userGrowthReturnsAllRequestedMonthsIncludingEmptyMonths() {
     TestActors.authenticate(TestActors.user(Role.DATA_MANAGER));
-    when(userRepository.countByCreatedAtGreaterThanEqualAndCreatedAtLessThan(
-            any(LocalDateTime.class), any(LocalDateTime.class)))
-        .thenReturn(2L, 0L, 1L, 0L, 0L, 3L);
-
     YearMonth currentMonth = YearMonth.now();
+    var first = mock(UserRepository.MonthlyCount.class);
+    when(first.getMonth()).thenReturn(currentMonth.minusMonths(5).toString());
+    when(first.getTotal()).thenReturn(2L);
+    var third = mock(UserRepository.MonthlyCount.class);
+    when(third.getMonth()).thenReturn(currentMonth.minusMonths(3).toString());
+    when(third.getTotal()).thenReturn(1L);
+    var last = mock(UserRepository.MonthlyCount.class);
+    when(last.getMonth()).thenReturn(currentMonth.toString());
+    when(last.getTotal()).thenReturn(3L);
+    when(userRepository.countMonthlyGrowth(any(), any())).thenReturn(List.of(first, third, last));
     var result = service.userGrowth(6);
 
     assertThat(result.months()).isEqualTo(6);
@@ -62,9 +68,10 @@ class AdminAnalyticsServiceTest {
             currentMonth.minusMonths(1).toString(),
             currentMonth.toString());
     assertThat(result.data()).extracting("newUsers").containsExactly(2L, 0L, 1L, 0L, 0L, 3L);
-    verify(userRepository, org.mockito.Mockito.times(6))
-        .countByCreatedAtGreaterThanEqualAndCreatedAtLessThan(
-            any(LocalDateTime.class), any(LocalDateTime.class));
+    verify(userRepository).countMonthlyGrowth(
+        currentMonth.minusMonths(5).atDay(1).atStartOfDay(),
+        currentMonth.plusMonths(1).atDay(1).atStartOfDay());
+    org.mockito.Mockito.verifyNoMoreInteractions(userRepository);
   }
 
   @Test

@@ -67,8 +67,8 @@ public class JwtTokenProvider {
   }
 
   public boolean isTokenValid(String token, UserDetails userDetails) {
-    final String username = extractUsername(token);
     Claims claims = extractAllClaims(token);
+    final String username = claims.get(CLAIM_EMAIL, String.class);
     if (!(userDetails instanceof User user)) return false;
     Object rawVersion = claims.get("authVersion");
     java.util.UUID sid;
@@ -81,7 +81,8 @@ public class JwtTokenProvider {
     long version = rawVersion == null ? 0 : ((Number) rawVersion).longValue();
     return username != null
         && username.equals(user.getEmail())
-        && !isTokenExpired(token)
+        && claims.getExpiration() != null
+        && claims.getExpiration().toInstant().isAfter(clock.instant())
         && "access".equals(claims.get(CLAIM_TYPE, String.class))
         && user.getId().toString().equals(claims.get(CLAIM_USER_ID, String.class))
         && user.getRole().name().equals(claims.get(CLAIM_ROLE, String.class))
@@ -143,10 +144,6 @@ public class JwtTokenProvider {
         .build()
         .parseSignedClaims(token)
         .getPayload();
-  }
-
-  private boolean isTokenExpired(String token) {
-    return !extractExpiration(token).toInstant().isAfter(clock.instant());
   }
 
   private SecretKey getSigningKey() {

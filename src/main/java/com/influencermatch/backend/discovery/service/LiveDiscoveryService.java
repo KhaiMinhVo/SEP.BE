@@ -33,9 +33,14 @@ public class LiveDiscoveryService {
     var actor = Permissions.actor().getId();
     var query = parameters.toBuilder().page(0).size(50).build();
     var targets = new ArrayList<Map<String, Object>>();
-    for (var candidate : discovery.discoverCreators(campaignId, query)) {
-      var id = candidate.getCreatorId() != null ? candidate.getCreatorId() : candidate.getId();
-      creators.findById(id).filter(c -> !c.isDiscoveryHidden()
+    var ids = discovery.discoverCreators(campaignId, query).stream()
+        .map(candidate -> candidate.getCreatorId() != null ? candidate.getCreatorId() : candidate.getId())
+        .distinct().toList();
+    var accounts = ids.isEmpty() ? Map.<UUID, com.influencermatch.backend.creator.model.Creator>of()
+        : creators.findAllById(ids).stream().collect(java.util.stream.Collectors.toMap(
+            com.influencermatch.backend.creator.model.Creator::getId, c -> c));
+    for (var id : ids) {
+      Optional.ofNullable(accounts.get(id)).filter(c -> !c.isDiscoveryHidden()
           && Set.of("TIKTOK", "FACEBOOK", "INSTAGRAM").contains(c.getPlatform())
           && c.getExternalId() != null && c.getUserName() != null).ifPresent(c ->
           targets.add(Map.of("creator_id", c.getId().toString(), "platform", c.getPlatform(),

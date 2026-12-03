@@ -7,7 +7,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
@@ -18,6 +18,15 @@ import org.springframework.stereotype.Repository;
 @Repository
 public interface PublicCreatorMetricRepository
     extends JpaRepository<PublicCreatorMetric, UUID>, JpaSpecificationExecutor<PublicCreatorMetric> {
+
+  @Query("""
+      select m from PublicCreatorMetric m
+      join fetch m.creator c
+      left join fetch c.master master
+      left join fetch master.user
+      where c.discoveryHidden = false
+      """)
+  List<PublicCreatorMetric> findVisibleForListing();
 
   // Creator discovery uses observed AI/crawl labels, not the crawl configuration.
   @Query(value = """
@@ -170,6 +179,8 @@ public interface PublicCreatorMetricRepository
       )
       """;
 
+  // Discovery merges at most 50 candidates and computes its API total itself.
+  // A Slice avoids rerunning the expensive evidence query just to count discarded matches.
   @Query(value = DISCOVERY_CTES + """
       SELECT * FROM grouped
       ORDER BY
@@ -179,8 +190,8 @@ public interface PublicCreatorMetricRepository
              THEN comparableFee END,
         hybridScore DESC, followers DESC NULLS LAST, creatorId
       """,
-      countQuery = DISCOVERY_CTES + "SELECT count(DISTINCT groupKey) FROM filtered", nativeQuery = true)
-  Page<HybridDiscoveryCreatorProjection> searchDiscoveryCreators(
+      nativeQuery = true)
+  Slice<HybridDiscoveryCreatorProjection> searchDiscoveryCreators(
       @Param("hasPlatforms") boolean hasPlatforms, @Param("platforms") List<String> platforms,
       @Param("hasNiches") boolean hasNiches, @Param("niches") List<String> niches,
       @Param("followerMin") Long followerMin, @Param("followerMax") Long followerMax,

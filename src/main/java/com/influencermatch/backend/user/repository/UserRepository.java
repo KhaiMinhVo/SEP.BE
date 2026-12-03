@@ -31,6 +31,20 @@ public interface UserRepository extends JpaRepository<User, UUID>, org.springfra
   long countByCreatedAtGreaterThanEqualAndCreatedAtLessThan(
       java.time.LocalDateTime from, java.time.LocalDateTime to);
 
+  interface MonthlyCount {
+    String getMonth();
+    long getTotal();
+  }
+
+  @org.springframework.data.jpa.repository.Query(value = """
+      SELECT to_char(created_at, 'YYYY-MM') AS month, count(*) AS total
+      FROM "user" WHERE created_at >= :from AND created_at < :to
+      GROUP BY to_char(created_at, 'YYYY-MM')
+      """, nativeQuery = true)
+  java.util.List<MonthlyCount> countMonthlyGrowth(
+      @org.springframework.data.repository.query.Param("from") java.time.LocalDateTime from,
+      @org.springframework.data.repository.query.Param("to") java.time.LocalDateTime to);
+
   long countByRoleAndStatus(Role role, com.influencermatch.backend.user.enums.UserStatus status);
 
   java.util.List<User> findByRoleAndStatus(Role role, com.influencermatch.backend.user.enums.UserStatus status);

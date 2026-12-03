@@ -87,8 +87,18 @@ public class CampaignService {
       UUID brandId, Pageable pageable, Authentication authentication) {
     Permissions.require(Permission.VIEW_OWN_CAMPAIGN, Permission.VIEW_BRAND_SUPPORT_DATA);
     brandService.requireAccessible(brandId, authentication);
-    return PageResponse.from(
-        campaigns.findByBrandProfileId(brandId, pageable).map(this::loadResponse));
+    var page = campaigns.findByBrandProfileId(brandId, pageable);
+    var ids = page.getContent().stream().map(Campaign::getId).toList();
+    var latest = ids.isEmpty() ? Map.<UUID, CampaignContext>of()
+        : contexts.findLatestForCampaigns(ids).stream().collect(java.util.stream.Collectors.toMap(
+            ctx -> ctx.getCampaign().getId(), ctx -> ctx));
+    var sourceIds = latest.values().stream().map(CampaignContext::getEmbeddingSourceContextId)
+        .filter(Objects::nonNull).distinct().toList();
+    var views = embeddings.views(sourceIds);
+    return PageResponse.from(page.map(c -> {
+      var ctx = latest.get(c.getId());
+      return response(c, ctx, ctx == null ? null : views.get(ctx.getEmbeddingSourceContextId()));
+    }));
   }
 
   @Transactional(readOnly = true)
@@ -515,6 +525,11 @@ public class CampaignService {
         ctx == null || ctx.getEmbeddingSourceContextId() == null
             ? null
             : embeddings.view(ctx.getEmbeddingSourceContextId());
+    return response(c, ctx, view);
+  }
+
+  private CampaignResponse response(Campaign c, CampaignContext ctx,
+      com.influencermatch.backend.campaign.embedding.CampaignEmbeddingStore.View view) {
     return new CampaignResponse(
         c.getId(),
         c.getBrandProfile().getId(),

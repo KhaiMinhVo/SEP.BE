@@ -12,6 +12,9 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 public interface SubscriptionRepository extends JpaRepository<Subscription, UUID> {
+  @org.springframework.data.jpa.repository.Query("select s.status, count(s) from Subscription s group by s.status")
+  List<Object[]> countGroupedByStatus();
+
   List<Subscription> findByBrandProfileId(UUID brandProfileId);
 
   List<Subscription> findByBrandProfileIdAndStatus(UUID brandProfileId, SubscriptionStatus status);

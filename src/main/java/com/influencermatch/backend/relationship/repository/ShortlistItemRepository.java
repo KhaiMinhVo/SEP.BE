@@ -20,6 +20,7 @@ import org.springframework.stereotype.Repository;
 public interface ShortlistItemRepository
     extends JpaRepository<ShortlistItem, UUID>, JpaSpecificationExecutor<ShortlistItem> {
 
+  @EntityGraph(attributePaths = {"creator", "creator.master"})
   Page<ShortlistItem> findByCampaignIdAndUserId(UUID campaignId, UUID userId, Pageable pageable);
 
   Optional<ShortlistItem> findByIdAndCampaignIdAndUserId(UUID id, UUID campaignId, UUID userId);

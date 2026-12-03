@@ -10,6 +10,9 @@ import org.springframework.data.domain.*;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface CampaignRepository extends JpaRepository<Campaign, UUID> {
+  @org.springframework.data.jpa.repository.Query("select c.status, count(c) from Campaign c group by c.status")
+  java.util.List<Object[]> countGroupedByStatus();
+
   long countByStatus(CampaignStatus status);
 
   @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_READ)

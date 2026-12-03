@@ -10,6 +10,10 @@ creator-activity:
 server:
   port: 8080
   forward-headers-strategy: native
+  compression:
+    enabled: ${HTTP_COMPRESSION_ENABLED:true}
+    mime-types: application/json,application/problem+json,text/plain,text/html,text/css,application/javascript
+    min-response-size: 2KB
   tomcat:
     remote-ip-header: X-Forwarded-For
     protocol-header: X-Forwarded-Proto
@@ -67,15 +71,16 @@ spring:
   jpa:
     hibernate:
       ddl-auto: none
-    show-sql: true
+    show-sql: ${JPA_SHOW_SQL:false}
     properties:
       hibernate:
-        format_sql: true
+        format_sql: ${JPA_FORMAT_SQL:false}
         dialect: org.hibernate.dialect.PostgreSQLDialect
         globally_quoted_identifiers: true
         jdbc:
           time_zone: UTC
         default_schema: public
+        default_batch_fetch_size: 32
     open-in-view: false             # Disable OSIV to avoid lazy-loading pitfalls
 
   # ------------------------------------------------------------------------------------
@@ -245,8 +250,8 @@ springdoc:
 logging:
   level:
     root: INFO
-    com.influencermatch: DEBUG
-    org.hibernate.SQL: DEBUG
+    com.influencermatch: ${APP_LOG_LEVEL:INFO}
+    org.hibernate.SQL: ${SQL_LOG_LEVEL:WARN}
     org.hibernate.type.descriptor.sql.BasicBinder: INFO
 management:
   endpoint:
@@ -271,6 +276,8 @@ management:
 ai:
   service:
     url: ${AI_SERVICE_URL:http://localhost:8000/api/v1/ai/embed}
+    search-connect-timeout: ${AI_SEARCH_CONNECT_TIMEOUT:1s}
+    search-read-timeout: ${AI_SEARCH_READ_TIMEOUT:3s}
 
 # ------------------------------------------------------------------------------------
 #  Crawler Service (Python FastAPI)

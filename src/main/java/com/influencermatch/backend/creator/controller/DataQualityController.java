@@ -49,7 +49,8 @@ public class DataQualityController {
   }
 
   @PutMapping("/creators/{creatorId}/audit-review")
-  @Operation(summary = "Save a human decision after content audit against the current metric snapshot")
+  @Operation(summary = "Save or revise a human decision after content audit",
+      description = "Re-review requires expectedQualityReviewedAt from the current status. Snapshot and previous decision must still match; every decision appends an audit entry.")
   public ApiResponse<QualityItem> reviewAuditedCreator(@PathVariable UUID creatorId,
       @Valid @RequestBody AuditReviewRequest request) {
     return ApiResponse.ok(service.reviewAuditedCreator(creatorId, request));

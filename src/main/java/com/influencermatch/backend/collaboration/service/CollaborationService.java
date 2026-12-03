@@ -429,12 +429,42 @@ public class CollaborationService {
             ? collaborations.findByCampaignId(campaignId, pageable)
             : collaborations.findByCampaignIdAndStatus(campaignId, status, pageable);
 
+    List<Collaboration> content = page.getContent();
+    List<UUID> collabIds = content.stream().map(Collaboration::getId).toList();
+    Set<UUID> outcomeIds =
+        collabIds.isEmpty() ? Set.of() : outcomes.findCollaborationIdsWithOutcome(collabIds);
+    List<UUID> nonLegacyWithoutOutcomeIds =
+        content.stream()
+            .filter(c -> !outcomeIds.contains(c.getId()) && !"LEGACY".equals(c.getExecutionSource()))
+            .map(Collaboration::getId)
+            .toList();
+    Set<UUID> revisionOutcomeIds =
+        nonLegacyWithoutOutcomeIds.isEmpty()
+            ? Set.of()
+            : ((List<?>)
+                    entityManager
+                        .createNativeQuery(
+                            "select distinct collaboration_id from collaboration_outcome_revision"
+                                + " where collaboration_id in (:ids)")
+                        .setParameter("ids", nonLegacyWithoutOutcomeIds)
+                        .getResultList())
+                .stream()
+                    .map(id -> id instanceof UUID u ? u : UUID.fromString(id.toString()))
+                    .collect(java.util.stream.Collectors.toSet());
+    Set<UUID> reviewedIds =
+        collabIds.isEmpty() ? Set.of() : reviews.findCollaborationIdsWithReview(collabIds);
+    Map<UUID, List<CollaborationChannelDto>> channelsByCollab =
+        (deals == null || collabIds.isEmpty())
+            ? Map.of()
+            : deals.channelsByCollaborationIds(collabIds);
+
     List<CollaborationSummaryDto> items =
-        page.getContent().stream()
+        content.stream()
             .map(
                 c -> {
-                  boolean hasOutcome = hasRecordedOutcome(c);
-                  boolean hasReview = reviews.existsByCollaborationId(c.getId());
+                  boolean hasOutcome =
+                      outcomeIds.contains(c.getId()) || revisionOutcomeIds.contains(c.getId());
+                  boolean hasReview = reviewedIds.contains(c.getId());
                   String creatorName =
                       c.getCreator().getDisplayName() != null
                               && !c.getCreator().getDisplayName().isBlank()
@@ -458,7 +488,7 @@ public class CollaborationService {
                       c.getUpdatedAt(),
                       hasOutcome,
                       hasReview,
-                      deals.channels(c.getId()));
+                      channelsByCollab.getOrDefault(c.getId(), List.of()));
                 })
             .toList();
 

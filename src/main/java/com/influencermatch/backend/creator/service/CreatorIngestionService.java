@@ -81,8 +81,16 @@ public class CreatorIngestionService {
         creatorRepository
             .findLockedByPlatformAndExternalId(request.getPlatform(), request.getExternalId())
             .orElseGet(
-                () ->
-                    Creator.builder()
+                () -> {
+                  if ("TIKTOK".equalsIgnoreCase(request.getPlatform())) {
+                    var username = com.influencermatch.backend.creator.tiktok.TikTokUsernames.normalize(request.getUserName());
+                    if (!username.isBlank() && !creatorRepository.findTikTokByNormalizedUsername(username).isEmpty()) {
+                      throw new com.influencermatch.backend.exception.ConflictException(
+                          com.influencermatch.backend.exception.ErrorCode.CREATOR_IDENTITY_CONFLICT,
+                          "TikTok username already has a different external ID. Review both identities before creating another profile.");
+                    }
+                  }
+                  return Creator.builder()
                         .master(null)
                         .sourceType(CreatorSourceType.PUBLIC)
                         .platform(request.getPlatform())
@@ -91,7 +99,8 @@ public class CreatorIngestionService {
                             request.getIsStableExternalId() != null
                                 ? request.getIsStableExternalId()
                                 : true)
-                        .build());
+                        .build();
+                });
 
     // Refresh existing records even after followers fall; discovery applies the same admission floor.
     if (creator.getId() == null && (request.getFollowers() == null

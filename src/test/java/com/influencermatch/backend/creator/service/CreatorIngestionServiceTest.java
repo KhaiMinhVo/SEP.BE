@@ -23,6 +23,17 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 @ExtendWith(MockitoExtension.class)
 class CreatorIngestionServiceTest {
+  @Test void sameTikTokHandleWithDifferentExternalIdCannotCreateDuplicate() {
+    when(creatorRepository.findLockedByPlatformAndExternalId("TIKTOK","new-id")).thenReturn(Optional.empty());
+    when(creatorRepository.findTikTokByNormalizedUsername("khucanh.review"))
+        .thenReturn(java.util.List.of(Creator.builder().id(UUID.randomUUID()).externalId("old-id").build()));
+    var request=CreatorIngestionRequest.builder().platform("TIKTOK").externalId("new-id")
+        .userName("@KhuCanh.Review").creatorType("KOC").followers(49100L).build();
+    org.assertj.core.api.Assertions.assertThatThrownBy(()->service.ingestCreatorData(request))
+        .isInstanceOf(com.influencermatch.backend.exception.ConflictException.class);
+    verify(creatorRepository,never()).save(any());
+    verifyNoInteractions(metricRepository,postRepository);
+  }
 
   @Mock private CreatorRepository creatorRepository;
   @Mock private PublicCreatorMetricRepository metricRepository;

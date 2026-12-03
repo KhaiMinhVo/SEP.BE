@@ -163,6 +163,29 @@ class DataQualityServiceTest {
     verify(audit).record(eq("EXCLUDE_AUDITED_CREATOR"),anyString(),eq(m.getId()),any(),any(),eq("Store catalogue confirmed"));
   }
 
+  @Test void explicitRereviewCanReverseDecisionAndAppendsAudit() {
+    var m=pending();
+    var previous=LocalDateTime.of(2026,1,2,0,0);
+    m.setQualityReviewedAt(previous);
+    m.setCreatorType("BRAND");
+    var result=service.reviewAuditedCreator(m.getCreator().getId(), new AuditReviewRequest(
+        m.getId(),m.getCollectedAt(),"KEEP","Reviewed original content again","KOC","Beauty",previous));
+    assertThat(result.creatorType()).isEqualTo("KOC");
+    assertThat(result.qualityReviewedAt()).isAfter(previous);
+    assertThat(result.collectedAt()).isEqualTo(LocalDateTime.of(2026,1,1,0,0));
+    verify(audit).record(eq("KEEP_AUDITED_CREATOR"),anyString(),eq(m.getId()),any(),any(),eq("Reviewed original content again"));
+  }
+
+  @Test void rereviewRefusesChangedPreviousDecision() {
+    var m=pending();
+    var previous=LocalDateTime.of(2026,1,2,0,0);
+    m.setQualityReviewedAt(previous.plusSeconds(1));
+    assertThatThrownBy(()->service.reviewAuditedCreator(m.getCreator().getId(),new AuditReviewRequest(
+        m.getId(),m.getCollectedAt(),"EXCLUDE","Duplicate channel","REJECTED",null,previous)))
+        .isInstanceOf(ConflictException.class);
+    verify(metrics,never()).flush();verifyNoInteractions(audit);
+  }
+
   @ParameterizedTest @ValueSource(strings={"newSnapshot","updatedInPlace","alreadyReviewed"})
   void auditReviewRefusesStaleEvidenceOrExistingManagerDecisions(String conflict){
     var m=pending();

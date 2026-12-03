@@ -449,8 +449,10 @@ class CollaborationServiceTest {
     when(campaigns.findById(campaign.getId())).thenReturn(Optional.of(campaign));
     when(collaborations.findByCampaignId(eq(campaign.getId()), any()))
         .thenReturn(new PageImpl<>(List.of(collaboration), PageRequest.of(0, 20), 1));
-    when(outcomes.existsByCollaborationId(collaboration.getId())).thenReturn(true);
-    when(reviews.existsByCollaborationId(collaboration.getId())).thenReturn(false);
+    when(outcomes.findCollaborationIdsWithOutcome(List.of(collaboration.getId())))
+        .thenReturn(Set.of(collaboration.getId()));
+    when(reviews.findCollaborationIdsWithReview(List.of(collaboration.getId())))
+        .thenReturn(Set.of());
 
     var page = service.getCampaignCollaborations(campaign.getId(), null, PageRequest.of(0, 20));
     assertThat(page.totalElements()).isEqualTo(1);

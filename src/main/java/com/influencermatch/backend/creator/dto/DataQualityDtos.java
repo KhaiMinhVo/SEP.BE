@@ -49,5 +49,11 @@ public final class DataQualityDtos {
       @NotBlank @Pattern(regexp = "KEEP|EXCLUDE") String action,
       @NotBlank @Size(max = 255) String reason,
       @NotBlank @Pattern(regexp = "KOC|KOL|BRAND|REJECTED") String creatorType,
-      @Size(max = 120) String niche) {}
+      @Size(max = 120) String niche,
+      LocalDateTime expectedQualityReviewedAt) {
+    public AuditReviewRequest(UUID expectedMetricId, LocalDateTime expectedCollectedAt,
+        String action, String reason, String creatorType, String niche) {
+      this(expectedMetricId, expectedCollectedAt, action, reason, creatorType, niche, null);
+    }
+  }
 }

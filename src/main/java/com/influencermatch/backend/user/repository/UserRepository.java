@@ -36,14 +36,21 @@ public interface UserRepository extends JpaRepository<User, UUID>, org.springfra
     long getTotal();
   }
 
+  default java.util.List<MonthlyCount> countMonthlyGrowth(
+      java.time.LocalDateTime from, java.time.LocalDateTime to) {
+    // created_at is timestamp WITHOUT time zone. Bind calendar boundaries explicitly:
+    // JDBC Calendar conversion must not move a month boundary into the previous day.
+    return countMonthlyGrowthRange(from.toString(), to.toString());
+  }
+
   @org.springframework.data.jpa.repository.Query(value = """
-      SELECT to_char(created_at, 'YYYY-MM') AS month, count(*) AS total
-      FROM "user" WHERE created_at >= :from AND created_at < :to
+      SELECT to_char(created_at, 'YYYY-MM') AS month, count(*) AS total FROM "user"
+      WHERE created_at >= CAST(:from AS timestamp) AND created_at < CAST(:to AS timestamp)
       GROUP BY to_char(created_at, 'YYYY-MM')
       """, nativeQuery = true)
-  java.util.List<MonthlyCount> countMonthlyGrowth(
-      @org.springframework.data.repository.query.Param("from") java.time.LocalDateTime from,
-      @org.springframework.data.repository.query.Param("to") java.time.LocalDateTime to);
+  java.util.List<MonthlyCount> countMonthlyGrowthRange(
+      @org.springframework.data.repository.query.Param("from") String from,
+      @org.springframework.data.repository.query.Param("to") String to);
 
   long countByRoleAndStatus(Role role, com.influencermatch.backend.user.enums.UserStatus status);
 

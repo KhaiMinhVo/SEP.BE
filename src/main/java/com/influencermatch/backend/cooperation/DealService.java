@@ -1252,6 +1252,34 @@ public class DealService {
   }
 
   @Transactional(readOnly = true)
+  public java.util.Map<UUID, java.util.List<com.influencermatch.backend.collaboration.dto.CollaborationChannelDto>>
+      channelsByCollaborationIds(java.util.Collection<UUID> collaborationIds) {
+    if (collaborationIds == null || collaborationIds.isEmpty()) return java.util.Map.of();
+    var result =
+        new java.util.HashMap<
+            UUID, java.util.List<com.influencermatch.backend.collaboration.dto.CollaborationChannelDto>>();
+    UUID[] ids = collaborationIds.toArray(UUID[]::new);
+    store.db.query(
+        "select cc.collaboration_id,cc.creator_id,cc.relationship_id,c.master_id,c.platform,c.user_name"
+            + " from collaboration_channel cc join creator c on c.id=cc.creator_id"
+            + " where cc.collaboration_id = ANY(?) order by cc.collaboration_id, cc.creator_id",
+        rs -> {
+          UUID collabId = rs.getObject(1, UUID.class);
+          result
+              .computeIfAbsent(collabId, k -> new java.util.ArrayList<>())
+              .add(
+                  new com.influencermatch.backend.collaboration.dto.CollaborationChannelDto(
+                      rs.getObject(2, UUID.class),
+                      rs.getObject(3, UUID.class),
+                      rs.getObject(4, UUID.class),
+                      rs.getString(5),
+                      rs.getString(6)));
+        },
+        (Object) ids);
+    return result;
+  }
+
+  @Transactional(readOnly = true)
   public Object portalHistory(UUID id) {
     var d = store.deal(id);
     portalAccess(d);

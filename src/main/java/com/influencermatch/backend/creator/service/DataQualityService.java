@@ -183,7 +183,7 @@ public class DataQualityService {
     metric = metrics.findLocked(metric.getId()).orElseThrow(() -> new NotFoundException("Metric not found"));
     em.refresh(metric);
     if (!metric.getId().equals(request.expectedMetricId()) || !request.expectedCollectedAt().equals(metric.getCollectedAt())
-        || metric.getQualityReviewedAt() != null)
+        || !java.util.Objects.equals(metric.getQualityReviewedAt(), request.expectedQualityReviewedAt()))
       throw new ConflictException(ErrorCode.DATA_QUALITY_REVIEW_CONFLICT,
           "Hồ sơ đã có dữ liệu mới hoặc đã được duyệt. Vui lòng tải lại trạng thái.");
     QualityItem before = item(metric);
@@ -205,7 +205,7 @@ public class DataQualityService {
     metric.setCreatorType(request.creatorType());
     if (keep) { metric.setNiche(approvedNiche); metric.setCategory(approvedCategory); }
     metric.setQualityReviewedBy(Permissions.actor());
-    metric.setQualityReviewedAt(LocalDateTime.now());
+    metric.setQualityReviewedAt(LocalDateTime.now().truncatedTo(java.time.temporal.ChronoUnit.MICROS));
     metrics.flush();
     QualityItem after = item(metric);
     boolean afterEligible = metrics.discoverableCreatorIds(List.of(creatorId)).contains(creatorId);

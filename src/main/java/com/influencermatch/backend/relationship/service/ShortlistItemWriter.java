@@ -98,7 +98,7 @@ public class ShortlistItemWriter {
                   .recommendationRun(run)
                   .status(ShortlistStatus.SAVED)
                   .addedAt(
-                      LocalDateTime.ofInstant(clock.instant(), java.time.ZoneId.systemDefault()))
+                      LocalDateTime.ofInstant(clock.instant(), java.time.ZoneOffset.UTC))
                   .build());
       action = "ADDED";
     }

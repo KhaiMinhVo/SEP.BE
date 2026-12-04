@@ -792,8 +792,8 @@ public class DealService {
     UUID collaboration = UUID.randomUUID();
     store.db.update(
         "insert into"
-            + " collaboration(id,relationship_id,campaign_id,creator_id,master_id,agreed_fee,currency,status,payment_status,note,updated_at,committed_kpi_type,committed_kpi_target)"
-            + " values(?,?,?,?,?,?,?,'PLANNED','PENDING',?,?,?,?)",
+            + " collaboration(id,relationship_id,campaign_id,creator_id,master_id,agreed_fee,currency,status,payment_status,note,updated_at,committed_kpi_type,committed_kpi_target,contract_policy)"
+            + " values(?,?,?,?,?,?,?,'PLANNED','PENDING',?,?,?,?,?)",
         collaboration,
         primary.get("relationship_id"),
         campaign,
@@ -804,7 +804,7 @@ public class DealService {
         p.get("terms"),
         store.time(),
         p.get("kpi_type"),
-        p.get("kpi_target"));
+        p.get("kpi_target"), request.contractPolicy() == null ? "NONE" : request.contractPolicy());
     for (var m : members)
       store.db.update(
           "insert into collaboration_channel values(?,?,?)",
@@ -966,9 +966,19 @@ public class DealService {
         throw conflict("Campaign must be ACTIVE");
       var c =
           store.one(
-              "select status,management_mode from collaboration where id=? for update", d.get("collaboration_id"));
+              "select status,management_mode,contract_policy from collaboration where id=? for update", d.get("collaboration_id"));
       if (!"PLANNED".equals(c.get("status")))
         throw conflict("Only PLANNED collaboration may start");
+      if (!"NONE".equals(c.get("contract_policy"))) {
+        var effective = store.db.queryForList(
+            "select status,verification_level from effective_collaboration_contract where collaboration_id=? for update",
+            d.get("collaboration_id"));
+        boolean satisfied = effective.stream().anyMatch(contract ->
+            ("SIGNED".equals(contract.get("status")) &&
+                ("OTP_CONFIRMED".equals(contract.get("verification_level")) || "PROVIDER_VERIFIED".equals(contract.get("verification_level"))))
+            || ("DOCUMENT_REQUIRED".equals(c.get("contract_policy")) && "EXTERNAL_UPLOADED".equals(contract.get("status"))));
+        if (!satisfied) throw conflict("Collaboration contract requirement is not satisfied");
+      }
       if (!"BRAND_MANAGED".equals(c.get("management_mode"))
           && !"READY".equals(assignmentStatus(uuid(d.get("collaboration_id")), d)))
         throw conflict("An eligible Creator must confirm the assignment before start");

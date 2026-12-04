@@ -22,7 +22,7 @@ class LiveDiscoveryMigrationTest {
       jdbc.execute("CREATE TABLE migration_preservation_probe(id integer PRIMARY KEY, value text)");
       jdbc.update("INSERT INTO migration_preservation_probe VALUES(1,'keep-existing-data')");
 
-      var upgrade = Flyway.configure().dataSource(source).locations("classpath:db/migration").load();
+      var upgrade = Flyway.configure().dataSource(source).locations("classpath:db/migration").target("64").load();
       assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(2);
       upgrade.validate();
       assertThat(upgrade.info().current().getVersion().toString()).isEqualTo("64");

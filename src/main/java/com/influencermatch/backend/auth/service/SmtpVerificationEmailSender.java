@@ -44,6 +44,14 @@ public class SmtpVerificationEmailSender implements VerificationEmailSender {
   }
 
   @Override
+  public void sendContractCode(String email,String code) {
+    deliver(email,"InfluencerMatch - Xác thực hợp đồng","Mã OTP của bạn là "+code+". Mã có hiệu lực 5 phút.");
+  }
+  @Override
+  public void sendContractLink(String email,String link) {
+    deliver(email,"InfluencerMatch - Lời mời ký hợp đồng","Mở liên kết để xem thông tin và xác thực email: "+link);
+  }
+  @Override
   public void sendCreatorInvitation(String email, String link) {
     deliverHtml(email, CreatorRegistrationEmail.SUBJECT, CreatorRegistrationEmail.text(link), CreatorRegistrationEmail.html(link));
   }

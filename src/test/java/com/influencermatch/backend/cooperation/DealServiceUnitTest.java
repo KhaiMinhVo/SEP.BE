@@ -220,9 +220,9 @@ class DealServiceUnitTest {
         }
         return recipients;
       }
-      if (sql.contains("select status,management_mode from collaboration")
+      if (sql.contains("select status,management_mode,contract_policy from collaboration")
           || sql.contains("select status from collaboration")) {
-        return List.of(Map.of("status", collaborationStatus, "management_mode", "BRAND_MANAGED"));
+        return List.of(Map.of("status", collaborationStatus, "management_mode", "BRAND_MANAGED", "contract_policy", "NONE"));
       }
       if (sql.contains("select agreed_fee from collaboration")) {
         return List.of(Map.of("agreed_fee", proposal != null ? proposal.get("fee") : BigDecimal.ZERO));
@@ -272,7 +272,7 @@ class DealServiceUnitTest {
     assertThat(res.get("status").asText()).isEqualTo("CONFIRMED");
     assertThat(res.get("revision").asLong()).isEqualTo(3L);
     verify(executionSnapshot).create(any(), eq(proposalId), any(), eq("PROPOSAL"));
-    verify(db).update(startsWith("insert into collaboration("), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+    verify(db).update(startsWith("insert into collaboration("), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq("NONE"));
   }
 
   @Test

@@ -147,7 +147,7 @@ public class CollaborationExecution {
       return ((ObjectNode) snapshot).put("videoSubmissionRequired", videos.required());
     }
     var result = select(snapshot, "id", "campaignId", "campaignStatus", "status", "agreedFee",
-        "currency", "executionSource", "executionRevision", "managementMode", "completionMethod",
+        "currency", "contractPolicy", "executionSource", "executionRevision", "managementMode", "completionMethod",
         "terminatedAt", "terminationReason", "terminationEvidence", "terminationMethod", "terminationAgreedAt", "exitRequests");
     result.put("videoSubmissionRequired", videos.required());
     var deliverables = result.putArray("deliverables");
@@ -1187,6 +1187,7 @@ public class CollaborationExecution {
         .put("completionMethod", review == null ? "WITHOUT_REVIEW" : "WITH_REVIEW")
         .put("completionOccurredAt", businessOccurredAt.toInstant().toString())
         .put("brandProfileId", collaboration.get("brand_profile_id").toString())
+        .put("contractPolicy", collaboration.get("contract_policy").toString())
         .put("managementMode", collaboration.get("management_mode").toString())
         .put("outcomeRevision", outcomeRevision)
         .put("reviewerAuthenticated", review != null)

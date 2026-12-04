@@ -71,7 +71,13 @@ public final class CooperationDtos {
       Instant agreedAt,
       @Size(max = 100) String evidenceSource,
       @Size(max = 2000) String evidenceUrl,
-      @Size(max = 2000) String evidenceDescription) {}
+      @Size(max = 2000) String evidenceDescription,
+      @Pattern(regexp = "NONE|DOCUMENT_REQUIRED|VERIFIED_SIGNATURE_REQUIRED") String contractPolicy) {
+    public Confirm(long expectedRevision, String agreementSource, Instant agreedAt, String evidenceSource,
+        String evidenceUrl, String evidenceDescription) {
+      this(expectedRevision, agreementSource, agreedAt, evidenceSource, evidenceUrl, evidenceDescription, null);
+    }
+  }
 
   public record Cancel(@Min(1) long expectedRevision, @NotBlank @Size(max = 1000) String reason) {}
 

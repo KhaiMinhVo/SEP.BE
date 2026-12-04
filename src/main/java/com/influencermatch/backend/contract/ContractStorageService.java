@@ -77,7 +77,7 @@ public final class ContractStorageService {
     return pdf;
   }
 
-  static String hash(byte[] bytes) {
+  public static String hash(byte[] bytes) {
     try {
       return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     } catch (NoSuchAlgorithmException e) { throw new IllegalStateException(e); }

@@ -23,7 +23,6 @@ public class ContractController {
     return ApiResponse.ok(service.detail(collaboration).orElse(null));
   }
 
-  @PostMapping
   public ApiResponse<?> draft(@PathVariable UUID collaboration,@RequestHeader("Idempotency-Key") String key,@Valid @RequestBody Draft request) throws IOException {
     return ApiResponse.ok(writes.run("draft:"+collaboration,key,request,()->service.draft(collaboration,request.extraTerms())));
   }
@@ -34,7 +33,6 @@ public class ContractController {
         .body(service.file(collaboration,id));
   }
   public record Edit(long expectedVersion,@NotNull @Size(max=10000) String extraTerms) {}
-  @PutMapping("/{id}")
   public ApiResponse<?> edit(@PathVariable UUID collaboration,@PathVariable UUID id,@RequestHeader("Idempotency-Key") String key,@Valid @RequestBody Edit input) throws IOException {
     return ApiResponse.ok(writes.run("edit:"+collaboration+":"+id,key,input,()->service.edit(collaboration,id,input.expectedVersion(),input.extraTerms())));
   }
@@ -48,7 +46,6 @@ public class ContractController {
   public void terminate(@PathVariable UUID collaboration,@PathVariable UUID id,@RequestHeader("Idempotency-Key") String key,@Valid @RequestBody Decision body) throws IOException {
     writes.run("terminate:"+collaboration+":"+id,key,body,()->{service.close(collaboration,id,body.expectedVersion(),body.reason(),true); return true;});
   }
-  @PostMapping(value="/{id}/external-upload",consumes=MediaType.MULTIPART_FORM_DATA_VALUE)
   public ApiResponse<?> external(@PathVariable UUID collaboration,@PathVariable UUID id,@RequestParam long expectedVersion,
       @RequestHeader("Idempotency-Key") String key,@RequestPart org.springframework.web.multipart.MultipartFile file) throws IOException {
     if (file.getSize()>15L*1024*1024) throw new com.influencermatch.backend.exception.ValidationException("PDF exceeds 15 MiB");

@@ -21,6 +21,7 @@ import org.springframework.boot.test.mock.mockito.SpyBean;
 
 abstract class ExecutionScenarioSupport extends PostgresApiTestSupport {
   boolean startImmediately() { return true; }
+  boolean confirmImmediately() { return true; }
   @Autowired CreatorRepository creators;
   @Autowired CreatorMasterRepository masters;
   @SpyBean AuditService audit;
@@ -104,6 +105,7 @@ abstract class ExecutionScenarioSupport extends PostgresApiTestSupport {
                     "maxRevisionRounds",
                     1))),
         200);
+    if (!confirmImmediately()) return;
     var result =
         request(
             brand,

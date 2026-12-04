@@ -82,6 +82,21 @@ public class CollaborationVideoStorage {
     return client.getObjectAsBytes(r -> r.bucket(bucket).key("contracts/" + id + ".pdf")).asByteArray();
   }
 
+  public UUID storeContractWord(byte[] bytes) {
+    requireStorage();
+    UUID id = UUID.randomUUID();
+    client.putObject(r -> r.bucket(bucket).key("contracts/" + id + ".docx")
+        .contentType("application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        .ifNoneMatch("*").cacheControl("private, no-store"),
+        software.amazon.awssdk.core.sync.RequestBody.fromBytes(bytes));
+    return id;
+  }
+
+  public byte[] readContractWord(UUID id) {
+    requireStorage();
+    return client.getObjectAsBytes(r -> r.bucket(bucket).key("contracts/" + id + ".docx")).asByteArray();
+  }
+
   boolean available() {
     return client != null;
   }

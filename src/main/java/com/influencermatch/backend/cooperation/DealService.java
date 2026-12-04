@@ -32,6 +32,7 @@ public class DealService {
   @org.springframework.beans.factory.annotation.Autowired RecommendationContactPolicy contactPolicy;
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   com.influencermatch.backend.notification.service.NotificationService notificationService;
+  @org.springframework.beans.factory.annotation.Autowired DealContractDocuments handContracts;
   @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager em;
 
   UUID actor() {
@@ -332,6 +333,7 @@ public class DealService {
     v.put("brandName", info.get("business_name"));
     v.put("plannedContactChannel", delivery.plannedContactChannel(d));
     v.put("availableDeliveryMethods", delivery.availableDeliveryMethods(d));
+    v.put("handSignatureRequired", store.optional("select id from deal_contract_document where deal_id=? limit 1", d.get("id")).isPresent());
     for (String k :
         List.of(
             "id",
@@ -571,7 +573,12 @@ public class DealService {
     var proposal = store.latest(id);
     if (!"OFFER".equals(proposal.get("kind"))) throw conflict("Issue a Brand OFFER before sending an invitation");
     contactPolicy.requirePreviouslyEvaluated(campaign, store.members(id).stream().map(row -> uuid(row.get("creator_id"))).toList());
+    var state = handContracts.status(id, uuid(proposal.get("id")), true);
+    if (request.signedDocumentId() == null || !request.signedDocumentId().equals(state.brandSignedId()))
+      throw conflict("Hãy tải lên và kiểm tra bản Brand đã ký của đề xuất hiện tại.");
+    if (!state.sent()) invalidate(id);
     var result = delivery.enqueue(d, proposal, request.deliveryMethod());
+    handContracts.deliver(request.signedDocumentId(), uuid(result.get("invitationId")));
     record(
         id,
         "INVITATION_CREATED",
@@ -648,6 +655,8 @@ public class DealService {
     if (action.equals("accept") && !"OFFER".equals(p.get("kind")))
       throw conflict("Brand must issue an offer before acceptance");
     if (action.equals("accept")) {
+      if (store.optional("select id from deal_contract_document where deal_id=? limit 1", id).isPresent())
+        throw conflict("Hãy tải bản hợp đồng ký hai bên và xác nhận hợp tác.");
       if (Objects.equals(d.get("accepted_revision"), p.get("revision"))) return view(d);
       store.db.update(
           "update cooperation_deal set accepted_revision=?,accepted_by=?,accepted_at=?,updated_at=?"
@@ -723,10 +732,17 @@ public class DealService {
     rev(d, request.expectedRevision());
     mutable(d);
     currentOwnership(d);
+    var p = store.latest(id);
+    if (store.optional("select id from deal_contract_document where deal_id=? limit 1", id).isPresent())
+      throw conflict("Creator cần nộp bản ký hai bên và xác nhận hợp tác.");
+    return finalizeDeal(campaign, id, request, key, scope, d, p, null, request);
+  }
+
+  private JsonNode finalizeDeal(UUID campaign, UUID id, CooperationDtos.Confirm request, String key,
+      String scope, Map<String,Object> d, Map<String,Object> p, UUID signedDocument, Object replayBody) {
     var c = store.one("select * from campaign where id=?", campaign);
     if (!Set.of("READY_FOR_DISCOVERY", "ACTIVE").contains(c.get("status")))
       throw conflict("Campaign must be READY_FOR_DISCOVERY or ACTIVE");
-    var p = store.latest(id);
     if ("PORTAL".equals(request.agreementSource())) {
       if (!Objects.equals(d.get("accepted_revision"), p.get("revision")))
         throw conflict("Current proposal has not been accepted");
@@ -834,6 +850,7 @@ public class DealService {
       proof.put("evidenceUrl", request.evidenceUrl());
       proof.put("evidenceDescription", request.evidenceDescription());
     }
+    if (signedDocument != null) handContracts.complete(id, collaboration, p, signedDocument);
     record(id, "DEAL_CONFIRMED", store.revision(d) + 1, proof);
     var response = view(store.deal(id));
     response.put(
@@ -841,7 +858,130 @@ public class DealService {
         c.get("target_creator_count") instanceof Number n && recipients.size() > n.intValue()
             ? List.of("TARGET_CREATOR_COUNT_EXCEEDED")
             : List.of());
-    return remembered(scope, key, request, response);
+    return remembered(scope, key, replayBody, response);
+  }
+
+  private boolean legacyHandSignature(Map<String,Object> deal) {
+    UUID collaboration = uuid(deal.get("collaboration_id"));
+    return collaboration != null && store.optional("""
+        select id from collaboration_contract where collaboration_id=? and termination_reason='HAND_SIGNATURE_REQUIRED'
+          and not exists (select 1 from collaboration_contract
+            where collaboration_id=? and (status in ('SIGNED','EXTERNAL_UPLOADED','TERMINATED_RECORDED')
+              or signing_method='HAND_SIGNED'))
+        limit 1
+        """, collaboration, collaboration).isPresent();
+  }
+
+  @Transactional(readOnly = true)
+  public Map<String,Object> legacyContractDeal(UUID collaboration) {
+    var possible = store.optional("select * from cooperation_deal where collaboration_id=?", collaboration);
+    if (possible.isEmpty()) return Map.of();
+    var deal = possible.get();
+    if (Permissions.actor().getRole() == com.influencermatch.backend.user.enums.Role.CREATOR) portalAccess(deal);
+    else readOwned(uuid(deal.get("campaign_id")), uuid(deal.get("id")));
+    return legacyHandSignature(deal) ? view(deal) : Map.of();
+  }
+
+  @Transactional(readOnly = true)
+  public DealContractDocuments.Status contractStatus(UUID campaign, UUID id) {
+    var deal = campaign == null ? store.deal(id) : readOwned(campaign, id);
+    if (campaign == null) portalAccess(deal);
+    return handContracts.status(id, uuid(store.latest(id).get("id")), campaign != null);
+  }
+
+  @Transactional(readOnly = true)
+  public DealContractDocuments.DocumentFile contractFile(UUID campaign, UUID id, UUID file, boolean word) {
+    if (campaign != null) {
+      readOwned(campaign, id);
+    } else {
+      var deal = store.deal(id);
+      portalAccess(deal);
+      var state = handContracts.status(id, uuid(store.latest(id).get("id")), false);
+      boolean available = "CONFIRMED".equals(deal.get("status")) || handContracts.live(state.brandSignedId());
+      if (!available || (!file.equals(state.brandSignedId()) && !file.equals(state.bothSignedId())))
+        throw new NotFoundException("Contract file not found");
+    }
+    return handContracts.file(id, file, word);
+  }
+
+  @Transactional(rollbackFor = Exception.class)
+  public DealContractDocuments.Status prepareContract(UUID campaign, UUID id, long revision, UUID previousDraft,
+      String extra, byte[] upload, boolean word) throws java.io.IOException {
+    var deal = locked(campaign, id);
+    rev(deal, revision);
+    currentOwnership(deal);
+    if (!legacyHandSignature(deal)) mutable(deal);
+    var proposal = store.latest(id);
+    if (!"OFFER".equals(proposal.get("kind")) && !legacyHandSignature(deal))
+      throw conflict("Lưu đề xuất của Brand trước khi tạo hợp đồng.");
+    UUID proposalId = uuid(proposal.get("id"));
+    var state = handContracts.status(id, proposalId, true);
+    if (!Objects.equals(previousDraft, state.draftId()) || state.sent())
+      throw conflict("Bản hợp đồng đã thay đổi. Hãy tải lại hoặc lưu một đề xuất mới.");
+    handContracts.draft(id, proposal, actor(), upload == null ? extra : state.extraTerms(), upload, word);
+    return handContracts.status(id, proposalId, true);
+  }
+
+  @Transactional
+  public DealContractDocuments.Status uploadSignedContract(UUID campaign, UUID id, long revision, UUID parent, byte[] bytes) {
+    boolean brand = campaign != null;
+    var deal = brand ? locked(campaign, id) : portalLocked(id);
+    rev(deal, revision);
+    currentOwnership(deal);
+    if (!legacyHandSignature(deal)) mutable(deal);
+    var proposal = store.latest(id);
+    UUID proposalId = uuid(proposal.get("id"));
+    var state = handContracts.status(id, proposalId, brand);
+    if (brand ? state.sent() || !parent.equals(state.draftId())
+        : !parent.equals(state.brandSignedId()) || !handContracts.live(parent))
+      throw conflict("Bản hợp đồng đã thay đổi hoặc lời mời đã hết hạn.");
+    handContracts.save(id, proposal, actor(), brand ? "BRAND_SIGNED" : "BOTH_SIGNED", parent, "", bytes, null);
+    return handContracts.status(id, proposalId, brand);
+  }
+
+  @Transactional
+  public DealContractDocuments.Status sendLegacyContract(UUID campaign, UUID id, long revision, UUID signed) {
+    var deal = locked(campaign, id);
+    rev(deal, revision);
+    currentOwnership(deal);
+    UUID proposal = uuid(store.latest(id).get("id"));
+    var state = handContracts.status(id, proposal, true);
+    if (!legacyHandSignature(deal) || !signed.equals(state.brandSignedId()))
+      throw conflict("Hãy tải lên bản Brand đã ký của hợp tác này.");
+    if (state.sent()) return state;
+    handContracts.deliver(signed, null);
+    store.optional("select user_id from creator_master where id=?", deal.get("master_id"))
+        .map(row -> uuid(row.get("user_id"))).ifPresent(recipient -> {
+          if (notificationService != null) notificationService.createAndDispatch(recipient,
+              com.influencermatch.backend.notification.enums.NotificationType.COOPERATION_INVITATION,
+              "Brand đã gửi hợp đồng ký tay", "Mở hồ sơ hợp tác để tải hợp đồng và ký.",
+              "COOPERATION_DEAL", id);
+        });
+    return handContracts.status(id, proposal, true);
+  }
+
+  @Transactional
+  public JsonNode confirmSignedContract(UUID id, DealContractController.Decision input, String key) {
+    var deal = portalLocked(id);
+    String scope = "hand-contract-confirm:" + id;
+    var cached = replay(scope, key, input);
+    if (cached != null) return cached;
+    rev(deal, input.revision());
+    var proposal = store.latest(id);
+    var state = handContracts.status(id, uuid(proposal.get("id")), false);
+    if (!input.documentId().equals(state.bothSignedId()) || !handContracts.live(state.brandSignedId()))
+      throw conflict("Bản ký hai bên không còn thuộc lời mời hiện tại.");
+    if (legacyHandSignature(deal)) {
+      handContracts.complete(id, uuid(deal.get("collaboration_id")), proposal, input.documentId());
+      return remembered(scope, key, input, view(deal));
+    }
+    mutable(deal);
+    store.db.update("update cooperation_deal set accepted_revision=?,accepted_by=?,accepted_at=? where id=?",
+        proposal.get("revision"), actor(), store.time(), id);
+    deal = store.deal(id);
+    return finalizeDeal(uuid(deal.get("campaign_id")), id,
+        new CooperationDtos.Confirm(input.revision(), "PORTAL", null, null, null, null, "DOCUMENT_REQUIRED"),
+        key, scope, deal, proposal, input.documentId(), input);
   }
 
   static boolean blank(String s) {

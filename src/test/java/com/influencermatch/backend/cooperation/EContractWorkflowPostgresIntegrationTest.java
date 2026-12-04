@@ -74,8 +74,12 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     request(brand,path+"/submit",Map.of("revision",4,"attemptId",next),200);
     call(owner,put(path+"/party"),Map.of("revision",4,"fields",creatorFields),409);
     request(owner,path+"/signing-link",null,409);
-    when(provider.get("/contracts/{id}","remote-two")).thenReturn(remote("in_signing","signed","pending"));
-    request(brand,path+"/refresh",null,200);
+    when(provider.get("/contracts/{id}","remote-two")).thenReturn(json.createObjectNode().put("status","in_signing"));
+    var listed = json.createObjectNode();
+    var brandSigner = listed.putArray("data").addObject().put("status","signed");
+    brandSigner.putObject("externalSigner").put("email",brand.getEmail());
+    when(provider.get("/contracts/{id}/signers","remote-two")).thenReturn(listed);
+    assertThat(request(brand,path+"/refresh",null,200).path("brandSigned").asBoolean()).isTrue();
     request(owner,path+"/signing-link",null,409);
     request(brand,path+"/release",null,200);
 

@@ -256,25 +256,41 @@ class EContractWorkflow {
     }
     if (Set.of("in_signing","completed").contains(remoteState) && !state.equals("PREPARING")) {
       var payloadSigners = data.path("payload").path("signers");
-      boolean brandSigned = signed(external,payloadSigners.get(0));
-      boolean creatorSigned = signed(external,payloadSigners.get(1));
+      boolean completed = remoteState.equals("completed");
+      var signers = external.path("signers");
+      boolean brandSigned = data.path("brandSigned").asBoolean() || signed(signers,payloadSigners.get(0));
+      boolean creatorSigned = data.path("creatorSigned").asBoolean() || signed(signers,payloadSigners.get(1));
+      if (!brandSigned || (completed && !creatorSigned)) {
+        var listed = signerList(client.get("/contracts/{id}/signers",remote));
+        brandSigned |= signed(listed,payloadSigners.get(0));
+        creatorSigned |= signed(listed,payloadSigners.get(1));
+      }
       data.put("brandSigned",brandSigned);
-      if (remoteState.equals("completed") && brandSigned && creatorSigned && Boolean.TRUE.equals(a.get("released"))) {
+      data.put("creatorSigned",creatorSigned);
+      if (completed && brandSigned && creatorSigned && Boolean.TRUE.equals(a.get("released"))) {
         persistFinal(id,a,data);
       } else move(a,"SIGNING",data);
     }
   }
 
-  private boolean signed(JsonNode external,JsonNode person) {
-    for (var signer : external.path("signers"))
-      if (matches(signer,person) && "signed".equals(signer.path("status").asText())) return true;
+  private JsonNode signerList(JsonNode response) {
+    if (response == null) return store.json.createArrayNode();
+    var data = response.has("data") ? response.path("data") : response;
+    return data.isArray() ? data : data.path("signers");
+  }
+
+  private boolean signed(JsonNode signers,JsonNode person) {
+    for (var signer : signers)
+      if (matches(signer,person) && "signed".equalsIgnoreCase(signer.path("status").asText())) return true;
     return false;
   }
 
   private boolean matches(JsonNode signer,JsonNode person) {
-    String externalId = signer.path("externalId").asText();
-    return (externalId.isBlank() || person.path("externalId").asText().equals(externalId))
-        && person.path("email").asText().equalsIgnoreCase(signer.path("email").asText());
+    String externalId = signer.path("externalId").asText(signer.path("external_id").asText());
+    String email = signer.path("email").asText(signer.path("signerEmail").asText(
+        signer.path("externalSigner").path("email").asText(signer.path("external_signer").path("email").asText())));
+    return !email.isBlank() && (externalId.isBlank() || person.path("externalId").asText().equals(externalId))
+        && person.path("email").asText().equalsIgnoreCase(email.trim());
   }
 
   private void move(Map<String,Object> attempt, String state, JsonNode data) {
@@ -402,6 +418,18 @@ class EContractWorkflow {
     var a=attempt(row(id,true));
     if (!remote.equals(provider(a))) return;
     if (store.db.update("insert into cooperation_econtract_event(event_id) values(?) on conflict do nothing",eventId)==0) return;
+    String eventType = event.path("event").asText();
+    var signer = event.path("data").path("signer");
+    if (Set.of("signer.completed","contract.signed").contains(eventType)
+        && "signed".equalsIgnoreCase(signer.path("status").asText())
+        && Set.of("SIGNING","SUBMITTING").contains(a.get("state"))) {
+      var data = (com.fasterxml.jackson.databind.node.ObjectNode)store.decode(a.get("provider_data"));
+      var expected = data.path("payload").path("signers");
+      if (matches(signer,expected.path(0))) data.put("brandSigned",true);
+      if (matches(signer,expected.path(1))) data.put("creatorSigned",true);
+      move(a,Objects.toString(a.get("state")),data);
+      a = attempt(row(id,false));
+    }
     refreshAttempt(id,a,false);
   }
 

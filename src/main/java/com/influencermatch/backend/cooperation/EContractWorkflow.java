@@ -37,7 +37,7 @@ class EContractWorkflow {
 
   record Status(long revision, boolean editable, boolean prepareReady, boolean released,
       boolean brandSigned, boolean creatorSigned, boolean finalReady, String state, Map<String,String> fields, String email,
-      UUID attemptId) {}
+      UUID attemptId, List<String> missingParties, boolean draftNeedsRefresh) {}
 
   private record Context(Map<String,Object> deal, Map<String,Object> contract, Map<String,Object> attempt, boolean brand) {}
 
@@ -135,11 +135,15 @@ class EContractWorkflow {
         select id from collaboration_contract where collaboration_id=? and proposal_id=? and signing_method='ECONTRACT'
           and final_key is not null order by created_at desc limit 1
         """, c.get("collaboration_id"),c.get("proposal_id")).isPresent();
-    return new Status(((Number)c.get("revision")).longValue(),
-        "CONFIRMED".equals(context.deal().get("status")) && (a.isEmpty() || EDITABLE.contains(state)),
-        complete(fields(c, true), BRAND) && complete(fields(c, false), CREATOR),
+    var missing = new ArrayList<String>(2);
+    if (!complete(fields(c,true), BRAND)) missing.add("BRAND");
+    if (!complete(fields(c,false), CREATOR)) missing.add("CREATOR");
+    boolean editable = "CONFIRMED".equals(context.deal().get("status")) && (a.isEmpty() || EDITABLE.contains(state));
+    boolean stale = editable && "DRAFT".equals(state) && missing.isEmpty()
+        && !currentDraft(context,uuid(c.get("collaboration_id")));
+    return new Status(((Number)c.get("revision")).longValue(), editable, missing.isEmpty(),
         Boolean.TRUE.equals(a.get("released")), data.path("brandSigned").asBoolean(), data.path("creatorSigned").asBoolean(), finalReady,
-        state, ownFields, email, uuid(a.get("id")));
+        state, ownFields, email, uuid(a.get("id")), List.copyOf(missing), stale);
   }
 
   @Transactional(readOnly=true)

@@ -44,10 +44,12 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
 
     String path="/collaborations/"+id+"/econtract";
     call(account(Role.CREATOR),get(path),null,404);
+    assertThat(call(brand,get(path),null,200).path("data").path("missingParties").toString()).isEqualTo("[\"BRAND\",\"CREATOR\"]");
     call(owner,put(path+"/party"),Map.of("revision",1,"fields",Map.of("client_name","Other Brand")),400);
     var brandFields=Map.of("client_name","Brand test","client_address","Đà Nẵng","client_tax_code","123",
         "client_rep","Đại diện Brand","client_rep_title","Giám đốc","sign_place","Đà Nẵng");
-    call(brand,put(path+"/party"),Map.of("revision",1,"fields",brandFields),200);
+    assertThat(call(brand,put(path+"/party"),Map.of("revision",1,"fields",brandFields),200)
+        .path("data").path("missingParties").toString()).isEqualTo("[\"CREATOR\"]");
     var creatorFields=new HashMap<>(Map.of("contractor_name","Creator test","contractor_birth_date","2000-01-01",
         "contractor_id_no","12345","contractor_id_issue","2024 / Đà Nẵng","contractor_address","Đà Nẵng",
         "contractor_bank_account","888 test","contractor_tax_code","999"));
@@ -65,14 +67,16 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     request(brand,path+"/refresh",null,200);
     preview(path,attempt);
     creatorFields.put("contractor_address","Hà Nội");
-    call(owner,put(path+"/party"),Map.of("revision",3,"fields",creatorFields),200);
+    call(owner,put("/me/contract-profile"),creatorFields,200);
+    assertThat(call(brand,get(path),null,200).path("data").path("draftNeedsRefresh").asBoolean()).isTrue();
     request(brand,path+"/submit",Map.of("revision",3,"attemptId",attempt),409);
 
-    var next=request(brand,path+"/draft",Map.of("revision",4),200).path("attemptId").asText();
+    var next=request(brand,path+"/draft",Map.of("revision",3),200).path("attemptId").asText();
+    assertThat(next).isNotEqualTo(attempt);
     request(brand,path+"/refresh",null,200);
     preview(path,next);
-    request(brand,path+"/submit",Map.of("revision",4,"attemptId",next),200);
-    call(owner,put(path+"/party"),Map.of("revision",4,"fields",creatorFields),409);
+    request(brand,path+"/submit",Map.of("revision",3,"attemptId",next),200);
+    call(owner,put(path+"/party"),Map.of("revision",3,"fields",creatorFields),409);
     request(owner,path+"/signing-link",null,409);
     when(provider.get("/contracts/{id}","remote-two")).thenReturn(json.createObjectNode().put("status","in_signing"));
     var listed = json.createObjectNode();
@@ -86,8 +90,10 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     assertThat(jdbc.queryForObject("select count(*) from notification where entity_id=? and type='COOPERATION_CONTRACT_READY'",
         Integer.class,deal)).isEqualTo(1);
     call(owner,get("/collaborations/"+id),null,403);
+    call(brand,get("/collaborations/"+id),null,200);
     creatorFields.put("contractor_address","Huế");
-    call(owner,put(path+"/party"),Map.of("revision",4,"fields",creatorFields),200);
+    call(owner,put("/me/contract-profile"),creatorFields,200);
+    assertThat(call(brand,get(path),null,200).path("data").path("draftNeedsRefresh").asBoolean()).isFalse();
     assertThat(jdbc.queryForObject("select creator_fields->>'contractor_address' from cooperation_econtract where collaboration_id=?",
         String.class,id)).isEqualTo("Hà Nội");
 

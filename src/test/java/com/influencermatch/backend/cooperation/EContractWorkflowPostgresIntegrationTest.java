@@ -1,0 +1,127 @@
+package com.influencermatch.backend.cooperation;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.influencermatch.backend.contract.ContractStorageService;
+import com.influencermatch.backend.user.enums.Role;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.TestPropertySource;
+
+@TestPropertySource(properties="ECONTRACT_WEBHOOK_SECRET=integration-test-only")
+class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport {
+  @Override boolean confirmImmediately() { return false; }
+  @MockBean EContractClient provider;
+  @MockBean CollaborationVideoStorage storage;
+  @Autowired ContractStorageService pdf;
+  @Autowired DealStore store;
+
+  @Test
+  void confirmsBeforeSigningAndRequiresTheCurrentPdfAndBothSignatures() throws Exception {
+    when(provider.enabled()).thenReturn(true);
+    when(provider.template()).thenReturn("sys_test");
+    when(storage.storeContractPdf(any())).thenReturn(UUID.randomUUID(),UUID.randomUUID());
+    String dealPath="/campaigns/"+campaign+"/deals/"+deal;
+    String creatorPath="/creators/portal/cooperation-deals/"+deal;
+    request(brand,dealPath+"/invitations",Map.of("expectedRevision",2,"deliveryMethod","PORTAL_ONLY"),200);
+    jdbc.update("update campaign set total_budget=9999 where id=?",campaign);
+    request(owner,creatorPath+"/accept",Map.of("expectedRevision",2),409);
+    jdbc.update("update campaign set total_budget=10000 where id=?",campaign);
+    var accepted=request(owner,creatorPath+"/accept",Map.of("expectedRevision",2),200);
+    UUID id=UUID.fromString(accepted.path("collaborationId").asText());
+    assertThat(request(owner,creatorPath+"/accept",Map.of("expectedRevision",2),200).path("collaborationId")).isEqualTo(accepted.path("collaborationId"));
+    assertThat(jdbc.queryForObject("select count(*) from collaboration where campaign_id=?",Integer.class,campaign)).isEqualTo(1);
+    request(brand,dealPath+"/start",Map.of("expectedRevision",3),409);
+
+    String path="/collaborations/"+id+"/econtract";
+    call(account(Role.CREATOR),get(path),null,404);
+    call(owner,put(path+"/party"),Map.of("revision",1,"fields",Map.of("client_name","Other Brand")),400);
+    var brandFields=Map.of("client_name","Brand test","client_address","Đà Nẵng","client_tax_code","123",
+        "client_rep","Đại diện Brand","client_rep_title","Giám đốc","sign_place","Đà Nẵng");
+    call(brand,put(path+"/party"),Map.of("revision",1,"fields",brandFields),200);
+    var creatorFields=new HashMap<>(Map.of("contractor_name","Creator test","contractor_birth_date","2000-01-01",
+        "contractor_id_no","12345","contractor_id_issue","2024 / Đà Nẵng","contractor_address","Đà Nẵng",
+        "contractor_bank_account","888 test","contractor_tax_code","999"));
+    call(owner,put(path+"/party"),Map.of("revision",2,"fields",creatorFields),200);
+
+    when(provider.post(eq("/contracts/send"),any(),anyString())).thenReturn(json.readTree("{\"id\":\"remote-one\"}"),
+        json.readTree("{\"id\":\"remote-two\"}"));
+    var draft=json.readTree("{\"processingStatus\":\"ready\",\"status\":\"draft\"}");
+    when(provider.get("/contracts/{id}","remote-one")).thenReturn(draft);
+    when(provider.get("/contracts/{id}","remote-two")).thenReturn(draft);
+    byte[] original=pdf.render("Bản hợp đồng",List.of("Thông tin demo"));
+    when(provider.pdf("remote-one",false)).thenReturn(original);
+    when(provider.pdf("remote-two",false)).thenReturn(original);
+    var attempt=request(brand,path+"/draft",Map.of("revision",3),200).path("attemptId").asText();
+    request(brand,path+"/refresh",null,200);
+    preview(path,attempt);
+    creatorFields.put("contractor_address","Hà Nội");
+    call(owner,put(path+"/party"),Map.of("revision",3,"fields",creatorFields),200);
+    request(brand,path+"/submit",Map.of("revision",3,"attemptId",attempt),409);
+
+    var next=request(brand,path+"/draft",Map.of("revision",4),200).path("attemptId").asText();
+    request(brand,path+"/refresh",null,200);
+    preview(path,next);
+    request(brand,path+"/submit",Map.of("revision",4,"attemptId",next),200);
+    call(owner,put(path+"/party"),Map.of("revision",4,"fields",creatorFields),409);
+    request(owner,path+"/signing-link",null,409);
+    when(provider.get("/contracts/{id}","remote-two")).thenReturn(remote("in_signing","signed","pending"));
+    request(brand,path+"/refresh",null,200);
+    request(owner,path+"/signing-link",null,409);
+    request(brand,path+"/release",null,200);
+
+    var links=json.createObjectNode();
+    links.putArray("data")
+        .addObject().put("email",brand.getEmail()).put("signingUrl","https://econtract.online/sign/brand");
+    ((com.fasterxml.jackson.databind.node.ArrayNode)links.get("data")).addObject()
+        .put("email",owner.getEmail()).put("signingUrl","https://econtract.online/sign/creator");
+    when(provider.post(eq("/contracts/{id}/signing-links"),any(),anyString(),eq("remote-two"))).thenReturn(links);
+    assertThat(request(owner,path+"/signing-link",null,200).path("url").asText()).endsWith("/creator");
+    when(provider.get("/contracts/{id}","remote-two")).thenReturn(remote("completed","signed","signed"));
+    byte[] signed=pdf.render("Hợp đồng đã ký",List.of("Bản demo"));
+    when(provider.pdf("remote-two",true)).thenReturn(signed);
+    when(provider.get("/contracts/{id}/audit-trail","remote-two"))
+        .thenReturn(json.createObjectNode().put("documentSha256","wrong-hash"),
+            json.createObjectNode().put("documentSha256",ContractStorageService.hash(signed)));
+
+    String event="{\"id\":\"test-event\",\"event\":\"contract.completed\",\"data\":{\"contractId\":\"remote-two\"}}";
+    mvc.perform(post("/webhooks/econtract").contentType("application/json").content(event)
+        .header("X-Econtract-Signature","invalid")).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
+    mvc.perform(post("/webhooks/econtract").contentType("application/json").content(event)
+        .header("X-Econtract-Signature",signature(event))).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isServiceUnavailable());
+    request(brand,dealPath+"/start",Map.of("expectedRevision",3),409);
+    for(int i=0;i<2;i++) mvc.perform(post("/webhooks/econtract").contentType("application/json").content(event)
+        .header("X-Econtract-Signature",signature(event))).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNoContent());
+    assertThat(jdbc.queryForObject("select count(*) from collaboration_contract where collaboration_id=?",Integer.class,id)).isEqualTo(1);
+    request(brand,dealPath+"/start",Map.of("expectedRevision",3),200);
+  }
+
+  private void preview(String path,String attempt) throws Exception {
+    mvc.perform(get(path+"/draft/"+attempt+"/file").header("Authorization","Bearer "+jwt.generateToken(brand)))
+        .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+  }
+
+  private JsonNode remote(String status,String brandStatus,String creatorStatus) {
+    var result=json.createObjectNode().put("status",status).put("processingStatus","ready");
+    var signers=result.putArray("signers");
+    signers.addObject().put("email",brand.getEmail()).put("status",brandStatus);
+    signers.addObject().put("email",owner.getEmail()).put("status",creatorStatus);
+    return result;
+  }
+
+  private String signature(String event) throws Exception {
+    String time=Long.toString(store.now().getEpochSecond());
+    Mac mac=Mac.getInstance("HmacSHA256");
+    mac.init(new SecretKeySpec("integration-test-only".getBytes(StandardCharsets.UTF_8),"HmacSHA256"));
+    return "t="+time+",v1="+HexFormat.of().formatHex(mac.doFinal((time+"."+event).getBytes(StandardCharsets.UTF_8)));
+  }
+}

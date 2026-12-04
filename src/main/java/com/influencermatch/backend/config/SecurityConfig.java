@@ -36,6 +36,7 @@ public class SecurityConfig {
   // Patterns are relative to context-path /api/v1
   private static final String[] PUBLIC_ENDPOINTS = {
     "/contracts/guest/**",
+    "/webhooks/econtract",
     "/integrations/meta/callback",
     "/integrations/instagram/callback",
     "/integrations/instagram-unified/callback",

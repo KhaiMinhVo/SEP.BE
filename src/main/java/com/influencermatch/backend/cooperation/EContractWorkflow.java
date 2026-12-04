@@ -1,0 +1,427 @@
+package com.influencermatch.backend.cooperation;
+
+import static com.influencermatch.backend.cooperation.DealStore.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.influencermatch.backend.contract.ContractStorageService;
+import com.influencermatch.backend.exception.*;
+import com.influencermatch.backend.security.permission.*;
+import com.influencermatch.backend.user.enums.Role;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.time.*;
+import java.util.*;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+class EContractWorkflow {
+  private static final Set<String> EDITABLE = Set.of("PREPARING", "DRAFT", "FAILED", "VOIDED");
+  private static final List<String> BRAND = List.of("client_name", "client_address", "client_tax_code",
+      "client_rep", "client_rep_title", "sign_place");
+  private static final List<String> CREATOR = List.of("contractor_name", "contractor_birth_date", "contractor_id_no",
+      "contractor_id_issue", "contractor_address", "contractor_bank_account", "contractor_tax_code");
+  private final DealStore store;
+  private final DealService deals;
+  private final EContractClient client;
+  private final ContractStorageService files;
+  @Value("${ECONTRACT_WEBHOOK_SECRET:}") private String webhookSecret;
+
+  record Status(long revision, boolean editable, boolean prepareReady, boolean released,
+      boolean brandSigned, boolean finalReady, String state, Map<String,String> fields, String email,
+      UUID attemptId) {}
+
+  private record Context(Map<String,Object> deal, Map<String,Object> contract, Map<String,Object> attempt, boolean brand) {}
+
+  private Context access(UUID collaboration, boolean lock, boolean brandOnly) {
+    if (store.optional("select collaboration_id from cooperation_econtract where collaboration_id=?", collaboration).isEmpty()) {
+      throw new NotFoundException("Electronic contract not found");
+    }
+    var deal = store.one("select * from cooperation_deal where collaboration_id=?" + (lock ? " for update" : ""), collaboration);
+    boolean brand = Permissions.actor().getRole() == Role.BRAND;
+    if (brand) {
+      deals.readOwned(uuid(deal.get("campaign_id")), uuid(deal.get("id")));
+      Permissions.require(Permission.MANAGE_OWN_COLLABORATION);
+    } else {
+      if (brandOnly) throw new ForbiddenException("Brand required");
+      deals.portalAccess(deal);
+      if (!deals.actor().equals(deal.get("accepted_by"))) throw new ForbiddenException("Creator who confirmed the offer required");
+    }
+    var contract = row(collaboration, lock);
+    if (lock) {
+      deal = store.one("select * from cooperation_deal where collaboration_id=?", collaboration);
+      if (!"CONFIRMED".equals(deal.get("status"))) throw conflict("Hợp tác này đã đóng.");
+    }
+    return new Context(deal, contract, attempt(contract), brand);
+  }
+
+  private Map<String,Object> row(UUID collaboration, boolean lock) {
+    return store.one("select * from cooperation_econtract where collaboration_id=?" + (lock ? " for update" : ""), collaboration);
+  }
+
+  private Map<String,Object> attempt(Map<String,Object> contract) {
+    return contract.get("current_attempt") == null ? Map.of() : store.one(
+        "select * from cooperation_econtract_attempt where id=?", contract.get("current_attempt"));
+  }
+
+  private Map<String,String> fields(Map<String,Object> contract, boolean brand) {
+    Map<String,String> result = new LinkedHashMap<>();
+    store.decode(contract.get(brand ? "brand_fields" : "creator_fields")).fields()
+        .forEachRemaining(field -> result.put(field.getKey(), field.getValue().asText()));
+    return result;
+  }
+
+  private String email(UUID id) {
+    return (String)store.one("select email from \"user\" where id=? and status='ACTIVE' and email_verified", id).get("email");
+  }
+
+  private boolean complete(Map<String,String> fields, List<String> required) {
+    return required.stream().allMatch(key -> fields.containsKey(key) && !fields.get(key).isBlank());
+  }
+
+  private Status status(Context context) {
+    var a = context.attempt();
+    var c = context.contract();
+    String state = Objects.toString(a.get("state"), "WAITING_DETAILS");
+    var data = store.decode(a.get("provider_data"));
+    UUID user = uuid(context.deal().get(context.brand() ? "brand_user_id" : "accepted_by"));
+    String email = email(user);
+    var ownFields = fields(c, context.brand());
+    if (ownFields.isEmpty()) {
+      if (context.brand()) {
+        var names = store.one("""
+            select b.business_name,u.full_name from campaign c join brand_profile b on b.id=c.brand_profile_id
+            join "user" u on u.id=? where c.id=?
+            """, user, context.deal().get("campaign_id"));
+        ownFields.put("client_name", Objects.toString(names.get("business_name"), ""));
+        ownFields.put("client_rep", Objects.toString(names.get("full_name"), ""));
+      } else ownFields.put("contractor_name", Permissions.actor().getFullName());
+    }
+    boolean finalReady = state.equals("COMPLETED") && store.optional("""
+        select id from effective_collaboration_contract where collaboration_id=? and signing_method='ECONTRACT' and status='SIGNED'
+        """, c.get("collaboration_id")).isPresent();
+    return new Status(((Number)c.get("revision")).longValue(),
+        "CONFIRMED".equals(context.deal().get("status")) && (a.isEmpty() || EDITABLE.contains(state)),
+        complete(fields(c, true), BRAND) && complete(fields(c, false), CREATOR),
+        Boolean.TRUE.equals(a.get("released")), data.path("brandSigned").asBoolean(), finalReady,
+        state, ownFields, email, uuid(a.get("id")));
+  }
+
+  @Transactional(readOnly=true)
+  public Optional<Status> detail(UUID id) {
+    if (store.optional("select collaboration_id from cooperation_econtract where collaboration_id=?", id).isEmpty()) return Optional.empty();
+    return Optional.of(status(access(id,false,false)));
+  }
+
+  @Transactional
+  public Status update(UUID id, long revision, Map<String,String> input) {
+    var c = access(id,true,false);
+    var current = status(c);
+    if (!current.editable() || current.revision()!=revision) throw conflict("Hợp đồng đã thay đổi. Vui lòng tải lại.");
+    var keys = c.brand() ? BRAND : CREATOR;
+    if (!keys.containsAll(input.keySet()) || input.values().stream().anyMatch(v -> v == null || v.length()>500))
+      throw new ValidationException("Thông tin không hợp lệ hoặc thuộc về bên còn lại.");
+    Map<String,String> clean = new LinkedHashMap<>();
+    input.forEach((key,value) -> clean.put(key, value.trim()));
+    if (!c.brand() && clean.containsKey("contractor_birth_date") && !clean.get("contractor_birth_date").isEmpty()) {
+      try { if (!LocalDate.parse(clean.get("contractor_birth_date")).isBefore(LocalDate.now(store.clock))) throw new IllegalArgumentException(); }
+      catch (RuntimeException failure) { throw new ValidationException("Ngày sinh không hợp lệ."); }
+    }
+    if (fields(c.contract(), c.brand()).equals(clean)) return current;
+    if (!c.attempt().isEmpty()) store.db.update(
+        "update cooperation_econtract_attempt set state='SUPERSEDED' where id=?", c.attempt().get("id"));
+    store.db.update("update cooperation_econtract set " + (c.brand() ? "brand_fields" : "creator_fields")
+        + "=?::jsonb,revision=revision+1,current_attempt=null where collaboration_id=?", store.encode(clean), id);
+    return status(access(id,false,false));
+  }
+
+  @Transactional
+  public void prepare(UUID id,long revision) {
+    var c = access(id,true,true);
+    var current = status(c);
+    if (current.revision()!=revision || !current.editable() || !current.prepareReady())
+      throw conflict("Hãy tải lại và bổ sung đủ thông tin của hai bên.");
+    if (Set.of("PREPARING","DRAFT").contains(current.state())) return;
+    UUID attemptId = UUID.randomUUID();
+    var proposal = store.one("select * from cooperation_proposal where id=?", c.contract().get("proposal_id"));
+    var values = templateValues(c, proposal, id);
+    UUID brand = uuid(c.deal().get("brand_user_id")), creator = uuid(c.deal().get("accepted_by"));
+    var payload = Map.of("title", "Hợp đồng hợp tác " + id,
+        "templateId", client.template(), "templateLang", "vi", "templateValues", values,
+        "signingOrderType", "sequential", "delivery", "link", "submit", false,
+        "externalRef", attemptId.toString(), "signers", List.of(
+            signer(brand, values.get("client_rep"), 1), signer(creator, values.get("contractor_name"), 2)));
+    store.db.update("""
+        insert into cooperation_econtract_attempt(id,collaboration_id,revision,state,provider_data)
+        values(?,?,?,'PREPARING',?::jsonb)
+        """, attemptId, id, revision, store.encode(Map.of("payload", payload, "createdBy", brand, "creator", creator)));
+    store.db.update("update cooperation_econtract set current_attempt=? where collaboration_id=?", attemptId,id);
+  }
+
+  private Map<String,Object> signer(UUID id, String name, int order) {
+    return Map.of("externalId", id.toString(), "email", email(id), "name", name, "signOrder", order, "signerType", "external");
+  }
+
+  Map<String,String> templateValues(Context c, Map<String,Object> proposal, UUID id) {
+    var values = fields(c.contract(), true);
+    values.putAll(fields(c.contract(), false));
+    values.put("contract_no", id.toString());
+    values.put("sign_date", LocalDate.now(store.clock.withZone(ZoneId.of("Asia/Ho_Chi_Minh"))).toString());
+    values.put("client_phone", email(uuid(c.deal().get("brand_user_id"))));
+    values.put("contractor_phone", email(uuid(c.deal().get("accepted_by"))));
+    var campaign = store.one("select name,start_date from campaign where id=?", c.deal().get("campaign_id"));
+    values.put("services", campaign.get("name") + "\n" + Objects.toString(proposal.get("terms"), "")
+        + (proposal.get("kpi_type")==null ? "" : "\nKPI: " + proposal.get("kpi_type") + " " + proposal.get("kpi_target")));
+    var units = store.decode(proposal.get("deliverables"));
+    var delivery = new StringJoiner("\n");
+    Instant latest = Instant.MIN;
+    int rounds = 0;
+    for (var unit : units) {
+      var channel = store.one("select platform,user_name from creator where id=?", UUID.fromString(unit.path("creatorId").asText()));
+      Instant due = Instant.parse(unit.path("dueAt").asText());
+      if (due.isAfter(latest)) latest = due;
+      rounds = Math.max(rounds, unit.path("maxRevisionRounds").asInt());
+      delivery.add(channel.get("platform") + " @" + channel.get("user_name") + " · " + unit.path("quantity").asInt()
+          + " × " + unit.path("contentType").asText() + " · Hạn " + unit.path("dueAt").asText()
+          + " · Số vòng sửa: " + unit.path("maxRevisionRounds").asInt()
+          + " · Nghiệm thu: " + String.join(", ", store.json.convertValue(unit.path("acceptanceChecklist"), String[].class)));
+    }
+    values.put("deliverables", delivery.toString());
+    values.put("start_date", Objects.toString(campaign.get("start_date"), ""));
+    values.put("end_date", latest.equals(Instant.MIN) ? "" : latest.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate().toString());
+    values.put("revision_rounds", String.valueOf(rounds));
+    values.put("fee_amount", proposal.get("fee").toString());
+    values.put("fee_in_words", "");
+    values.put("fee_basis", "trọn gói cho toàn bộ công việc");
+    values.put("payment_terms", "Theo điều khoản đã chốt tại Điều 1.");
+    values.put("ip_terms", "Theo điều khoản đã chốt tại Điều 1.");
+    values.put("dispute_forum", "");
+    values.put("copies", "02");
+    return values;
+  }
+
+  private JsonNode response(JsonNode node) {
+    if (node == null) return store.json.createObjectNode();
+    return node.has("data") && node.get("data").isObject() ? node.get("data") : node;
+  }
+
+  private String provider(Map<String,Object> a) { return Objects.toString(a.get("provider_id"), ""); }
+
+  @Transactional
+  public Status refresh(UUID id) {
+    var context = access(id,true,false);
+    var a = context.attempt();
+    if (!a.isEmpty()) {
+      if (context.brand() && "PREPARING".equals(a.get("state")) && provider(a).isBlank()) {
+        var data = store.decode(a.get("provider_data"));
+        var result = response(client.post("/contracts/send", data.path("payload"), "draft-" + a.get("id")));
+        String remote = result.path("id").asText();
+        if (remote.isBlank()) throw new BusinessException(ErrorCode.ECONTRACT_UNAVAILABLE,"eContract chưa trả mã hợp đồng.");
+        store.db.update("update cooperation_econtract_attempt set provider_id=? where id=?", remote,a.get("id"));
+        return status(access(id,false,false));
+      }
+      refreshAttempt(id,a,context.brand());
+    }
+    return status(access(id,false,false));
+  }
+
+  private void refreshAttempt(UUID id, Map<String,Object> a, boolean submit) {
+    String state = Objects.toString(a.get("state"), "");
+    String remote = provider(a);
+    if (!Set.of("PREPARING","SUBMITTING","SIGNING").contains(state) || remote.isBlank()) return;
+    var external = response(client.get("/contracts/{id}",remote));
+    var data = (com.fasterxml.jackson.databind.node.ObjectNode)store.decode(a.get("provider_data"));
+    if ("failed".equals(external.path("processingStatus").asText())) {
+      move(a,"FAILED",data);
+      return;
+    }
+    String remoteState = external.path("status").asText();
+    if (Set.of("voided","expired").contains(remoteState)) {
+      move(a,"VOIDED",data);
+      return;
+    }
+    if (state.equals("PREPARING") && "ready".equals(external.path("processingStatus").asText()) && remoteState.equals("draft")) {
+      move(a,"DRAFT",data);
+      return;
+    }
+    if (state.equals("SUBMITTING") && submit && Set.of("draft","pending").contains(remoteState)) {
+      client.post("/contracts/{id}/submit",Map.of("delivery","link","emailLanguage","vi"),"submit-" + a.get("id"),remote);
+      move(a,"SIGNING",data);
+      return;
+    }
+    if (Set.of("in_signing","completed").contains(remoteState) && !state.equals("PREPARING")) {
+      var payloadSigners = data.path("payload").path("signers");
+      boolean brandSigned = signed(external,payloadSigners.get(0));
+      boolean creatorSigned = signed(external,payloadSigners.get(1));
+      data.put("brandSigned",brandSigned);
+      if (remoteState.equals("completed") && brandSigned && creatorSigned && Boolean.TRUE.equals(a.get("released"))) {
+        persistFinal(id,a,data);
+      } else move(a,"SIGNING",data);
+    }
+  }
+
+  private boolean signed(JsonNode external,JsonNode person) {
+    for (var signer : external.path("signers"))
+      if (matches(signer,person) && "signed".equals(signer.path("status").asText())) return true;
+    return false;
+  }
+
+  private boolean matches(JsonNode signer,JsonNode person) {
+    String externalId = signer.path("externalId").asText();
+    return (externalId.isBlank() || person.path("externalId").asText().equals(externalId))
+        && person.path("email").asText().equalsIgnoreCase(signer.path("email").asText());
+  }
+
+  private void move(Map<String,Object> attempt, String state, JsonNode data) {
+    store.db.update("update cooperation_econtract_attempt set state=?,provider_data=?::jsonb where id=?",
+        state,store.encode(data),attempt.get("id"));
+  }
+
+  private void persistFinal(UUID id, Map<String,Object> attempt, JsonNode data) {
+    String remote = provider(attempt);
+    byte[] finalPdf = client.pdf(remote,true);
+    if (finalPdf == null) throw new BusinessException(ErrorCode.ECONTRACT_UNAVAILABLE,"eContract chưa trả PDF đã ký.");
+    var audit = response(client.get("/contracts/{id}/audit-trail",remote));
+    if (!ContractStorageService.hash(finalPdf).equalsIgnoreCase(audit.path("documentSha256").asText()))
+      throw new BusinessException(ErrorCode.ECONTRACT_UNAVAILABLE,"Chưa xác minh được PDF đã ký từ eContract.");
+    var signed = files.store(finalPdf);
+    UUID proposalId = uuid(row(id,false).get("proposal_id"));
+    var proposal = store.one("select * from cooperation_proposal where id=?",proposalId);
+    var terms = new LinkedHashMap<String,Object>();
+    for (String field : List.of("revision","fee","currency","terms","kpi_type","kpi_target")) terms.put(field,proposal.get(field));
+    terms.put("deliverables",store.decode(proposal.get("deliverables")));
+    store.db.update("""
+        insert into collaboration_contract(id,collaboration_id,proposal_id,proposal_revision,locked_terms,status,
+          signing_method,verification_level,draft_key,draft_sha256,final_key,final_sha256)
+        values(?,?,?,?,?::jsonb,'SIGNED','ECONTRACT','PROVIDER_VERIFIED',?,?,?,?)
+        """,UUID.randomUUID(),id,proposalId,proposal.get("revision"),store.encode(terms),
+        attempt.get("original_pdf_key").toString(),attempt.get("preview_sha256"),signed.key().toString(),signed.sha256());
+    move(attempt,"COMPLETED",data);
+    store.db.update("update cooperation_econtract_attempt set audit_trail=?::jsonb where id=?",
+        store.encode(audit),attempt.get("id"));
+  }
+
+  @Transactional
+  public byte[] preview(UUID id, UUID attemptId) {
+    var c = access(id,true,true);
+    var a = c.attempt();
+    if (!attemptId.equals(a.get("id")) || !"DRAFT".equals(a.get("state"))) throw conflict("Hãy tạo và xem bản nháp hiện tại.");
+    byte[] bytes = client.pdf(provider(a),false);
+    if (bytes == null) throw new BusinessException(ErrorCode.ECONTRACT_UNAVAILABLE,"eContract chưa trả bản xem trước.");
+    store.db.update("update cooperation_econtract_attempt set preview_sha256=? where id=?", ContractStorageService.hash(bytes),attemptId);
+    return bytes;
+  }
+
+  @Transactional
+  public void begin(UUID id,long revision, UUID attemptId) {
+    var c = access(id,true,true);
+    var a = c.attempt();
+    if (!attemptId.equals(a.get("id")) || status(c).revision()!=revision) throw conflict("Hợp đồng đã thay đổi. Vui lòng xem lại.");
+    if (Set.of("SIGNING","SUBMITTING").contains(a.get("state"))) return;
+    if (!"DRAFT".equals(a.get("state")) || a.get("preview_sha256")==null)
+      throw conflict("Brand cần xem bản PDF hiện tại trước khi gửi ký.");
+    byte[] pdf = client.pdf(provider(a),false);
+    if (pdf == null || !ContractStorageService.hash(pdf).equals(a.get("preview_sha256")))
+      throw conflict("Bản PDF đã thay đổi. Hãy mở bản xem trước mới.");
+    var signers = store.decode(a.get("provider_data")).path("payload").path("signers");
+    if (!email(uuid(c.deal().get("brand_user_id"))).equalsIgnoreCase(signers.get(0).path("email").asText())
+        || !email(uuid(c.deal().get("accepted_by"))).equalsIgnoreCase(signers.get(1).path("email").asText()))
+      throw conflict("Email người ký đã thay đổi. Hãy hủy bản nháp và tạo lại.");
+    var original = files.store(pdf);
+    store.db.update("update cooperation_econtract_attempt set original_pdf_key=? where id=?",original.key(),attemptId);
+    move(a,"SUBMITTING",store.decode(a.get("provider_data")));
+  }
+
+  @Transactional
+  public Status release(UUID id) {
+    var c = access(id,true,true);
+    if (!"SIGNING".equals(c.attempt().get("state")) || !status(c).brandSigned())
+      throw conflict("Brand cần ký trước khi gửi cho Creator.");
+    if (!Boolean.TRUE.equals(c.attempt().get("released"))) {
+      store.db.update("update cooperation_econtract_attempt set released=true where id=?",c.attempt().get("id"));
+      if (deals.notificationService != null) deals.notificationService.createAndDispatch(uuid(c.deal().get("accepted_by")),
+          com.influencermatch.backend.notification.enums.NotificationType.COOPERATION_INVITATION,
+          "Brand đã gửi hợp đồng điện tử", "Mở hồ sơ hợp tác để ký trên eContract.", "COOPERATION_DEAL", uuid(c.deal().get("id")));
+    }
+    return status(access(id,false,false));
+  }
+
+  @Transactional
+  public String signingLink(UUID id) {
+    var c = access(id,true,false);
+    var current = status(c);
+    if (!"SIGNING".equals(current.state())
+        || (c.brand() ? current.brandSigned() : !current.brandSigned() || !current.released()))
+      throw conflict("Hiện chưa đến lượt ký của bạn.");
+    var expected = store.decode(c.attempt().get("provider_data")).path("payload").path("signers").get(c.brand()?0:1);
+    if (!current.email().equalsIgnoreCase(expected.path("email").asText()))
+      throw conflict("Email tài khoản đã thay đổi. Hãy liên hệ Brand để tạo lại hợp đồng.");
+    var result = client.post("/contracts/{id}/signing-links",Map.of(),"link-" + UUID.randomUUID(),provider(c.attempt()));
+    for (var link : result.path("data")) {
+      if (matches(link,expected) && link.path("signingUrl").asText().startsWith("https://econtract.online/sign/"))
+        return link.path("signingUrl").asText();
+    }
+    throw conflict("Chưa có link ký cho tài khoản này.");
+  }
+
+  @Transactional
+  public Status cancel(UUID id) {
+    var c = access(id,true,true);
+    var a = c.attempt();
+    if (a.isEmpty() || "COMPLETED".equals(a.get("state"))) throw conflict("Hợp đồng đã hoàn tất hoặc không có yêu cầu ký.");
+    if (!provider(a).isBlank() && !"VOIDED".equals(a.get("state"))) {
+      var external = response(client.get("/contracts/{id}",provider(a)));
+      if ("completed".equals(external.path("status").asText())) throw conflict("Hai bên đã ký. Hãy tải lại hồ sơ.");
+      if (!Set.of("voided","expired").contains(external.path("status").asText()))
+        client.post("/contracts/{id}/void",Map.of("reason","Thay thế bản hợp đồng"),"void-" + a.get("id"),provider(a));
+    }
+    move(a,"VOIDED",store.decode(a.get("provider_data")));
+    store.db.update("update cooperation_econtract set revision=revision+1 where collaboration_id=?",id);
+    return status(access(id,false,false));
+  }
+
+  @Transactional
+  public void event(byte[] body, String signature) {
+    verify(body,signature);
+    JsonNode event;
+    try { event=store.json.readTree(body); }
+    catch (java.io.IOException failure) { throw new ValidationException("Invalid webhook JSON"); }
+    String eventId=event.path("id").asText();
+    String remote=event.path("data").path("contract").path("id").asText(event.path("data").path("contractId").asText());
+    if (eventId.isBlank() || eventId.length()>150) throw new ValidationException("Invalid event ID");
+    if (remote.isBlank()) return;
+    var target=store.optional("select collaboration_id from cooperation_econtract_attempt where provider_id=?",remote);
+    if (target.isEmpty()) return;
+    UUID id=uuid(target.get().get("collaboration_id"));
+    if (!"CONFIRMED".equals(store.one("select status from cooperation_deal where collaboration_id=? for update",id).get("status"))) return;
+    var a=attempt(row(id,true));
+    if (!remote.equals(provider(a))) return;
+    if (store.db.update("insert into cooperation_econtract_event(event_id) values(?) on conflict do nothing",eventId)==0) return;
+    refreshAttempt(id,a,false);
+  }
+
+  private void verify(byte[] body,String signature) {
+    try {
+      if (body.length>65536 || webhookSecret.isBlank() || signature==null) throw new IllegalArgumentException();
+      var parts=new HashMap<String,String>();
+      for (String part : signature.split(",")) {
+        String[] pair=part.trim().split("=",2);
+        if (pair.length==2) parts.put(pair[0],pair[1]);
+      }
+      String ts=parts.get("t");
+      Instant sent=Instant.ofEpochSecond(Long.parseLong(ts));
+      if (Duration.between(sent,store.now()).abs().compareTo(Duration.ofMinutes(5))>0) throw new IllegalArgumentException();
+      var mac=Mac.getInstance("HmacSHA256");
+      mac.init(new SecretKeySpec(webhookSecret.getBytes(StandardCharsets.UTF_8),"HmacSHA256"));
+      mac.update((ts+".").getBytes(StandardCharsets.UTF_8));
+      if (!MessageDigest.isEqual(mac.doFinal(body),HexFormat.of().parseHex(parts.get("v1")))) throw new IllegalArgumentException();
+    } catch (java.security.GeneralSecurityException | RuntimeException failure) {
+      throw new ForbiddenException("Invalid eContract signature");
+    }
+  }
+}

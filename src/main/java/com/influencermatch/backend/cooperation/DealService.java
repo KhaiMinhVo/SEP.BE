@@ -33,6 +33,7 @@ public class DealService {
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   com.influencermatch.backend.notification.service.NotificationService notificationService;
   @org.springframework.beans.factory.annotation.Autowired DealContractDocuments handContracts;
+  @org.springframework.beans.factory.annotation.Autowired EContractClient eContract;
   @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager em;
 
   UUID actor() {
@@ -333,7 +334,11 @@ public class DealService {
     v.put("brandName", info.get("business_name"));
     v.put("plannedContactChannel", delivery.plannedContactChannel(d));
     v.put("availableDeliveryMethods", delivery.availableDeliveryMethods(d));
-    v.put("handSignatureRequired", store.optional("select id from deal_contract_document where deal_id=? limit 1", d.get("id")).isPresent());
+    boolean hasHandContract = hasHandContract(uuid(d.get("id")));
+    v.put("handSignatureRequired", hasHandContract);
+    v.put("econtractInvitation", Boolean.TRUE.equals(d.get("econtract_invitation")));
+    v.put("econtractAvailable", Boolean.TRUE.equals(d.get("econtract_invitation"))
+        || (!hasHandContract && eContract != null && eContract.enabled()));
     for (String k :
         List.of(
             "id",
@@ -573,12 +578,19 @@ public class DealService {
     var proposal = store.latest(id);
     if (!"OFFER".equals(proposal.get("kind"))) throw conflict("Issue a Brand OFFER before sending an invitation");
     contactPolicy.requirePreviouslyEvaluated(campaign, store.members(id).stream().map(row -> uuid(row.get("creator_id"))).toList());
-    var state = handContracts.status(id, uuid(proposal.get("id")), true);
-    if (request.signedDocumentId() == null || !request.signedDocumentId().equals(state.brandSignedId()))
-      throw conflict("Hãy tải lên và kiểm tra bản Brand đã ký của đề xuất hiện tại.");
-    if (!state.sent()) invalidate(id);
+    boolean electronic = Boolean.TRUE.equals(d.get("econtract_invitation"))
+        || (!hasHandContract(id) && eContract.enabled());
+    if (electronic) {
+      if (!eContract.enabled()) throw new BusinessException(ErrorCode.ECONTRACT_UNAVAILABLE, "Ký hợp đồng điện tử đang tạm gián đoạn.");
+      store.db.update("update cooperation_deal set econtract_invitation=true where id=?", id);
+    } else {
+      var state = handContracts.status(id, uuid(proposal.get("id")), true);
+      if (request.signedDocumentId() == null || !request.signedDocumentId().equals(state.brandSignedId()))
+        throw conflict("Hãy tải lên và kiểm tra bản Brand đã ký của đề xuất hiện tại.");
+      if (!state.sent()) invalidate(id);
+    }
     var result = delivery.enqueue(d, proposal, request.deliveryMethod());
-    handContracts.deliver(request.signedDocumentId(), uuid(result.get("invitationId")));
+    if (!electronic) handContracts.deliver(request.signedDocumentId(), uuid(result.get("invitationId")));
     record(
         id,
         "INVITATION_CREATED",
@@ -649,6 +661,8 @@ public class DealService {
   @Transactional
   public Object respond(UUID id, String action, CooperationDtos.Revision request) {
     var d = portalLocked(id);
+    if ("accept".equals(action) && Boolean.TRUE.equals(d.get("econtract_invitation")))
+      return acceptElectronic(id, d, request.expectedRevision());
     rev(d, request.expectedRevision());
     mutable(d);
     var p = store.latest(id);
@@ -703,6 +717,37 @@ public class DealService {
     return view(store.deal(id));
   }
 
+  private boolean hasHandContract(UUID id) {
+    return store.optional("select id from deal_contract_document where deal_id=? limit 1", id).isPresent();
+  }
+
+  private JsonNode acceptElectronic(UUID id, Map<String,Object> deal, long expected) {
+    if ("CONFIRMED".equals(deal.get("status")) && actor().equals(deal.get("accepted_by"))
+        && (expected == store.revision(deal) || expected == store.revision(deal) - 1))
+      return store.json.valueToTree(view(deal));
+    rev(deal, expected);
+    mutable(deal);
+    var proposal = store.latest(id);
+    if (!"OFFER".equals(proposal.get("kind")) || store.optional("""
+        select id from cooperation_invitation where deal_id=? and proposal_revision=?
+          and status='PENDING' and expires_at>?
+        """, id, proposal.get("revision"), store.time()).isEmpty())
+      throw conflict("Lời mời đã hết hạn hoặc đề xuất chưa được gửi.");
+    store.db.update("update cooperation_deal set accepted_revision=?,accepted_by=?,accepted_at=? where id=?",
+        proposal.get("revision"), actor(), store.time(), id);
+    record(id, "PROPOSAL_ACCEPTED", expected, Map.of("proposalRevision", proposal.get("revision")));
+    UUID campaign = uuid(deal.get("campaign_id"));
+    var result = finalizeDeal(campaign, id,
+        new CooperationDtos.Confirm(expected, "PORTAL", null, null, null, null, "VERIFIED_SIGNATURE_REQUIRED"),
+        null, null, store.deal(id), proposal, null, null);
+    store.db.update("insert into cooperation_econtract(collaboration_id,proposal_id) values(?,?)",
+        UUID.fromString(result.path("collaborationId").asText()), proposal.get("id"));
+    if (notificationService != null) notificationService.createAndDispatch(uuid(deal.get("brand_user_id")),
+        com.influencermatch.backend.notification.enums.NotificationType.COOPERATION_PROPOSAL_ACCEPTED,
+        "Creator đã xác nhận hợp tác", "Mở hồ sơ hợp tác để chuẩn bị hợp đồng điện tử.", "DEAL", id);
+    return result;
+  }
+
   @Transactional
   public JsonNode counter(UUID id, CooperationDtos.Proposal p, String key) {
     var d = portalLocked(id);
@@ -733,8 +778,9 @@ public class DealService {
     mutable(d);
     currentOwnership(d);
     var p = store.latest(id);
-    if (store.optional("select id from deal_contract_document where deal_id=? limit 1", id).isPresent())
-      throw conflict("Creator cần nộp bản ký hai bên và xác nhận hợp tác.");
+    if (Boolean.TRUE.equals(d.get("econtract_invitation")))
+      throw conflict("Creator cần xác nhận hợp tác trong Creator Portal.");
+    if (hasHandContract(id)) throw conflict("Creator cần nộp bản ký hai bên và xác nhận hợp tác.");
     return finalizeDeal(campaign, id, request, key, scope, d, p, null, request);
   }
 
@@ -858,7 +904,7 @@ public class DealService {
         c.get("target_creator_count") instanceof Number n && recipients.size() > n.intValue()
             ? List.of("TARGET_CREATOR_COUNT_EXCEEDED")
             : List.of());
-    return remembered(scope, key, replayBody, response);
+    return key == null ? store.json.valueToTree(response) : remembered(scope, key, replayBody, response);
   }
 
   private boolean legacyHandSignature(Map<String,Object> deal) {
@@ -910,6 +956,7 @@ public class DealService {
     var deal = locked(campaign, id);
     rev(deal, revision);
     currentOwnership(deal);
+    if (Boolean.TRUE.equals(deal.get("econtract_invitation"))) throw conflict("Hồ sơ này dùng hợp đồng điện tử.");
     if (!legacyHandSignature(deal)) mutable(deal);
     var proposal = store.latest(id);
     if (!"OFFER".equals(proposal.get("kind")) && !legacyHandSignature(deal))
@@ -928,6 +975,7 @@ public class DealService {
     var deal = brand ? locked(campaign, id) : portalLocked(id);
     rev(deal, revision);
     currentOwnership(deal);
+    if (Boolean.TRUE.equals(deal.get("econtract_invitation"))) throw conflict("Hồ sơ này dùng hợp đồng điện tử.");
     if (!legacyHandSignature(deal)) mutable(deal);
     var proposal = store.latest(id);
     UUID proposalId = uuid(proposal.get("id"));
@@ -1134,6 +1182,11 @@ public class DealService {
       if (Set.of("CANCELLED", "DECLINED").contains(d.get("status")))
         throw conflict("Deal is already closed");
       if (d.get("collaboration_id") != null) {
+        if (store.optional("""
+            select a.id from cooperation_econtract e join cooperation_econtract_attempt a on a.id=e.current_attempt
+            where e.collaboration_id=? and a.state in ('SUBMITTING','SIGNING')
+            """, d.get("collaboration_id")).isPresent())
+          throw conflict("Hãy hủy yêu cầu ký điện tử trước khi hủy hợp tác.");
         var c =
             store.one(
                 "select status from collaboration where id=? for update",

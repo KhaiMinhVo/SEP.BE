@@ -96,6 +96,7 @@ class GoogleBrandLoginPostgresIntegrationTest extends PostgresApiTestSupport {
         "fullName", "Brand Owner",
         "password", NEW_PASSWORD,
         "phoneNumber", "0912345678",
+        "contractProfile", com.influencermatch.backend.support.TestAuthHttp.brandContractProfile(),
         "policyAcceptance", TestAuthHttp.acceptance()));
   }
 

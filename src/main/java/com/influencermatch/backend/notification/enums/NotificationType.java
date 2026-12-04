@@ -22,6 +22,10 @@ public enum NotificationType {
       "Lời mời hợp tác từ nhãn hàng",
       "Nhãn hàng đã gửi cho bạn một lời mời hợp tác chiến dịch.",
       OccurrencePolicy.SINGLE_PER_ENTITY),
+  COOPERATION_CONTRACT_READY(false, "Hợp đồng chờ ký", "Brand đã gửi hợp đồng.",
+      OccurrencePolicy.SINGLE_PER_ENTITY),
+  COOPERATION_CONTRACT_DECLINED(false, "Hợp đồng bị từ chối", "Creator đã từ chối ký hợp đồng.",
+      OccurrencePolicy.SINGLE_PER_ENTITY),
   COOPERATION_PROPOSAL_ACCEPTED(
       false,
       "Creator đã đồng ý đề xuất hợp tác",

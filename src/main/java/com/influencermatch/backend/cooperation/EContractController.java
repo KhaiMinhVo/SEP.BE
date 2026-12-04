@@ -19,6 +19,16 @@ class EContractController {
   record Revision(@Min(1) long revision) {}
   record Sign(@Min(1) long revision, @NotNull UUID attemptId) {}
 
+  @GetMapping("/me/contract-profile")
+  ResponseEntity<?> ownProfile() {
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(ApiResponse.ok(workflow.ownProfile()));
+  }
+
+  @PutMapping("/me/contract-profile")
+  ApiResponse<?> ownProfile(@RequestBody Map<String,String> fields) {
+    return ApiResponse.ok(workflow.saveOwnProfile(fields));
+  }
+
   @GetMapping(BASE)
   ResponseEntity<?> detail(@PathVariable UUID id) {
     return ResponseEntity.ok().cacheControl(CacheControl.noStore())
@@ -45,6 +55,15 @@ class EContractController {
         .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=hop-dong.pdf")
         .body(workflow.preview(id,attempt));
   }
+
+  @GetMapping(BASE + "/document")
+  ResponseEntity<byte[]> signingPreview(@PathVariable UUID id) {
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_PDF)
+        .body(workflow.signingPreview(id));
+  }
+
+  @PostMapping(BASE + "/decline")
+  ApiResponse<?> decline(@PathVariable UUID id) { return ApiResponse.ok(workflow.decline(id)); }
 
   @PostMapping(BASE + "/submit")
   ApiResponse<?> submit(@PathVariable UUID id,@Valid @RequestBody Sign body) {

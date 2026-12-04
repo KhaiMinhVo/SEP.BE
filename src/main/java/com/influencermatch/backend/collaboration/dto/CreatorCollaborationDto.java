@@ -23,7 +23,8 @@ public record CreatorCollaborationDto(
     LocalDateTime updatedAt,
     boolean hasOutcome,
     boolean hasReview,
-    java.util.List<CollaborationChannelDto> channels) {
+    java.util.List<CollaborationChannelDto> channels,
+    String contractStatus) {
   public CreatorCollaborationDto(
       UUID id,
       UUID campaignId,
@@ -60,6 +61,6 @@ public record CreatorCollaborationDto(
         updatedAt,
         hasOutcome,
         hasReview,
-        java.util.List.of());
+        java.util.List.of(), null);
   }
 }

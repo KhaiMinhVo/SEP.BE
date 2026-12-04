@@ -79,9 +79,17 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     var brandSigner = listed.putArray("data").addObject().put("status","signed");
     brandSigner.putObject("externalSigner").put("email",brand.getEmail());
     when(provider.get("/contracts/{id}/signers","remote-two")).thenReturn(listed);
-    assertThat(request(brand,path+"/refresh",null,200).path("brandSigned").asBoolean()).isTrue();
-    request(owner,path+"/signing-link",null,409);
-    request(brand,path+"/release",null,200);
+    var released = request(brand,path+"/refresh",null,200);
+    assertThat(released.path("brandSigned").asBoolean()).isTrue();
+    assertThat(released.path("released").asBoolean()).isTrue();
+    request(brand,path+"/refresh",null,200);
+    assertThat(jdbc.queryForObject("select count(*) from notification where entity_id=? and type='COOPERATION_CONTRACT_READY'",
+        Integer.class,deal)).isEqualTo(1);
+    call(owner,get("/collaborations/"+id),null,403);
+    creatorFields.put("contractor_address","Huế");
+    call(owner,put(path+"/party"),Map.of("revision",4,"fields",creatorFields),200);
+    assertThat(jdbc.queryForObject("select creator_fields->>'contractor_address' from cooperation_econtract where collaboration_id=?",
+        String.class,id)).isEqualTo("Hà Nội");
 
     var links=json.createObjectNode();
     links.putArray("data")
@@ -106,7 +114,32 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     for(int i=0;i<2;i++) mvc.perform(post("/webhooks/econtract").contentType("application/json").content(event)
         .header("X-Econtract-Signature",signature(event))).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNoContent());
     assertThat(jdbc.queryForObject("select count(*) from collaboration_contract where collaboration_id=?",Integer.class,id)).isEqualTo(1);
+    call(owner,get("/collaborations/"+id),null,200);
     request(brand,dealPath+"/start",Map.of("expectedRevision",3),200);
+  }
+
+  @Test
+  void rejectsExactlyOnceAndReleasesTheCampaignCommitment() throws Exception {
+    when(provider.enabled()).thenReturn(true);
+    String dealPath = "/campaigns/" + campaign + "/deals/" + deal;
+    request(brand,dealPath+"/invitations",Map.of("expectedRevision",2,"deliveryMethod","PORTAL_ONLY"),200);
+    UUID id = UUID.fromString(request(owner,"/creators/portal/cooperation-deals/"+deal+"/accept",
+        Map.of("expectedRevision",2),200).path("collaborationId").asText());
+    String path = "/collaborations/" + id + "/econtract";
+    UUID attempt = UUID.randomUUID();
+    jdbc.update("""
+        insert into cooperation_econtract_attempt(id,collaboration_id,revision,state,provider_id,provider_data,released)
+        values(?,?,1,'SIGNING','remote-decline','{"brandSigned":true}'::jsonb,true)
+        """,attempt,id);
+    jdbc.update("update cooperation_econtract set current_attempt=? where collaboration_id=?",attempt,id);
+    when(provider.get("/contracts/{id}","remote-decline")).thenReturn(json.createObjectNode().put("status","in_signing"));
+    request(brand,path+"/decline",null,403);
+    assertThat(request(owner,path+"/decline",null,200).path("state").asText()).isEqualTo("DECLINED");
+    assertThat(request(owner,path+"/decline",null,200).path("state").asText()).isEqualTo("DECLINED");
+    verify(provider,times(1)).post(eq("/contracts/{id}/void"),any(),anyString(),eq("remote-decline"));
+    assertThat(jdbc.queryForObject("select count(*) from collaboration where id=? and status<>'CANCELLED'",Integer.class,id)).isZero();
+    assertThat(jdbc.queryForObject("select count(*) from notification where entity_id=? and type='COOPERATION_CONTRACT_DECLINED'",
+        Integer.class,deal)).isEqualTo(1);
   }
 
   private void preview(String path,String attempt) throws Exception {

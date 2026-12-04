@@ -694,6 +694,7 @@ public class CollaborationService {
             : collaboration.getCreator() != null && collaboration.getCreator().getOwner() != null
                 && collaboration.getCreator().getOwner().getId().equals(actor.getId());
     if (!allowed) throw new ForbiddenException("Collaboration ownership required");
+    if (!brand && deals != null) deals.requireCreatorContractReady(collaboration.getId());
     return brand;
   }
 
@@ -764,7 +765,8 @@ public class CollaborationService {
                   c.getUpdatedAt(),
                   hasOutcome,
                   false,
-                  deals != null ? deals.channels(c.getId()) : Collections.emptyList());
+                  deals != null ? deals.channels(c.getId()) : Collections.emptyList(),
+                  deals != null ? deals.contractStatus(c.getId()) : null);
             })
         .toList();
   }

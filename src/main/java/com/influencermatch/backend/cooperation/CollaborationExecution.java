@@ -70,6 +70,7 @@ public class CollaborationExecution {
       deals.fresh(Permission.RESPOND_OWN_COOPERATION);
       if (!deals.canAccessCollaboration(actor(), uuid(c.get("id"))))
         throw new ForbiddenException("Current ownership of every channel required");
+      deals.requireCreatorContractReady(uuid(c.get("id")));
     }
   }
 

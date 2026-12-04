@@ -55,7 +55,11 @@ public class GoogleBrandLoginService {
       @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
           @NotBlank @Size(min = 8, max = 72) String password,
       @NotBlank @Size(max = 30) String phoneNumber,
-      @Valid @NotNull PolicyAcceptance policyAcceptance) {
+      @Valid @NotNull PolicyAcceptance policyAcceptance,
+      java.util.Map<String,String> contractProfile) {
+    public Complete(UUID sessionId, String fullName, String password, String phoneNumber, PolicyAcceptance policyAcceptance) {
+      this(sessionId,fullName,password,phoneNumber,policyAcceptance,null);
+    }
     @JsonAnySetter
     public void unknown(String key, Object value) {
       throw new ValidationException(
@@ -246,6 +250,7 @@ public class GoogleBrandLoginService {
                 .fullName(request.fullName().trim())
                 .passwordHash(encoder.encode(password))
                 .role(Role.BRAND)
+                .contractProfile(com.influencermatch.backend.user.service.ContractProfileFields.validate(Role.BRAND,request.contractProfile()))
                 .status(UserStatus.ACTIVE)
                 .emailVerified(true)
                 .build());

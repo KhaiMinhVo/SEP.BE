@@ -57,6 +57,12 @@ public class User extends BaseEntity implements UserDetails {
 
   @Column private LocalDateTime lastLoginAt;
 
+  @com.fasterxml.jackson.annotation.JsonIgnore
+  @lombok.ToString.Exclude
+  @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.JSON)
+  @Column(name = "contract_profile", columnDefinition = "jsonb")
+  private java.util.Map<String,String> contractProfile;
+
   @Override
   public String getPassword() {
     return passwordHash;

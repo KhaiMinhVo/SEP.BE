@@ -17,6 +17,17 @@ public final class TestAuthHttp {
         true, "terms-v1", true, "privacy-v1");
   }
 
+  public static java.util.Map<String,String> brandContractProfile() {
+    return java.util.Map.of("client_name","Test Brand","client_address","Test address","client_tax_code","12345",
+        "client_rep","Test representative","client_rep_title","Manager","sign_place","Hà Nội");
+  }
+
+  public static java.util.Map<String,String> creatorContractProfile() {
+    return java.util.Map.of("contractor_name","Test Creator","contractor_birth_date","2000-01-01",
+        "contractor_id_no","12345","contractor_id_issue","2024-01-01, Hà Nội","contractor_address","Test address",
+        "contractor_bank_account","12345 Test bank","contractor_tax_code","12345");
+  }
+
   public static RequestPostProcessor csrf() {
     return req -> {
       String raw = java.util.UUID.randomUUID().toString();

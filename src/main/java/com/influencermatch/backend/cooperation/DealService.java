@@ -136,18 +136,28 @@ public class DealService {
   }
 
   void record(UUID id, String action, long revision, Object metadata) {
+    writeHistory(id, action, revision, metadata, actor());
+    audit.record(
+        action, "COOPERATION_DEAL", id, null, Map.of("revision", revision), "Cooperation workflow");
+  }
+
+  void record(UUID id, String action, long revision, Object metadata, UUID actorId) {
+    writeHistory(id, action, revision, metadata, actorId);
+    audit.recordAs(
+        actorId, action, "COOPERATION_DEAL", id, null, Map.of("revision", revision), "Cooperation workflow");
+  }
+
+  private void writeHistory(UUID id, String action, long revision, Object metadata, UUID actorId) {
     store.db.update(
         "insert into cooperation_history(id,deal_id,actor_id,action,revision,metadata,created_at)"
             + " values(?,?,?,?,?,?::jsonb,?)",
         UUID.randomUUID(),
         id,
-        actor(),
+        actorId,
         action,
         revision,
         store.encode(metadata),
         store.time());
-    audit.record(
-        action, "COOPERATION_DEAL", id, null, Map.of("revision", revision), "Cooperation workflow");
   }
 
   void stages(UUID id, String status) {
@@ -336,6 +346,7 @@ public class DealService {
     v.put("availableDeliveryMethods", delivery.availableDeliveryMethods(d));
     boolean hasHandContract = hasHandContract(uuid(d.get("id")));
     v.put("handSignatureRequired", hasHandContract);
+    v.put("contractStatus", contractStatus(uuid(d.get("collaboration_id"))));
     v.put("econtractInvitation", Boolean.TRUE.equals(d.get("econtract_invitation")));
     v.put("econtractAvailable", Boolean.TRUE.equals(d.get("econtract_invitation"))
         || (!hasHandContract && eContract != null && eContract.enabled()));
@@ -1279,6 +1290,24 @@ public class DealService {
   }
 
   @Transactional(readOnly = true)
+  public String contractStatus(UUID collaboration) {
+    if (collaboration == null) return null;
+    return store.optional("""
+        select case when a.state='DECLINED' then 'DECLINED'
+          when a.state='COMPLETED' then 'SIGNED'
+          when a.state='SIGNING' and a.released then 'WAITING_CREATOR'
+          else 'WAITING_BRAND' end as status
+        from cooperation_econtract e left join cooperation_econtract_attempt a on a.id=e.current_attempt
+        where e.collaboration_id=?
+        """,collaboration).map(row -> (String)row.get("status")).orElse(null);
+  }
+
+  public void requireCreatorContractReady(UUID collaboration) {
+    String state = contractStatus(collaboration);
+    if (state != null && !"SIGNED".equals(state))
+      throw new ForbiddenException("Cần hợp đồng đã ký hai bên để xem hợp tác.");
+  }
+
   public boolean canAccessCollaboration(UUID user, UUID collaboration) {
     var original =
         store.one("select master_id from collaboration where id=?", collaboration).get("master_id");

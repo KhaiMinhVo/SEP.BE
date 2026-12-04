@@ -50,8 +50,12 @@ class AuthSessionPostgresIntegrationTest extends PostgresApiTestSupport {
             "Brand",
             "phoneNumber",
             "0912345678",
+            "contractProfile", com.influencermatch.backend.support.TestAuthHttp.brandContractProfile(),
             "policyAcceptance",
             com.influencermatch.backend.support.TestAuthHttp.acceptance());
+    var missingProfile = new java.util.HashMap<>(body);
+    missingProfile.remove("contractProfile");
+    call(null, post("/auth/register"), missingProfile, 400);
     call(null, post("/auth/register"), body, 201);
     var user = users.findByEmail(email.toLowerCase(Locale.ROOT)).orElseThrow();
     assertThat(user.getRole()).isEqualTo(Role.BRAND);

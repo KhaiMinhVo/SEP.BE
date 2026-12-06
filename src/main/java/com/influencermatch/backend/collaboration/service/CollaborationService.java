@@ -488,7 +488,8 @@ public class CollaborationService {
                       c.getUpdatedAt(),
                       hasOutcome,
                       hasReview,
-                      channelsByCollab.getOrDefault(c.getId(), List.of()));
+                      channelsByCollab.getOrDefault(c.getId(), List.of()),
+                      deals != null ? deals.contractStatus(c.getId()) : null);
                 })
             .toList();
 

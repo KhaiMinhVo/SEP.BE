@@ -444,7 +444,8 @@ class EContractWorkflow {
           where collaboration_id=? and proposal_id=? and signing_method='ECONTRACT' and final_key is not null
           order by created_at desc limit 1
           """,id,c.contract().get("proposal_id"));
-      return files.read(new ContractStorageService.StoredPdf(uuid(finalContract.get("final_key")),finalContract.get("final_sha256").toString()));
+      return files.read(new ContractStorageService.StoredPdf(
+          UUID.fromString((String) finalContract.get("final_key")), (String) finalContract.get("final_sha256")));
     }
     if (!"SIGNING".equals(a.get("state")) || a.get("original_pdf_key")==null)
       throw conflict("Chưa có bản hợp đồng để xem.");

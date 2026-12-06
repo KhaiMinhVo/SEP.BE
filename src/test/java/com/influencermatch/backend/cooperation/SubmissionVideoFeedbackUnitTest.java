@@ -47,6 +47,8 @@ class SubmissionVideoFeedbackUnitTest {
   private String collabStatus;
   private boolean creatorCanAccess;
   private final List<String> auditActions = new ArrayList<>();
+  private final List<String> executedSelects = new ArrayList<>();
+  private final List<String> insertedHistoryProofs = new ArrayList<>();
   private final List<ExecutionDtos.SubmissionComment> storedComments = new ArrayList<>();
   private final Map<String, JsonNode> idempotencyCache = new HashMap<>();
 
@@ -66,6 +68,8 @@ class SubmissionVideoFeedbackUnitTest {
     collabStatus = "IN_PROGRESS";
     creatorCanAccess = true;
     auditActions.clear();
+    executedSelects.clear();
+    insertedHistoryProofs.clear();
     storedComments.clear();
     idempotencyCache.clear();
 
@@ -73,6 +77,26 @@ class SubmissionVideoFeedbackUnitTest {
         new JdbcTemplate() {
           @Override
           public List<Map<String, Object>> queryForList(String sql, Object... args) {
+            executedSelects.add(sql);
+            if (sql.contains("select c.creator_id,c.master_id,c.management_mode,c.contract_policy")) {
+              Map<String, Object> row = new HashMap<>();
+              row.put("creator_id", UUID.randomUUID());
+              row.put("master_id", UUID.randomUUID());
+              row.put("management_mode", "COLLABORATIVE");
+              row.put("contract_policy", "NONE");
+              row.put("committed_kpi_type", "VIEWS");
+              row.put("committed_kpi_target", 10000L);
+              row.put("brand_profile_id", UUID.randomUUID());
+              return List.of(row);
+            }
+            if (sql.contains("from collaboration_outcome_revision")
+                && sql.contains("where collaboration_id=? and revision=?")) {
+              Map<String, Object> row = new HashMap<>();
+              row.put("source", "SELF_REPORTED");
+              row.put("payload", "{\"currency\":\"VND\",\"financialConfirmed\":true}");
+              row.put("calculation", "{\"views\":12000,\"actualCost\":1000000}");
+              return List.of(row);
+            }
             if (sql.contains("from collaboration c join campaign ca")) {
               if (args.length > 0 && collaborationId.equals(args[0])) {
                 Map<String, Object> row = new HashMap<>();
@@ -149,6 +173,8 @@ class SubmissionVideoFeedbackUnitTest {
                       role,
                       "BRAND".equals(role) ? "Brand Studio" : "Creator Studio",
                       created));
+            } else if (sql.contains("insert into historical_campaign")) {
+              insertedHistoryProofs.add((String) args[7]);
             }
             return 1;
           }
@@ -188,6 +214,9 @@ class SubmissionVideoFeedbackUnitTest {
         new DealService(store, null, fakeAudit, null, null, history, null) {
           @Override
           public void fresh(Permission required) {}
+
+          @Override
+          public void requireCreatorContractReady(UUID collabId) {}
 
           @Override
           public boolean canAccessCollaboration(UUID userId, UUID collabId) {
@@ -343,5 +372,23 @@ class SubmissionVideoFeedbackUnitTest {
                     new ExecutionDtos.CreateSubmissionComment(15, "Late feedback"),
                     null))
         .isInstanceOf(BusinessException.class);
+  }
+
+  @Test
+  void recordCompletionEvidenceSelectsContractPolicyWithoutNullPointer() throws Exception {
+    UUID outcomeId = UUID.randomUUID();
+    UUID reviewId = UUID.randomUUID();
+    var review = new ExecutionDtos.FinalReview(2L, 3L, 5, 5, true, "Tot", List.of("Đúng hạn"));
+
+    execution.recordCompletionEvidence(
+        collaborationId, outcomeId, 3L, reviewId, review, Timestamp.from(fixedNow));
+
+    assertThat(executedSelects)
+        .anyMatch(sql -> sql.contains("c.contract_policy"));
+    assertThat(insertedHistoryProofs).hasSize(1);
+    JsonNode proof = json.readTree(insertedHistoryProofs.get(0));
+    assertThat(proof.path("contractPolicy").asText()).isEqualTo("NONE");
+    assertThat(proof.path("completionMethod").asText()).isEqualTo("WITH_REVIEW");
+    assertThat(proof.path("overallRating").asInt()).isEqualTo(5);
   }
 }

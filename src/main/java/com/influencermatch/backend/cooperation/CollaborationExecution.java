@@ -1180,7 +1180,7 @@ public class CollaborationExecution {
       ExecutionDtos.FinalReview review,
       java.sql.Timestamp businessOccurredAt) {
     var collaboration = s.one(
-        "select c.creator_id,c.master_id,c.management_mode,c.committed_kpi_type,"
+        "select c.creator_id,c.master_id,c.management_mode,c.contract_policy,c.committed_kpi_type,"
             + "c.committed_kpi_target,ca.brand_profile_id from collaboration c join campaign ca"
             + " on ca.id=c.campaign_id where c.id=?",
         id);
@@ -1195,7 +1195,7 @@ public class CollaborationExecution {
         .put("completionMethod", review == null ? "WITHOUT_REVIEW" : "WITH_REVIEW")
         .put("completionOccurredAt", businessOccurredAt.toInstant().toString())
         .put("brandProfileId", collaboration.get("brand_profile_id").toString())
-        .put("contractPolicy", collaboration.get("contract_policy").toString())
+        .put("contractPolicy", Objects.toString(collaboration.get("contract_policy"), "NONE"))
         .put("managementMode", collaboration.get("management_mode").toString())
         .put("outcomeRevision", outcomeRevision)
         .put("reviewerAuthenticated", review != null)

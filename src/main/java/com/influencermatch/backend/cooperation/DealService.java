@@ -347,6 +347,7 @@ public class DealService {
     boolean hasHandContract = hasHandContract(uuid(d.get("id")));
     v.put("handSignatureRequired", hasHandContract);
     v.put("contractStatus", contractStatus(uuid(d.get("collaboration_id"))));
+    v.put("hasFinalContract", hasFinalContract(uuid(d.get("collaboration_id"))));
     v.put("econtractInvitation", Boolean.TRUE.equals(d.get("econtract_invitation")));
     v.put("econtractAvailable", Boolean.TRUE.equals(d.get("econtract_invitation"))
         || (!hasHandContract && eContract != null && eContract.enabled()));
@@ -1204,6 +1205,8 @@ public class DealService {
                 d.get("collaboration_id"));
         if (!"PLANNED".equals(c.get("status")))
           throw conflict("Only PLANNED collaborations may be cancelled");
+        if (hasFinalContract(uuid(d.get("collaboration_id"))))
+          throw conflict("Không thể hủy hợp tác đã có hợp đồng ký.");
         store.db.update(
             "update collaboration set status='CANCELLED',updated_at=? where id=?",
             store.time(),
@@ -1300,6 +1303,14 @@ public class DealService {
         from cooperation_econtract e left join cooperation_econtract_attempt a on a.id=e.current_attempt
         where e.collaboration_id=?
         """,collaboration).map(row -> (String)row.get("status")).orElse(null);
+  }
+
+  public boolean hasFinalContract(UUID collaboration) {
+    return collaboration != null && store.optional("""
+        select id from collaboration_contract where collaboration_id=?
+          and final_key is not null and status in ('SIGNED','EXTERNAL_UPLOADED','TERMINATED_RECORDED')
+        limit 1
+        """, collaboration).isPresent();
   }
 
   public void requireCreatorContractReady(UUID collaboration) {

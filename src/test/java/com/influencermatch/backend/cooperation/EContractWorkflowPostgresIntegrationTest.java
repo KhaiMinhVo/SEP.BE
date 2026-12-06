@@ -131,6 +131,10 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
           .andExpect(content().bytes(signed));
     }
     call(owner,get("/collaborations/"+id),null,200);
+    request(brand,dealPath+"/cancel",Map.of("expectedRevision",3,"reason","Test cancellation"),409);
+    UUID contractId = jdbc.queryForObject("select id from collaboration_contract where collaboration_id=?", UUID.class, id);
+    request(brand, "/collaborations/"+id+"/contracts/"+contractId+"/termination",
+        Map.of("expectedVersion",1,"reason","Test contract termination"),409);
     request(brand,dealPath+"/start",Map.of("expectedRevision",3),200);
   }
 

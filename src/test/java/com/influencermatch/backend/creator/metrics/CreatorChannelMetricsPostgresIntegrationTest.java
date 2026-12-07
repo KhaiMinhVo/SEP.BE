@@ -183,6 +183,21 @@ class CreatorChannelMetricsPostgresIntegrationTest extends PostgresApiTestSuppor
   }
 
   @Test
+  void confirmedEmptyChannelPersistsAndReturnsZeroViewsAndZeroVideos() throws Exception {
+    ReflectionTestUtils.setField(scheduler, "crawlerEnabled", true);
+    jdbc.update("update creator set platform='TIKTOK', user_name='test.tiktok' where id=?", channel);
+    when(providers.enabled("TIKTOK")).thenReturn(true);
+    when(crawler.linkedChannelMetrics("test.tiktok", "TIKTOK", externalId))
+        .thenReturn(crawlerResponse("TIKTOK", externalId, 0, 0));
+    scheduler.tiktokLinked(channel, master, externalId, null);
+    assertThat(scheduler.runOne()).isTrue();
+    var result = call(owner, get(PORTAL + "/metrics"), null, 200).path("data").get(0);
+    assertThat(result.path("views").path("status").asText()).isEqualTo("AVAILABLE");
+    assertThat(result.path("views").path("value").asInt(-1)).isZero();
+    assertThat(result.path("videoCount").asInt(-1)).isZero();
+  }
+
+  @Test
   void instagramUsesPlatformFollowersAndCrawlerSample() throws Exception {
     ReflectionTestUtils.setField(scheduler, "crawlerEnabled", true);
     jdbc.update("update creator set platform='INSTAGRAM', user_name='@demo.ig' where id=?", channel);

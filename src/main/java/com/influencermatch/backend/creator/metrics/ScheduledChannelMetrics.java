@@ -138,6 +138,8 @@ public class ScheduledChannelMetrics {
       // Persist rotated credentials before reading metrics. A failed stats request must not lose the new token.
       if (renewed != current && !Boolean.TRUE.equals(tx.execute(status -> persistRenewal(job, renewed)))) return true;
       var result = providers.collect(renewed);
+      if (result.views().status() == NO_DATA && providers.hasNoVideos(renewed))
+        result = ChannelMetricResult.noVideos(result.followers(), "PLATFORM_API");
       boolean reauthorize = result.followers().status() == PERMISSION_REQUIRED
           && result.views().status() == PERMISSION_REQUIRED;
       finish(job, result, reauthorize);
@@ -154,26 +156,32 @@ public class ScheduledChannelMetrics {
   private void collectWithCrawler(Job job) {
     boolean tiktok = "TIKTOK".equals(job.platform());
     var publicMetrics = crawler.collect(job.platform(), job.externalId(), job.username());
-    var followers = tiktok ? publicMetrics.followers() : readPlatformFollowers(job);
-    finish(job, new ChannelMetricResult(followers, publicMetrics.views(), publicMetrics.sampleSize()),
-        !tiktok && followers.status() == PERMISSION_REQUIRED);
+    var result = tiktok ? publicMetrics : readPlatformMetrics(job, publicMetrics);
+    finish(job, result, !tiktok && result.followers().status() == PERMISSION_REQUIRED);
   }
 
-  private ChannelMetricResult.Value readPlatformFollowers(Job job) {
-    if (job.credential() == null) return ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED);
-    try {
-      var current = cipher.decrypt(job.channel(), job.revision(), job.credential());
-      var renewed = providers.renew(current, clock.instant());
-      if (renewed != current && !Boolean.TRUE.equals(tx.execute(status -> persistRenewal(job, renewed))))
-        return ChannelMetricResult.Value.unavailable(FAILED);
-      return providers.followers(renewed);
-    } catch (ChannelMetricProviders.ReauthorizationRequired
-        | com.influencermatch.backend.exception.ForbiddenException error) {
-      return ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED);
-    } catch (RuntimeException error) {
-      log.warn("Channel followers update failed: platform={}, errorType={}", job.platform(), error.getClass().getSimpleName());
-      return ChannelMetricResult.Value.unavailable(FAILED);
+  private ChannelMetricResult readPlatformMetrics(Job job, ChannelMetricResult publicMetrics) {
+    var followers = ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED);
+    if (job.credential() != null) {
+      try {
+        var current = cipher.decrypt(job.channel(), job.revision(), job.credential());
+        var renewed = providers.renew(current, clock.instant());
+        if (renewed != current && !Boolean.TRUE.equals(tx.execute(status -> persistRenewal(job, renewed))))
+          return new ChannelMetricResult(ChannelMetricResult.Value.unavailable(FAILED),
+              publicMetrics.views(), publicMetrics.sampleSize());
+        followers = providers.followers(renewed);
+        // A missing view sample can only become zero with separate proof from a media list.
+        if (publicMetrics.views().number() == null && providers.hasNoVideos(renewed))
+          return ChannelMetricResult.noVideos(followers, "PLATFORM_API");
+      } catch (ChannelMetricProviders.ReauthorizationRequired
+          | com.influencermatch.backend.exception.ForbiddenException error) {
+        followers = ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED);
+      } catch (RuntimeException error) {
+        log.warn("Channel followers update failed: platform={}, errorType={}", job.platform(), error.getClass().getSimpleName());
+        followers = ChannelMetricResult.Value.unavailable(FAILED);
+      }
     }
+    return new ChannelMetricResult(followers, publicMetrics.views(), publicMetrics.sampleSize());
   }
 
   private Job claim() {

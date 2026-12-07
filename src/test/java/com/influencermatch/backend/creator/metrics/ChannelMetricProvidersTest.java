@@ -51,6 +51,27 @@ class ChannelMetricProvidersTest {
   }
 
   @Test
+  void facebookConfirmsZeroOnlyAfterCheckingBothCollections() {
+    respond(FB + "/111/video_reels", "{\"data\":[]}");
+    respond(FB + "/111/published_posts", "{\"data\":[]}");
+    assertThat(providers.hasNoVideos(facebookGrant(true))).isTrue();
+    http.verify();
+  }
+
+  @Test
+  void instagramWithMoreMediaPagesCannotConfirmZeroFromTheFirstPage() {
+    var grant = new MetricGrant("INSTAGRAM", "999", "ig-token", null,
+        Set.of("instagram_business_manage_insights"), NOW.plusSeconds(3600), null, false, true);
+    respond(IG + "/999/media", """
+        {"data":[{"media_type":"IMAGE"}],"paging":{"next":"https://graph.instagram.com/next"}}
+        """);
+    respond(IG + "/999/media", "{\"data\":[{\"media_type\":\"IMAGE\"}]}");
+    assertThat(providers.hasNoVideos(grant)).isFalse();
+    assertThat(providers.hasNoVideos(grant)).isTrue();
+    http.verify();
+  }
+
+  @Test
   void facebookUsesPageTokenAndPreservesFollowersOnVideoTimeout() {
     respond(FB + "/111", "{\"followers_count\":8}");
     http.expect(request -> assertThat(request.getURI().getPath()).endsWith("/111/video_reels"))

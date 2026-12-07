@@ -249,6 +249,40 @@ class ChannelMetricProviders {
         Map.of("fields", "followers_count")).path("followers_count"));
   }
 
+  boolean hasNoVideos(MetricGrant grant) {
+    if (!grant.insights() || "TIKTOK".equals(grant.mode())) return false;
+    String subject = graphBase(grant.mode()) + grant.subject();
+    try {
+      if ("FACEBOOK".equals(grant.mode())) {
+        return facebookInsights
+            && emptyCollection(get(subject + "/video_reels", grant.token(), Map.of("limit", "1")))
+            && emptyCollection(get(subject + "/published_posts", grant.token(), Map.of("limit", "1")));
+      }
+      if (!instagramInsights) return false;
+      var media = get(subject + "/media", grant.token(), Map.of("fields", "media_type", "limit", "25"));
+      if (media.hasNonNull("error") || !lastPage(media)) return false;
+      for (JsonNode item : graphItems(media)) {
+        if (!"IMAGE".equals(item.path("media_type").asText())) return false;
+      }
+      return true;
+    } catch (RuntimeException unavailable) {
+      // Permission failures and incomplete responses do not confirm a video count.
+      return false;
+    }
+  }
+
+  private boolean emptyCollection(JsonNode response) {
+    return !response.hasNonNull("error") && lastPage(response) && graphItems(response).isEmpty();
+  }
+
+  private boolean lastPage(JsonNode response) {
+    var paging = response.path("paging");
+    if (paging.isMissingNode() || paging.isNull()) return true;
+    if (!paging.isObject()) return false;
+    var next = paging.path("next");
+    return next.isMissingNode() || next.isNull() || (next.isTextual() && next.asText().isBlank());
+  }
+
   static final class ReauthorizationRequired extends RuntimeException {}
 
   private record FacebookVideo(String id, Instant publishedAt, String metric) {}
@@ -359,6 +393,9 @@ class ChannelMetricProviders {
       requireTikTokResult(result);
       var videos = result.path("data").path("videos");
       if (!videos.isArray() && !videos.isMissingNode()) throw new IllegalStateException("Invalid videos");
+      var hasMore = result.path("data").path("has_more");
+      if (videos.isArray() && videos.isEmpty() && hasMore.isBoolean() && !hasMore.booleanValue())
+        return ChannelMetricResult.noVideos(followers, "PLATFORM_API");
       var sample = new LinkedHashMap<String, ChannelMetricResult.Value>();
       for (JsonNode video : videos) {
         String id = video.path("id").asText("");

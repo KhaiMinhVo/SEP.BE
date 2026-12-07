@@ -42,6 +42,8 @@ class LinkedChannelCrawlerMetrics {
         return ChannelMetricResult.failed(FAILED);
       if (count.intValue() == 0 && views.isNull())
         return new ChannelMetricResult(followers, ChannelMetricResult.Value.unavailable(NO_DATA), null);
+      if (count.intValue() == 0 && views.isNumber() && views.decimalValue().signum() == 0)
+        return ChannelMetricResult.noVideos(followers, "CRAWLER");
       if (count.intValue() == 0 || !views.isNumber() || !Double.isFinite(views.asDouble())
           || views.decimalValue().signum() < 0 || views.asDouble() >= 1e22)
         return new ChannelMetricResult(followers, ChannelMetricResult.Value.unavailable(FAILED), null);

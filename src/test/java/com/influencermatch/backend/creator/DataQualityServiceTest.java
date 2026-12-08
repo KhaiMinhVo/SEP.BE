@@ -79,6 +79,45 @@ class DataQualityServiceTest {
     assertThat(m.getNiche()).isEqualTo("Lifestyle, Technology");
     assertThat(m.getCategory()).isEqualTo("LIFESTYLE");
   }
+  @ParameterizedTest @ValueSource(strings={"KOC", "KOL"})
+  void approvalCanCorrectClassificationAndAuditBothValues(String target){
+    var m=pending();
+    String original="KOC".equals(target) ? "KOL" : "KOC";
+    m.setCreatorType(original);
+    var result=service.approve(m.getId(),new ApproveRequest("Beauty",target," Verified channel content "));
+    assertThat(result.creatorType()).isEqualTo(target);
+    assertThat(result.niche()).isEqualTo("Beauty");
+    assertThat(result.dataConfidence()).isEqualByComparingTo("0.65");
+    assertThat(result.qualityReviewedBy()).isEqualTo(reviewer.getId());
+    assertThat(result.qualityReviewedAt()).isNotNull();
+    verify(audit).record(eq("APPROVE_DATA_QUALITY"),eq("PublicCreatorMetric"),eq(m.getId()),
+        argThat(value -> value instanceof com.influencermatch.backend.creator.dto.DataQualityDtos.QualityItem before
+            && original.equals(before.creatorType())),
+        argThat(value -> value instanceof com.influencermatch.backend.creator.dto.DataQualityDtos.QualityItem after
+            && target.equals(after.creatorType())),eq("Verified channel content"));
+  }
+  @ParameterizedTest @ValueSource(strings={"", "  "})
+  void correctionRequiresReasonBeforeChangingProfile(String reason){
+    var m=pending();
+    assertThatThrownBy(()->service.approve(m.getId(),new ApproveRequest("Beauty","KOL",reason)))
+        .isInstanceOf(BadRequestException.class);
+    assertThat(m.getCreatorType()).isEqualTo("KOC");
+    assertThat(m.getNiche()).isEqualTo("Old");
+    assertThat(m.getQualityReviewedAt()).isNull();
+    verify(metrics,never()).flush();verifyNoInteractions(audit);
+  }
+  @Test void approvalRejectsNonCreatorClassificationBeforeLookup(){
+    assertThatThrownBy(()->service.approve(UUID.randomUUID(),new ApproveRequest("Beauty","BRAND","Reason")))
+        .isInstanceOf(ConstraintViolationException.class);
+    verifyNoInteractions(metrics,creators,em,audit);
+  }
+  @Test void correctionStillRejectsAlreadyReviewedSnapshot(){
+    var m=pending();m.setQualityReviewedAt(LocalDateTime.of(2026,1,2,0,0));
+    assertThatThrownBy(()->service.approve(m.getId(),new ApproveRequest("Beauty","KOL","Reason")))
+        .isInstanceOf(ConflictException.class);
+    assertThat(m.getCreatorType()).isEqualTo("KOC");
+    verify(metrics,never()).flush();verifyNoInteractions(audit);
+  }
   @ParameterizedTest @ValueSource(strings={"brand","nullConfidence","threshold","reviewed","stale"})
   void ineligibleSnapshotDoesNotChangeOrAudit(String kind){
     var m=pending();

@@ -112,6 +112,18 @@ public class CreatorIngestionService {
 
     if (creator.getId() != null) {
       entityManager.refresh(creator);
+      // A retry with the same crawl run must acknowledge the committed metric before
+      // repeating slow remote avatar/thumbnail uploads or changing public fields.
+      if (request.getCrawlRunId() != null
+          && metricRepository.existsByCreatorIdAndCrawlRunId(creator.getId(), request.getCrawlRunId())) {
+        var existingMetric = metricRepository.findByCreatorId(creator.getId()).orElse(null);
+        return CreatorIngestionResponse.builder()
+            .creatorId(creator.getId())
+            .metricId(existingMetric != null ? existingMetric.getId() : null)
+            .status("SKIPPED")
+            .message("Snapshot already recorded for crawlRunId: " + request.getCrawlRunId())
+            .build();
+      }
       if (request.getIsStableExternalId() != null) {
         creator.setIsStableId(request.getIsStableExternalId());
       }
@@ -134,22 +146,6 @@ public class CreatorIngestionService {
     }
 
     final Creator savedCreator = creatorRepository.save(creator);
-
-    // 3. Snapshot Idempotency check: if crawlRunId already recorded for this creator, skip
-    // duplicate metric snapshot
-    if (request.getCrawlRunId() != null
-        && savedCreator.getId() != null
-        && metricRepository.existsByCreatorIdAndCrawlRunId(
-            savedCreator.getId(), request.getCrawlRunId())) {
-      PublicCreatorMetric existingMetric =
-          metricRepository.findByCreatorId(savedCreator.getId()).orElse(null);
-      return CreatorIngestionResponse.builder()
-          .creatorId(savedCreator.getId())
-          .metricId(existingMetric != null ? existingMetric.getId() : null)
-          .status("SKIPPED")
-          .message("Snapshot already recorded for crawlRunId: " + request.getCrawlRunId())
-          .build();
-    }
 
     // Parse Freshness Status
     MetricDataStatus status = MetricDataStatus.FRESH;

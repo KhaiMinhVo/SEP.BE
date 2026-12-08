@@ -75,6 +75,10 @@ public class DataQualityService {
       throw new ConflictException(ErrorCode.DATA_QUALITY_REVIEW_CONFLICT, "Snapshot is no longer pending review");
     }
     QualityItem before = item(metric);
+    boolean reclassified = request.creatorType() != null && !request.creatorType().equals(metric.getCreatorType());
+    if (reclassified && (request.reason() == null || request.reason().isBlank())) {
+      throw new BadRequestException("Cần ghi rõ lý do khi sửa phân loại KOL/KOC");
+    }
     String approvedNiche = request.niche() == null ? metric.getNiche() : request.niche();
     if (approvedNiche == null || approvedNiche.isBlank() || "UNKNOWN".equalsIgnoreCase(approvedNiche.trim())) {
       throw new BadRequestException("Cần xác định ngành hàng cụ thể trước khi duyệt");
@@ -96,6 +100,7 @@ public class DataQualityService {
       }
     }
     String joinedNiches = String.join(", ", canonicalNames);
+    if (request.creatorType() != null) metric.setCreatorType(request.creatorType());
     metric.setNiche(joinedNiches);
     if (!canonicalNames.isEmpty()) {
       metric.setCategory(com.influencermatch.backend.discovery.service.CreatorDiscoveryContract
@@ -105,7 +110,9 @@ public class DataQualityService {
     metric.setQualityReviewedAt(LocalDateTime.now());
     metrics.flush();
     QualityItem after = item(metric);
-    audit.record("APPROVE_DATA_QUALITY", "PublicCreatorMetric", id, before, after, "Phê duyệt thẩm định thủ công phân loại " + metric.getCreatorType());
+    audit.record("APPROVE_DATA_QUALITY", "PublicCreatorMetric", id, before, after,
+        request.reason() != null && !request.reason().isBlank() ? request.reason()
+            : "Phê duyệt thẩm định thủ công phân loại " + metric.getCreatorType());
     return after;
   }
 

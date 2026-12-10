@@ -53,9 +53,29 @@ class AuthSessionPostgresIntegrationTest extends PostgresApiTestSupport {
             "contractProfile", com.influencermatch.backend.support.TestAuthHttp.brandContractProfile(),
             "policyAcceptance",
             com.influencermatch.backend.support.TestAuthHttp.acceptance());
-    var missingProfile = new java.util.HashMap<>(body);
-    missingProfile.remove("contractProfile");
-    call(null, post("/auth/register"), missingProfile, 400);
+    var emptyProfile = new java.util.HashMap<>(body);
+    emptyProfile.put("contractProfile", Map.of());
+    call(null, post("/auth/register"), emptyProfile, 400);
+    var partialProfile = new java.util.HashMap<>(body);
+    partialProfile.put("contractProfile", Map.of("client_name", "Brand"));
+    call(null, post("/auth/register"), partialProfile, 400);
+
+    var omittedProfileEmail = "brand-omitted-" + UUID.randomUUID() + "@example.com";
+    var omittedProfile = new java.util.HashMap<>(body);
+    omittedProfile.put("email", omittedProfileEmail);
+    omittedProfile.remove("contractProfile");
+    omittedProfile.remove("businessName");
+    call(null, post("/auth/register"), omittedProfile, 201);
+    var omittedUser = users.findByEmail(omittedProfileEmail.toLowerCase(Locale.ROOT)).orElseThrow();
+    assertThat(omittedUser.getContractProfile()).isNull();
+
+    var explicitNullEmail = "brand-null-" + UUID.randomUUID() + "@example.com";
+    var explicitNull = new java.util.HashMap<>(body);
+    explicitNull.put("email", explicitNullEmail);
+    explicitNull.put("contractProfile", null);
+    call(null, post("/auth/register"), explicitNull, 201);
+    assertThat(users.findByEmail(explicitNullEmail.toLowerCase(Locale.ROOT)).orElseThrow().getContractProfile()).isNull();
+
     call(null, post("/auth/register"), body, 201);
     var user = users.findByEmail(email.toLowerCase(Locale.ROOT)).orElseThrow();
     assertThat(user.getRole()).isEqualTo(Role.BRAND);

@@ -144,6 +144,14 @@ application:
     graph-api-version: ${INSTAGRAM_UNIFIED_GRAPH_API_VERSION:v26.0}
     redirect-uri: ${INSTAGRAM_UNIFIED_REDIRECT_URI:https://www.influencermatch.site/api/v1/integrations/instagram-unified/callback}
     encryption-key: ${INSTAGRAM_UNIFIED_OAUTH_ENCRYPTION_KEY:dqFO4bnR7xkLtujtbD9krtmC1s0FV748MwJLVCu3Q7c=}
+  tiktok-oauth:
+    mode: ${TIKTOK_OAUTH_MODE:SANDBOX}
+    production:
+      enabled: ${TIKTOK_PRODUCTION_LOGIN_ENABLED:false}
+      client-key: ${TIKTOK_PRODUCTION_CLIENT_KEY:}
+      client-secret: ${TIKTOK_PRODUCTION_CLIENT_SECRET:}
+      redirect-uri: ${TIKTOK_PRODUCTION_REDIRECT_URI:}
+      scope: ${TIKTOK_PRODUCTION_SCOPE:user.info.basic,user.info.profile}
   tiktok:
     enabled: ${TIKTOK_SANDBOX_LOGIN_ENABLED:false}
     client-key: ${TIKTOK_SANDBOX_CLIENT_KEY:}

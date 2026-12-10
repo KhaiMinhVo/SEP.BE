@@ -26,6 +26,7 @@ public class CreatorPortalController {
   final com.influencermatch.backend.creator.meta.InstagramOAuthProperties instagram;
   final com.influencermatch.backend.creator.meta.InstagramUnifiedOAuthProperties instagramUnified;
   final com.influencermatch.backend.creator.tiktok.TikTokLoginProperties tiktok;
+  final com.influencermatch.backend.creator.tiktok.TikTokOAuthSettings tiktokSettings;
   final ChannelOAuthAvailability availability;
 
   ResponseEntity<ApiResponse<Profile>> profile(Profile p) {
@@ -112,10 +113,13 @@ public class CreatorPortalController {
             option(
                 "TIKTOK",
                 "TIKTOK_LOGIN",
-                "SANDBOX",
-                availability.tiktokSandboxEnabled(),
-                tiktok::requireConfigured,
-                List.of("SANDBOX_TARGET_USER", "CRAWLER_RESOLVER"))));
+                tiktokSettings.mode().name(),
+                tiktokSettings.sandbox()
+                    ? availability.tiktokSandboxEnabled() : tiktokSettings.production().enabled(),
+                tiktokSettings.select(tiktok)::requireConfigured,
+                tiktokSettings.sandbox()
+                    ? List.of("SANDBOX_TARGET_USER", "CRAWLER_RESOLVER")
+                    : List.of("CRAWLER_RESOLVER"))));
   }
 
   static ConnectionOption option(

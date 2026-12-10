@@ -179,6 +179,7 @@ class TikTokOAuthPostgresIntegrationTest extends TikTokTestSupport {
 
   @Test
   void exactExpiryIsExpiredAndPurgesProfile() throws Exception {
+    when(crawler.resolveTikTokIdentity(anyString(), anyString())).thenReturn(null);
     var s = start(Map.of("creatorId", channel.getId()));
     callback(s, 200);
     now = now.plusSeconds(600);
@@ -405,6 +406,7 @@ class TikTokOAuthPostgresIntegrationTest extends TikTokTestSupport {
 
   @Test
   void cleanupDoesNotChangeOtherSessionsOrBusinessData() throws Exception {
+    when(crawler.resolveTikTokIdentity(anyString(), anyString())).thenReturn(null);
     var first = start(Map.of("creatorId", channel.getId()));
     callback(first, 200);
     now = now.plusSeconds(300);

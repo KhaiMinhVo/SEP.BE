@@ -99,7 +99,7 @@ public enum ErrorCode {
   UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
   AI_SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI service is unavailable"),
   AI_PARSE_ERROR(HttpStatus.BAD_GATEWAY, "AI returned an unprocessable response"),
-  TIKTOK_OAUTH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "TikTok Sandbox unavailable"),
+  TIKTOK_OAUTH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "TikTok OAuth unavailable"),
   TIKTOK_INVALID_STATE(HttpStatus.BAD_REQUEST, "Invalid TikTok state"),
   TIKTOK_SESSION_EXPIRED(HttpStatus.BAD_REQUEST, "TikTok session expired"),
   TIKTOK_ALREADY_PROCESSED(HttpStatus.CONFLICT, "TikTok session already processed"),

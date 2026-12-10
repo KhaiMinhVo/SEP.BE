@@ -6,7 +6,6 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.*;
 import jakarta.validation.Valid;
-import java.net.URI;
 import java.security.SecureRandom;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
@@ -16,18 +15,17 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequiredArgsConstructor
-@Tag(name = "TikTok Sandbox Verification")
+@Tag(name = "TikTok Verification")
 public class TikTokOAuthController {
   private final TikTokSessionStore store;
   private final TikTokOAuthService oauth;
-  private final TikTokLoginProperties config;
   private final SecureRandom random = new SecureRandom();
 
   @PostMapping("/creators/portal/accounts/connect/tiktok/start")
   @PreAuthorize("hasRole('CREATOR') and hasAuthority('CLAIM_CREATOR_PROFILE')")
   @SecurityRequirement(name = "BearerAuth")
   @Operation(
-      summary = "Start TikTok Sandbox OAuth for a Creator-selected target channel")
+      summary = "Start TikTok OAuth for a Creator-selected target channel")
   public ApiResponse<TikTokDtos.Started> start(
       @Valid @RequestBody TikTokDtos.Start request, HttpServletResponse response) {
     byte[] bytes = new byte[32];
@@ -40,7 +38,7 @@ public class TikTokOAuthController {
             .httpOnly(true)
             .secure(true)
             .sameSite("Lax")
-            .path(URI.create(config.redirectUri()).getPath())
+            .path(store.callbackCookiePath())
             .maxAge(600)
             .build()
             .toString());

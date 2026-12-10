@@ -31,7 +31,7 @@ public record TikTokLoginProperties(
         throw new IllegalArgumentException();
     } catch (Exception ex) {
       throw new BusinessException(
-          ErrorCode.TIKTOK_OAUTH_UNAVAILABLE, "TikTok Sandbox Login is not configured");
+          ErrorCode.TIKTOK_OAUTH_UNAVAILABLE, "TikTok Login is not configured");
     }
   }
 

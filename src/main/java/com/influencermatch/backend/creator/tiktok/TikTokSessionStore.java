@@ -11,6 +11,7 @@ import com.influencermatch.backend.user.enums.*;
 import com.influencermatch.backend.user.model.User;
 import com.influencermatch.backend.user.repository.UserRepository;
 import jakarta.persistence.*;
+import java.net.URI;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.*;
@@ -36,7 +37,8 @@ public class TikTokSessionStore {
   private final CreatorInvitationRepository invitations;
   private final UserRepository users;
   private final RolePermissionOverrideRepository overrides;
-  private final TikTokLoginProperties config;
+  private final TikTokLoginProperties sandbox;
+  private final TikTokOAuthSettings settings;
   private final CooperationOnboarding cooperationOnboarding;
   private final com.influencermatch.backend.creator.portal.ChannelOAuthAvailability availability;
   private final Clock clock;
@@ -47,6 +49,10 @@ public class TikTokSessionStore {
 
   public static String cookieName(UUID id) {
     return "im_tiktok_" + id;
+  }
+
+  public String callbackCookiePath() {
+    return URI.create(settings.select(sandbox).redirectUri()).getPath();
   }
 
   private String hash(String value) {
@@ -113,10 +119,12 @@ public class TikTokSessionStore {
   }
 
   public void assertSession(TikTokOAuthSession session) {
+    var config = settings.select(sandbox);
     config.requireConfigured();
     assertUser(session.getUser(), session.getAuthVersion());
     authSessions.require(session.getAuthSessionId(), session.getUser(), false);
-    if (!Objects.equals(session.getClientKey(), config.clientKey()))
+    if (!settings.mode().name().equals(session.getEnvironment())
+        || !Objects.equals(session.getClientKey(), config.clientKey()))
       throw new BusinessException(
           ErrorCode.TIKTOK_OAUTH_UNAVAILABLE, "TikTok configuration changed; start again");
     if (session.getTargetCreator() != null)
@@ -129,7 +137,8 @@ public class TikTokSessionStore {
   @Transactional(noRollbackFor = CreatorOwnershipConflictException.class)
   public TikTokDtos.Started start(TikTokDtos.Start request, String browserBinding) {
     var actor = actor();
-    availability.requireTikTokStart();
+    if (settings.sandbox()) availability.requireTikTokStart();
+    var config = settings.select(sandbox);
     config.requireConfigured();
     long version = actor.getAuthVersion();
     var user =
@@ -176,6 +185,7 @@ public class TikTokSessionStore {
                 .authVersion(version)
                 .authSessionId(authSessions.currentId())
                 .clientKey(config.clientKey())
+                .environment(settings.mode().name())
                 .stateHash(hash(state))
                 .browserBindingHash(hash(browserBinding))
                 .status("NEW")
@@ -184,8 +194,9 @@ public class TikTokSessionStore {
                 .invitation(invitation)
                 .cooperationInvitationId(cooperationInvitationId)
                 .build());
-    return new TikTokDtos.Started(
-        session.getId(), metrics.tiktokConsent(config.authorizationUrl(state)), session.getExpiresAt());
+    var url = config.authorizationUrl(state);
+    if (settings.sandbox()) url = metrics.tiktokConsent(url);
+    return new TikTokDtos.Started(session.getId(), url, session.getExpiresAt());
   }
 
   record ResolutionTarget(boolean standalone, String externalId) {}
@@ -226,8 +237,11 @@ public class TikTokSessionStore {
     return value != null && !value.isBlank();
   }
 
+  record Reservation(UUID sessionId, TikTokOAuthSettings.Mode mode, TikTokLoginProperties credentials) {}
+
   @Transactional(propagation = Propagation.REQUIRES_NEW)
-  public Result<UUID> reserve(String state, Map<String, String> cookies) {
+  public Result<Reservation> reserve(String state, Map<String, String> cookies) {
+    var config = settings.select(sandbox);
     config.requireConfigured();
     if (state == null || !state.matches("[0-9a-f]{64}"))
       throw new BusinessException(ErrorCode.TIKTOK_INVALID_STATE, "Invalid TikTok state");
@@ -261,7 +275,8 @@ public class TikTokSessionStore {
       return new Result<>(null, ex);
     }
     session.setStatus("EXCHANGING");
-    return new Result<>(session.getId(), null);
+    return new Result<>(
+        new Reservation(session.getId(), settings.mode(), config), null);
   }
 
   @Transactional(propagation = Propagation.REQUIRES_NEW)

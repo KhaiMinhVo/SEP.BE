@@ -20,13 +20,17 @@ public class TikTokOAuthService {
   @Transactional(propagation = Propagation.NOT_SUPPORTED)
   public TikTokDtos.Callback callback(
       String state, String code, String error, Map<String, String> cookies) {
-    var id = store.reserve(state, cookies).unwrap();
+    var reservation = store.reserve(state, cookies).unwrap();
+    var id = reservation.sessionId();
+    boolean sandbox = reservation.mode() == TikTokOAuthSettings.Mode.SANDBOX;
     try {
       if (error != null)
         throw new BusinessException(
             ErrorCode.TIKTOK_AUTHORIZATION_REJECTED, "TikTok authorization was denied");
-      var grant = metrics.enabled("TIKTOK") ? provider.authorize(code) : null;
-      var proof = grant == null ? provider.verify(code) : grant.account();
+      var grant = sandbox && metrics.enabled("TIKTOK") ? provider.authorize(code) : null;
+      var proof = sandbox
+          ? (grant == null ? provider.verify(code) : grant.account())
+          : provider.authorize(code, reservation.credentials()).account();
       var target = store.resolutionTarget(id);
       var identity = java.util.Optional.<TikTokIdentityResolver.Identity>empty();
       if (target.standalone() || target.externalId() != null) {

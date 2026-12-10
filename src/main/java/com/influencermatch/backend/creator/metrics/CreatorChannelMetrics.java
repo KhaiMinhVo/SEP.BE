@@ -42,7 +42,7 @@ public class CreatorChannelMetrics {
          where owner.user_id=? and c.source_type='AUTHORIZED'
         """, (rs, row) -> new Channel(
           rs.getObject("id", UUID.class), rs.getBoolean("is_stable_id")
-              && rs.getTimestamp("authorized_at") != null && providers.enabled(rs.getString("platform"))
+              && rs.getTimestamp("authorized_at") != null && providers.enabled(rs.getString("platform"), crawlerEnabled)
               && (cipher.configured() || crawlerEnabled && "TIKTOK".equals(rs.getString("platform"))),
           readMetric(rs.getBigDecimal("followers"), rs.getString("followers_status"), rs.getTimestamp("followers_at"),
               rs.getString("followers_source")),

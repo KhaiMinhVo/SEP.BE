@@ -34,6 +34,7 @@ class ChannelMetricProvidersTest {
         new MetaOAuthProperties(true, "1", "unused", null, "v26.0", "", ""),
         new InstagramOAuthProperties(true, "1", "unused", "v26.0", "", ""),
         new TikTokLoginProperties(true, "app", "unused", "", ""),
+        new TikTokOAuthSettings(TikTokOAuthSettings.Mode.SANDBOX, null),
         new InstagramUnifiedOAuthProperties(true, "2", "unused", "456", "v26.0", "", ""), builder.build());
     for (String flag : List.of("facebookEnabled", "facebookInsights", "instagramEnabled",
         "instagramInsights", "tiktokEnabled", "tiktokVideo")) {

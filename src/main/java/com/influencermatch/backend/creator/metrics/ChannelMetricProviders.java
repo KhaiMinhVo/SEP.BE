@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.influencermatch.backend.creator.client.provider.TikTokSandboxProofProvider;
 import com.influencermatch.backend.creator.meta.*;
 import com.influencermatch.backend.creator.tiktok.TikTokLoginProperties;
+import com.influencermatch.backend.creator.tiktok.TikTokOAuthSettings;
 import com.influencermatch.backend.exception.ForbiddenException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -29,13 +30,15 @@ class ChannelMetricProviders {
   private final MetaOAuthProperties facebook;
   private final InstagramOAuthProperties instagram;
   private final TikTokLoginProperties tiktok;
+  private final TikTokOAuthSettings tiktokSettings;
   private final InstagramUnifiedOAuthProperties unified;
   private final RestClient http;
 
   @org.springframework.beans.factory.annotation.Autowired
   ChannelMetricProviders(MetaOAuthProperties facebook, InstagramOAuthProperties instagram,
-      TikTokLoginProperties tiktok, InstagramUnifiedOAuthProperties unified) {
-    this(facebook, instagram, tiktok, unified, client());
+      TikTokLoginProperties tiktok, TikTokOAuthSettings tiktokSettings,
+      InstagramUnifiedOAuthProperties unified) {
+    this(facebook, instagram, tiktok, tiktokSettings, unified, client());
   }
 
   @Value("${application.channel-metrics.facebook:false}")
@@ -65,18 +68,18 @@ class ChannelMetricProviders {
   @Value("${application.channel-metrics.tiktok-video:false}")
   private boolean tiktokVideo;
 
-  boolean enabled(String platform) {
+  boolean enabled(String platform, boolean crawlerEnabled) {
     return switch (platform) {
       case "FACEBOOK" -> facebookEnabled && facebook.enabled();
       case "INSTAGRAM" -> instagramEnabled
           && (instagram.enabled() || facebook.enabled() || unified != null && unified.enabled());
-      case "TIKTOK" -> tiktokEnabled && tiktok.enabled();
+      case "TIKTOK" -> tiktokEnabled && (crawlerEnabled || (tiktokSettings.sandbox() && tiktok.enabled()));
       default -> false;
     };
   }
 
   String consentForLink(String original, String platform, OAuthFlow flow, boolean crawlerViews) {
-    if (!enabled(platform)) return original;
+    if (!enabled(platform, crawlerViews)) return original;
     var builder = UriComponentsBuilder.fromUriString(original);
     if (flow == OAuthFlow.INSTAGRAM_LOGIN) {
       if (crawlerViews || !instagramInsights) return original;

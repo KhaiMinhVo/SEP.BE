@@ -55,7 +55,7 @@ class CreatorChannelMetricsPostgresIntegrationTest extends PostgresApiTestSuppor
                            is_stable_id,created_at,updated_at)
         values (?,'FACEBOOK',?,'page','AUTHORIZED',?,now(),true,now(),now())
         """, channel, externalId, master);
-    when(providers.enabled("FACEBOOK")).thenReturn(true);
+    when(providers.enabled(eq("FACEBOOK"), anyBoolean())).thenReturn(true);
     when(providers.metaGrant(eq("FACEBOOK"), eq(OAuthFlow.FACEBOOK_LOGIN), eq(externalId), any()))
         .thenReturn(original);
     when(providers.renew(eq(original), any())).thenReturn(original);
@@ -170,7 +170,7 @@ class CreatorChannelMetricsPostgresIntegrationTest extends PostgresApiTestSuppor
   void crawlerUsesBothTikTokMetricsWithoutAnOAuthMetricsGrant() throws Exception {
     ReflectionTestUtils.setField(scheduler, "crawlerEnabled", true);
     jdbc.update("update creator set platform='TIKTOK', user_name='test.tiktok' where id=?", channel);
-    when(providers.enabled("TIKTOK")).thenReturn(true);
+    when(providers.enabled(eq("TIKTOK"), anyBoolean())).thenReturn(true);
     when(crawler.linkedChannelMetrics("test.tiktok", "TIKTOK", externalId))
         .thenReturn(crawlerResponse("TIKTOK", externalId, 15, 2).put("followers", 123));
     scheduler.tiktokLinked(channel, master, externalId, null);
@@ -183,10 +183,42 @@ class CreatorChannelMetricsPostgresIntegrationTest extends PostgresApiTestSuppor
   }
 
   @Test
+  void recoversAlreadyVerifiedTikTokWithoutRepeatingOAuthOrReschedulingValidJobs() throws Exception {
+    ReflectionTestUtils.setField(scheduler, "crawlerEnabled", true);
+    jdbc.update("update creator set platform='TIKTOK', user_name='test.tiktok' where id=?", channel);
+    when(providers.enabled(eq("TIKTOK"), anyBoolean())).thenReturn(true);
+    when(crawler.linkedChannelMetrics("test.tiktok", "TIKTOK", externalId))
+        .thenReturn(crawlerResponse("TIKTOK", externalId, 18, 3).put("followers", 91));
+
+    scheduler.recoverTikTokCrawlerJobs();
+    assertThat(scheduler.runOne()).isFalse();
+    jdbc.update("""
+        insert into creator_account_verification
+          (creator_id, verified_by_user_id, verification_method, verified_at)
+        values (?, ?, 'TIKTOK_OAUTH_PRODUCTION', now())
+        """, channel, owner.getId());
+    scheduler.recoverTikTokCrawlerJobs();
+    assertThat(scheduler.runOne()).isTrue();
+    var first = call(owner, get(PORTAL + "/metrics"), null, 200).path("data").get(0);
+    assertThat(first.path("syncStatus").asText()).isEqualTo("ACTIVE");
+    assertThat(first.path("followers").path("value").asInt()).isEqualTo(91);
+    assertThat(first.path("views").path("value").asInt()).isEqualTo(18);
+
+    scheduler.recoverTikTokCrawlerJobs();
+    assertThat(scheduler.runOne()).isFalse();
+    jdbc.update("""
+        update creator_channel_metric_grant set status='REAUTH_REQUIRED', next_run=null where creator_id=?
+        """, channel);
+    scheduler.recoverTikTokCrawlerJobs();
+    assertThat(scheduler.runOne()).isTrue();
+    verify(providers, never()).renew(any(), any());
+  }
+
+  @Test
   void confirmedEmptyChannelPersistsAndReturnsZeroViewsAndZeroVideos() throws Exception {
     ReflectionTestUtils.setField(scheduler, "crawlerEnabled", true);
     jdbc.update("update creator set platform='TIKTOK', user_name='test.tiktok' where id=?", channel);
-    when(providers.enabled("TIKTOK")).thenReturn(true);
+    when(providers.enabled(eq("TIKTOK"), anyBoolean())).thenReturn(true);
     when(crawler.linkedChannelMetrics("test.tiktok", "TIKTOK", externalId))
         .thenReturn(crawlerResponse("TIKTOK", externalId, 0, 0));
     scheduler.tiktokLinked(channel, master, externalId, null);
@@ -201,7 +233,7 @@ class CreatorChannelMetricsPostgresIntegrationTest extends PostgresApiTestSuppor
   void instagramUsesPlatformFollowersAndCrawlerSample() throws Exception {
     ReflectionTestUtils.setField(scheduler, "crawlerEnabled", true);
     jdbc.update("update creator set platform='INSTAGRAM', user_name='@demo.ig' where id=?", channel);
-    when(providers.enabled("INSTAGRAM")).thenReturn(true);
+    when(providers.enabled(eq("INSTAGRAM"), anyBoolean())).thenReturn(true);
     when(providers.metaGrant(eq("INSTAGRAM"), eq(OAuthFlow.INSTAGRAM_LOGIN), eq(externalId), any()))
         .thenReturn(original);
     when(providers.followers(original)).thenReturn(measurement().followers());

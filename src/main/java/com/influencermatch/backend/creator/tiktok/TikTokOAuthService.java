@@ -43,7 +43,7 @@ public class TikTokOAuthService {
       if (identity.isEmpty()) return ownership.manualResolution(id, proof).unwrap();
       var matched = identity.get();
       var result = ownership.apply(id, proof, matched).unwrap();
-      if (grant != null && "AUTHORIZED".equals(result.status()))
+      if ("AUTHORIZED".equals(result.status()))
         metrics.tiktokLinked(result.creatorId(), result.masterId(), matched.authorId(), grant);
       return result;
     } catch (RuntimeException ex) {

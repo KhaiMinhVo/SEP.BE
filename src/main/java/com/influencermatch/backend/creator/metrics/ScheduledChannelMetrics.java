@@ -54,7 +54,8 @@ public class ScheduledChannelMetrics {
       UUID lease, String credential, int failures, String platform, String externalId, String username) {}
 
   public boolean enabled(String platform) {
-    return providers.enabled(platform) && (cipher.configured() || crawlerEnabled && "TIKTOK".equals(platform));
+    return providers.enabled(platform, crawlerEnabled)
+        && (cipher.configured() || crawlerEnabled && "TIKTOK".equals(platform));
   }
 
   public String metaConsent(String url, String platform, OAuthFlow flow) {
@@ -70,6 +71,7 @@ public class ScheduledChannelMetrics {
   }
 
   public void tiktokLinked(UUID creator, UUID master, String externalId, TikTokSandboxProofProvider.Authorization proof) {
+    if (!crawlerEnabled && proof == null) return;
     register(creator, master, "TIKTOK", externalId,
         () -> crawlerEnabled ? null : providers.tiktokGrant(proof, clock.instant()));
   }
@@ -114,6 +116,7 @@ public class ScheduledChannelMetrics {
     worker.execute(() -> {
       try {
         pruneUnlinked();
+        recoverTikTokCrawlerJobs();
         for (int index = 0; index < 3 && runOne(); index++) {
           // Bound each batch so other application work is not starved.
         }
@@ -123,6 +126,35 @@ public class ScheduledChannelMetrics {
         running.set(false);
       }
     });
+  }
+
+  void recoverTikTokCrawlerJobs() {
+    if (!crawlerEnabled || !enabled("TIKTOK")) return;
+    // Previous Production callbacks verified ownership without scheduling the crawler.
+    db.update("""
+        insert into creator_channel_metric_grant as previous
+          (creator_id, master_id, authorized_at, revision, next_run, status)
+        select c.id, c.master_id, c.authorized_at, gen_random_uuid(), ?, 'PENDING'
+        from creator c join creator_master m on m.id=c.master_id
+          join "user" u on u.id=m.user_id
+        where c.platform='TIKTOK' and c.source_type='AUTHORIZED' and c.is_stable_id
+          and c.authorized_at is not null and m.status='ACTIVE'
+          and u.role='CREATOR' and u.status='ACTIVE' and u.email_verified
+          and not exists (select 1 from role_permission_override
+            where role='CREATOR' and permission='CLAIM_CREATOR_PROFILE' and not enabled)
+          and not exists (select 1 from creator_channel_metric_grant g
+            where g.creator_id=c.id and g.master_id=c.master_id and g.authorized_at=c.authorized_at
+              and g.status<>'REAUTH_REQUIRED')
+          and exists (select 1 from creator_effective_identity_evidence e
+            where e.creator_id=c.id and e.owner_id=m.user_id and e.verified_at is not null
+              and e.status='ACTIVE' and e.method in ('TIKTOK_OAUTH_SANDBOX', 'TIKTOK_OAUTH_PRODUCTION'))
+        order by c.id for update of c skip locked
+        on conflict (creator_id) do update set master_id=excluded.master_id,
+          authorized_at=excluded.authorized_at, revision=excluded.revision, credential=null,
+          next_run=excluded.next_run, status=excluded.status, lease_id=null, lease_until=null, failures=0
+        where (previous.master_id, previous.authorized_at)<>(excluded.master_id, excluded.authorized_at)
+          or previous.status='REAUTH_REQUIRED' and (previous.lease_until is null or previous.lease_until<=excluded.next_run)
+        """, timestamp(clock.instant()));
   }
 
   boolean runOne() {

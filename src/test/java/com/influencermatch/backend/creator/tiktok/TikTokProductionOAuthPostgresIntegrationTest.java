@@ -2,6 +2,7 @@ package com.influencermatch.backend.creator.tiktok;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 
 import com.influencermatch.backend.creator.client.provider.TikTokSandboxProofProvider.Authorization;
@@ -17,7 +18,11 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.context.TestPropertySource;
 
 @TestPropertySource(properties = {
+    "application.tiktok.enabled=false",
     "application.channel-oauth.tiktok-sandbox-enabled=false",
+    "application.channel-metrics.tiktok=true",
+    "application.channel-metrics.crawler-enabled=true",
+    "application.channel-metrics.worker-enabled=false",
     "application.tiktok-oauth.mode=PRODUCTION",
     "application.tiktok-oauth.production.enabled=true",
     "application.tiktok-oauth.production.client-key=production-key",
@@ -67,7 +72,15 @@ class TikTokProductionOAuthPostgresIntegrationTest extends TikTokTestSupport {
         """, String.class, channel.getId())).isEqualTo("VERIFIED");
     var linked = call(actor, get("/creators/portal/accounts"), null, 200).path("data");
     assertThat(linked.findValuesAsText("method")).contains("TIKTOK_OAUTH_PRODUCTION");
+    var metrics = call(actor, get("/creators/portal/accounts/metrics"), null, 200).path("data").get(0);
+    assertThat(metrics.path("syncAvailable").asBoolean()).isTrue();
+    assertThat(metrics.path("syncStatus").asText()).isEqualTo("PENDING");
+    assertThat(jdbc.queryForObject("""
+        select credential is null and next_run is not null
+        from creator_channel_metric_grant where creator_id=?
+        """, Boolean.class, channel.getId())).isTrue();
     callback(session, 409);
+    call(actor, delete("/creators/portal/accounts/" + channel.getId()), null, 204);
   }
   @Test
   void rejectsCallbackFromDifferentEnvironmentBeforeExchangingCode() throws Exception {

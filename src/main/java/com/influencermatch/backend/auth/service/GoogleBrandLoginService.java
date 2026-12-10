@@ -250,7 +250,11 @@ public class GoogleBrandLoginService {
                 .fullName(request.fullName().trim())
                 .passwordHash(encoder.encode(password))
                 .role(Role.BRAND)
-                .contractProfile(com.influencermatch.backend.user.service.ContractProfileFields.validate(Role.BRAND,request.contractProfile()))
+                .contractProfile(
+                    request.contractProfile() == null
+                        ? null
+                        : com.influencermatch.backend.user.service.ContractProfileFields.validate(
+                            Role.BRAND, request.contractProfile()))
                 .status(UserStatus.ACTIVE)
                 .emailVerified(true)
                 .build());

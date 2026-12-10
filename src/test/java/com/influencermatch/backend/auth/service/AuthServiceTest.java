@@ -196,6 +196,31 @@ class AuthServiceTest {
   }
 
   @Test
+  void registerAllowsOmittedAndNullContractProfileWhileValidatingNonNullProfiles() {
+    var req = createValidRegisterRequest();
+    req.setContractProfile(null);
+    when(passwordEncoder.encode(req.getPassword())).thenReturn("encoded");
+    authService.register(req);
+
+    var validWithProfile = createValidRegisterRequest();
+    validWithProfile.setEmail("with-profile@example.com");
+    validWithProfile.setContractProfile(com.influencermatch.backend.support.TestAuthHttp.brandContractProfile());
+    authService.register(validWithProfile);
+
+    var emptyProfile = createValidRegisterRequest();
+    emptyProfile.setEmail("empty-profile@example.com");
+    emptyProfile.setContractProfile(java.util.Map.of());
+    assertThatThrownBy(() -> authService.register(emptyProfile))
+        .isInstanceOf(com.influencermatch.backend.exception.ValidationException.class);
+
+    var partialProfile = createValidRegisterRequest();
+    partialProfile.setEmail("partial-profile@example.com");
+    partialProfile.setContractProfile(java.util.Map.of("client_name", "Brand"));
+    assertThatThrownBy(() -> authService.register(partialProfile))
+        .isInstanceOf(com.influencermatch.backend.exception.ValidationException.class);
+  }
+
+  @Test
   void invalidPasswordDoesNotGenerateAnyTokens() {
     when(authenticationManager.authenticate(any()))
         .thenThrow(

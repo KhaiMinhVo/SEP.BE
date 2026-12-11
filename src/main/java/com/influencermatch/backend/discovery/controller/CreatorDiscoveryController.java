@@ -61,6 +61,9 @@ public class CreatorDiscoveryController {
             map.put("location", p.getLocation());
             map.put("isSimilarFallback", p.getIsSimilarFallback());
             map.put("expansionReasons", p.getExpansionReasons());
+            map.put("campaignEligibility", p.getCampaignEligibility());
+            map.put("eligibilityReasons", p.getEligibilityReasons());
+            map.put("discoveryScope", p.getDiscoveryScope());
             map.put("reason", com.influencermatch.backend.discovery.dto.ExpandedDiscoveryCreator.describe(p.getExpansionReasons()));
             map.put("followers", p.getFollowers());
             map.put("avgViews", p.getAvgViews());

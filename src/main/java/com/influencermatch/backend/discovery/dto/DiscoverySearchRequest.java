@@ -33,6 +33,7 @@ public class DiscoverySearchRequest {
     private java.math.BigDecimal minFee;
     private java.math.BigDecimal maxFee;
     private String sortBy;
+    private DiscoveryScope scope;
 
     @com.fasterxml.jackson.annotation.JsonIgnore
     @io.swagger.v3.oas.annotations.media.Schema(hidden = true)

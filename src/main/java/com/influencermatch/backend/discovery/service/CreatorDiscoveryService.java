@@ -2,6 +2,8 @@ package com.influencermatch.backend.discovery.service;
 
 import com.influencermatch.backend.campaign.enums.CampaignStatus;
 import com.influencermatch.backend.campaign.model.Campaign;
+import com.influencermatch.backend.campaign.model.CampaignContext;
+import com.influencermatch.backend.campaign.repository.CampaignContextRepository;
 import com.influencermatch.backend.campaign.repository.CampaignRepository;
 import com.influencermatch.backend.creator.client.AiServiceClient;
 import com.influencermatch.backend.creator.repository.PublicCreatorMetricRepository;
@@ -9,19 +11,38 @@ import com.influencermatch.backend.discovery.dto.*;
 import com.influencermatch.backend.exception.*;
 import com.influencermatch.backend.security.permission.*;
 import java.util.*;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.*;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class CreatorDiscoveryService {
     private final CampaignRepository campaignRepository;
+    private final CampaignContextRepository campaignContextRepository;
     private final PublicCreatorMetricRepository metricRepository;
     private final AiServiceClient aiServiceClient;
+
+    public CreatorDiscoveryService(
+            CampaignRepository campaignRepository,
+            PublicCreatorMetricRepository metricRepository,
+            AiServiceClient aiServiceClient) {
+        this(campaignRepository, null, metricRepository, aiServiceClient);
+    }
+
+    @Autowired
+    public CreatorDiscoveryService(
+            CampaignRepository campaignRepository,
+            CampaignContextRepository campaignContextRepository,
+            PublicCreatorMetricRepository metricRepository,
+            AiServiceClient aiServiceClient) {
+        this.campaignRepository = campaignRepository;
+        this.campaignContextRepository = campaignContextRepository;
+        this.metricRepository = metricRepository;
+        this.aiServiceClient = aiServiceClient;
+    }
 
     @Transactional(readOnly = true)
     public Page<HybridDiscoveryCreatorProjection> discoverCreators(UUID campaignId, DiscoverySearchRequest req) {
@@ -47,6 +68,10 @@ public class CreatorDiscoveryService {
         int size = req.getSize() == null || req.getSize() < 1 ? 50 : Math.min(req.getSize(), 50);
         int page = req.getPage() == null || req.getPage() < 0 ? 0 : req.getPage();
         Pageable pageable = PageRequest.of(page, size);
+
+        if (req.getScope() == DiscoveryScope.SYSTEM_WIDE) {
+            return discoverSystemWide(campaign, req, pageable);
+        }
 
         boolean hasPlatforms = campaign.getPlatforms() != null && !campaign.getPlatforms().isEmpty();
         var niches = DiscoveryNiches.expand(campaign.getNiches());
@@ -89,8 +114,9 @@ public class CreatorDiscoveryService {
         boolean hasLocations = !locations.isEmpty();
         // Restore progressive retrieval: preserve exact matches, then supplement a sparse
         // pool (<5) with increasingly relaxed campaign preferences. UI filters remain hard.
+        int maxStage = req.getScope() == DiscoveryScope.CAMPAIGN_MATCHED ? 0 : 3;
         var selected = new LinkedHashMap<String, HybridDiscoveryCreatorProjection>();
-        for (int stage = 0; stage <= 3 && (stage == 0 || selected.size() < 5); stage++) {
+        for (int stage = 0; stage <= maxStage && (stage == 0 || selected.size() < 5); stage++) {
             if (stage == 1 && !hasLocations) continue;
             if (stage == 2 && campaign.getFollowerMin() == null && campaign.getFollowerMax() == null) continue;
             boolean similar = stage == 3;
@@ -151,6 +177,129 @@ public class CreatorDiscoveryService {
         if (req.getMinFee() != null && req.getMaxFee() != null
             && req.getMinFee().compareTo(req.getMaxFee()) > 0)
             throw new BadRequestException("Invalid fee range");
+    }
+
+    private Page<HybridDiscoveryCreatorProjection> discoverSystemWide(
+            Campaign campaign, DiscoverySearchRequest req, Pageable pageable) {
+        String keyword = firstText(req.getKeyword());
+        List<String> uiNiches = hasText(req.getNiche())
+            ? DiscoveryNiches.expand(List.of(req.getNiche()))
+            : List.of("__NONE__");
+        Long minFollowers = maximum(CreatorDiscoveryContract.DEFINITION.minFollowers(), req.getMinFollowers());
+        Long maxFollowers = req.getMaxFollowers();
+        if (minFollowers != null && maxFollowers != null && minFollowers > maxFollowers) {
+            return Page.empty(pageable);
+        }
+
+        String queryVector = null;
+        if (hasText(keyword)) {
+            try {
+                var vector = aiServiceClient.getEmbedding(keyword);
+                if (validEmbedding(vector)) queryVector = vector.toString();
+            } catch (Exception e) {
+                log.warn("System-wide discovery embedding unavailable; falling back to lexical search: {}", e.getMessage());
+            }
+        }
+
+        var systemRequest = req.toBuilder()
+            .similarityExpansion(false)
+            .relevanceQuery("")
+            .build();
+
+        var slice = metricRepository.searchDiscoveryCreators(
+            false, List.of("__NONE__"),
+            false, List.of("__NONE__"),
+            minFollowers, maxFollowers,
+            keyword, "", queryVector, systemRequest,
+            false, List.of("__NONE__"),
+            uiNiches, List.of("__NONE__"),
+            pageable);
+
+        Set<UUID> excludedIds = loadExcludedCreatorIds(campaign.getId());
+        var mapped = new ArrayList<HybridDiscoveryCreatorProjection>(slice.getNumberOfElements());
+        for (var row : slice.getContent()) {
+            var eligibility = evaluateCampaignEligibility(row, campaign, excludedIds);
+            mapped.add(new ExpandedDiscoveryCreator(
+                row,
+                eligibility.reasons(),
+                eligibility.status(),
+                eligibility.reasons(),
+                DiscoveryScope.SYSTEM_WIDE.name(),
+                true
+            ));
+        }
+
+        long total = pageable.getOffset() + slice.getNumberOfElements() + (slice.hasNext() ? pageable.getPageSize() : 0L);
+        return new PageImpl<>(mapped, pageable, total);
+    }
+
+    private Set<UUID> loadExcludedCreatorIds(UUID campaignId) {
+        Set<UUID> excluded = new HashSet<>();
+        if (campaignContextRepository == null) return excluded;
+        try {
+            List<CampaignContext> contexts = campaignContextRepository.findByCampaignIdOrderByContextVersionDesc(campaignId);
+            if (!contexts.isEmpty()) {
+                var data = contexts.get(0).getContextData();
+                if (data != null && data.has("excludedCreatorIds") && data.get("excludedCreatorIds").isArray()) {
+                    for (var node : data.get("excludedCreatorIds")) {
+                        try {
+                            excluded.add(UUID.fromString(node.asText()));
+                        } catch (Exception ignored) { }
+                    }
+                }
+            }
+        } catch (Exception e) {
+            log.warn("Unable to read excludedCreatorIds for campaign {}: {}", campaignId, e.getMessage());
+        }
+        return excluded;
+    }
+
+    private record EligibilityEvaluation(String status, List<String> reasons) { }
+
+    private static EligibilityEvaluation evaluateCampaignEligibility(
+            HybridDiscoveryCreatorProjection row, Campaign campaign, Set<UUID> excludedIds) {
+        List<String> reasons = new ArrayList<>();
+        boolean hardIneligible = false;
+        boolean insufficientData = false;
+
+        if (row.getCreatorId() != null && excludedIds.contains(row.getCreatorId())) {
+            reasons.add("EXCLUDED_BY_FEEDBACK");
+            hardIneligible = true;
+        }
+
+        String platform = row.getPlatform() != null ? row.getPlatform().trim().toUpperCase(Locale.ROOT) : "";
+        if (platform.isEmpty()) {
+            reasons.add("MISSING_PLATFORM");
+            insufficientData = true;
+        } else if (campaign.getPlatforms() != null && !campaign.getPlatforms().isEmpty()) {
+            boolean matchesPlatform = campaign.getPlatforms().stream()
+                .anyMatch(p -> p != null && p.trim().equalsIgnoreCase(platform));
+            if (!matchesPlatform) {
+                reasons.add("PLATFORM_MISMATCH");
+                hardIneligible = true;
+            }
+        }
+
+        Long followers = row.getFollowers();
+        if (followers == null) {
+            if (campaign.getFollowerMin() != null || campaign.getFollowerMax() != null) {
+                reasons.add("MISSING_FOLLOWERS");
+                insufficientData = true;
+            }
+        } else {
+            if ((campaign.getFollowerMin() != null && followers < campaign.getFollowerMin())
+                || (campaign.getFollowerMax() != null && followers > campaign.getFollowerMax())) {
+                reasons.add("OUTSIDE_FOLLOWER_RANGE");
+            }
+        }
+
+        if (hardIneligible) {
+            return new EligibilityEvaluation("OUTSIDE_REQUIREMENTS", reasons);
+        }
+        if (!reasons.isEmpty()) {
+            return new EligibilityEvaluation(insufficientData ? "INSUFFICIENT_DATA" : "OUTSIDE_REQUIREMENTS", reasons);
+        }
+        return new EligibilityEvaluation("MEETS_REQUIREMENTS", List.of());
     }
 
     private static Long maximum(Long a, Long b) {

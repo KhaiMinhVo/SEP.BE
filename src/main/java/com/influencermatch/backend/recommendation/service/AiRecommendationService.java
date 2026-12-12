@@ -220,7 +220,10 @@ public class AiRecommendationService {
   public RecommendationPreflightDto preflightCheck(UUID campaignId, List<UUID> creatorIds) {
     Permissions.require(Permission.RUN_RECOMMENDATION);
     Campaign campaign = ownership.requireOwned(campaignId);
-    Set<UUID> selectedIds = validateSelectedCreatorIds(campaignId, null, creatorIds);
+    Set<UUID> selectedIds = validateSelectedCreatorIds(
+        campaignId,
+        com.influencermatch.backend.campaign.enums.CandidateSource.SHORTLIST,
+        creatorIds);
     requireShortlistNotEmpty(campaignId);
 
     Set<UUID> excludedIds = new HashSet<>();

@@ -201,9 +201,14 @@ public class CreatorDiscoveryService {
             }
         }
 
+        String relevanceQuery = DiscoveryRelevanceQuery.build(
+            campaign.getProductService(), campaign.getBrief(),
+            campaign.getNiches() == null ? "" : String.join(" ", campaign.getNiches()),
+            req.getKeyword());
+
         var systemRequest = req.toBuilder()
             .similarityExpansion(false)
-            .relevanceQuery("")
+            .relevanceQuery(relevanceQuery)
             .build();
 
         var slice = metricRepository.searchDiscoveryCreators(
@@ -229,7 +234,16 @@ public class CreatorDiscoveryService {
             ));
         }
 
-        long total = pageable.getOffset() + slice.getNumberOfElements() + (slice.hasNext() ? pageable.getPageSize() : 0L);
+        long counted = metricRepository.countDiscoveryCreators(
+            false, List.of("__NONE__"),
+            false, List.of("__NONE__"),
+            minFollowers, maxFollowers,
+            keyword, "", queryVector, systemRequest,
+            false, List.of("__NONE__"),
+            uiNiches, List.of("__NONE__"));
+        long total = counted > 0
+            ? counted
+            : pageable.getOffset() + slice.getNumberOfElements() + (slice.hasNext() ? pageable.getPageSize() : 0L);
         return new PageImpl<>(mapped, pageable, total);
     }
 

@@ -99,6 +99,10 @@ class DiscoveryScopeSystemWideTest {
         )).thenReturn(new SliceImpl<>(List.of(
             eligibleRow, platformMismatchRow, followerOutsideRow, excludedRow, missingFollowersRow
         )));
+        when(metricRepo.countDiscoveryCreators(
+            eq(false), anyList(), eq(false), anyList(), any(), isNull(),
+            anyString(), eq(""), isNull(), any(), eq(false), anyList(), anyList(), anyList()
+        )).thenReturn(42L);
 
         CreatorDiscoveryService service = new CreatorDiscoveryService(campaignRepo, contextRepo, metricRepo, aiClient);
         DiscoverySearchRequest req = DiscoverySearchRequest.builder()
@@ -109,6 +113,7 @@ class DiscoveryScopeSystemWideTest {
 
         Page<HybridDiscoveryCreatorProjection> page = service.discoverCreators(CAMPAIGN_ID, req);
 
+        assertThat(page.getTotalElements()).isEqualTo(42L);
         assertThat(page.getContent()).hasSize(5);
         assertThat(page.getContent().get(0).getCampaignEligibility()).isEqualTo("MEETS_REQUIREMENTS");
         assertThat(page.getContent().get(1).getCampaignEligibility()).isEqualTo("OUTSIDE_REQUIREMENTS");

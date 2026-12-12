@@ -3,6 +3,7 @@ package com.influencermatch.backend.discovery.controller;
 import com.influencermatch.backend.common.dto.ApiResponse;
 import com.influencermatch.backend.discovery.dto.DiscoverySearchRequest;
 import com.influencermatch.backend.discovery.dto.HybridDiscoveryCreatorProjection;
+import com.influencermatch.backend.discovery.dto.RelaxationSuggestion;
 import com.influencermatch.backend.discovery.service.CreatorDiscoveryService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -45,6 +46,15 @@ public class CreatorDiscoveryController {
         
         Page<Map<String, Object>> result = pool.map(CreatorDiscoveryController::toCard);
         return ResponseEntity.ok(ApiResponse.ok(result));
+    }
+
+    @GetMapping("/{campaignId}/discovery/relaxation-suggestions")
+    @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('SEARCH_CREATOR')")
+    @Transactional(readOnly = true)
+    @Operation(summary = "Get constraint relaxation suggestions", description = "Computes exact non-overlapping candidate additions when relaxing campaign follower range, niche, or platform without modifying the campaign.")
+    public ResponseEntity<ApiResponse<java.util.List<RelaxationSuggestion>>> getRelaxationSuggestions(
+            @PathVariable UUID campaignId) {
+        return ResponseEntity.ok(ApiResponse.ok(discoveryService.getRelaxationSuggestions(campaignId)));
     }
 
     public static Map<String, Object> toCard(HybridDiscoveryCreatorProjection p) {

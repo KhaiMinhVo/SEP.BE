@@ -34,6 +34,7 @@ public class DiscoverySearchRequest {
     private java.math.BigDecimal maxFee;
     private String sortBy;
     private DiscoveryScope scope;
+    private String relaxDimension;
 
     @com.fasterxml.jackson.annotation.JsonIgnore
     @io.swagger.v3.oas.annotations.media.Schema(hidden = true)

@@ -216,6 +216,114 @@ public class AiRecommendationService {
    * Scorer -> Master-aware Grouping -> Post-Processing & Presentation -> XAI
    * Reasoning Card.
    */
+  @Transactional(readOnly = true)
+  public RecommendationPreflightDto preflightCheck(UUID campaignId, List<UUID> creatorIds) {
+    Permissions.require(Permission.RUN_RECOMMENDATION);
+    Campaign campaign = ownership.requireOwned(campaignId);
+    Set<UUID> selectedIds = validateSelectedCreatorIds(campaignId, null, creatorIds);
+    requireShortlistNotEmpty(campaignId);
+
+    Set<UUID> excludedIds = new HashSet<>();
+    var preparedContext = m3.prepare(campaignId);
+    JsonNode data = preparedContext != null ? preparedContext.getContextData() : null;
+    if (data != null && data.has("excludedCreatorIds") && data.get("excludedCreatorIds").isArray()) {
+      for (JsonNode idNode : data.get("excludedCreatorIds")) {
+        try {
+          excludedIds.add(UUID.fromString(idNode.asText()));
+        } catch (Exception ignored) { }
+      }
+    }
+
+    List<RecommendationCandidateProjection> rawCandidates = publicCreatorMetricRepository.findCandidatesByShortlist(
+        campaignId, null, false, Set.of(DUMMY_UUID));
+
+    if (!selectedIds.isEmpty()) {
+      rawCandidates = rawCandidates.stream()
+          .filter(c -> selectedIds.contains(c.getCreatorId()))
+          .toList();
+    }
+
+    Map<UUID, RecommendationCandidateProjection> candMap = rawCandidates.stream()
+        .filter(c -> c.getCreatorId() != null)
+        .collect(Collectors.toMap(RecommendationCandidateProjection::getCreatorId, c -> c, (a, b) -> a));
+
+    Map<UUID, List<com.influencermatch.backend.creator.model.Post>> postsByCreator = Collections.emptyMap();
+    if (postRepository != null && !rawCandidates.isEmpty()) {
+      List<UUID> candidateIds = rawCandidates.stream()
+          .map(RecommendationCandidateProjection::getCreatorId)
+          .filter(Objects::nonNull)
+          .toList();
+      List<com.influencermatch.backend.creator.model.Post> posts = postRepository.findByCreatorIdIn(candidateIds);
+      if (posts != null && !posts.isEmpty()) {
+        postsByCreator = posts.stream()
+            .filter(p -> p != null && p.getCreator() != null && p.getCreator().getId() != null)
+            .collect(Collectors.groupingBy(p -> p.getCreator().getId()));
+      }
+    }
+
+    List<NormalizedCandidateContext> phase0Results = phase0Orchestrator.execute(rawCandidates, campaign, excludedIds, postsByCreator);
+    Map<UUID, NormalizedCandidateContext> phase0Map = phase0Results.stream()
+        .collect(Collectors.toMap(NormalizedCandidateContext::creatorId, r -> r, (a, b) -> a));
+
+    int eligibleCount = 0;
+    int pendingDataCount = 0;
+    int ineligibleCount = 0;
+    List<RecommendationPreflightDto.CandidatePreflightItem> items = new ArrayList<>();
+
+    Collection<UUID> targetIds = !selectedIds.isEmpty() ? selectedIds : candMap.keySet();
+    for (UUID cid : targetIds) {
+      NormalizedCandidateContext ctx = phase0Map.get(cid);
+      RecommendationCandidateProjection raw = candMap.get(cid);
+      String name = raw != null ? (raw.getDisplayName() != null ? raw.getDisplayName() : raw.getUserName()) : null;
+      String platform = raw != null ? raw.getPlatform() : null;
+
+      if (ctx == null) {
+        pendingDataCount++;
+        items.add(RecommendationPreflightDto.CandidatePreflightItem.builder()
+            .creatorId(cid)
+            .creatorName(name)
+            .platform(platform)
+            .status("PENDING_VERIFICATION")
+            .reasons(List.of("STALE_OR_MISSING_METRICS"))
+            .build());
+        continue;
+      }
+
+      List<String> combinedReasons = new ArrayList<>(ctx.eligibilityReasons());
+      combinedReasons.addAll(ctx.dataQualityReasons());
+
+      String status;
+      if (ctx.campaignEligibility() == com.influencermatch.backend.recommendation.engine.phase0.enums.CampaignEligibility.INELIGIBLE) {
+        status = "INELIGIBLE";
+        ineligibleCount++;
+      } else if (ctx.campaignEligibility() == com.influencermatch.backend.recommendation.engine.phase0.enums.CampaignEligibility.PENDING_VERIFICATION
+          || !ctx.dataQualityReasons().isEmpty()) {
+        status = "PENDING_VERIFICATION";
+        pendingDataCount++;
+      } else {
+        status = "ELIGIBLE";
+        eligibleCount++;
+      }
+
+      items.add(RecommendationPreflightDto.CandidatePreflightItem.builder()
+          .creatorId(cid)
+          .creatorName(name)
+          .platform(platform)
+          .status(status)
+          .reasons(combinedReasons)
+          .build());
+    }
+
+    return RecommendationPreflightDto.builder()
+        .campaignId(campaignId)
+        .totalCandidates(items.size())
+        .eligibleCount(eligibleCount)
+        .pendingDataCount(pendingDataCount)
+        .ineligibleCount(ineligibleCount)
+        .items(items)
+        .build();
+  }
+
   @Transactional
   public RecommendationResponseDto recommendKocs(
       UUID campaignId, int limit, DisplayMode displayMode) {

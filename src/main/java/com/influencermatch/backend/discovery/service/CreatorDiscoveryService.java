@@ -49,7 +49,8 @@ public class CreatorDiscoveryService {
         Permissions.require(Permission.SEARCH_CREATOR);
         Campaign campaign = campaignRepository.findById(campaignId)
             .orElseThrow(() -> new ResourceNotFoundException("Campaign", "id", campaignId));
-        if (!campaign.getBrandProfile().getUser().getId().equals(Permissions.actor().getId()))
+        UUID actorId = Permissions.actor().getId();
+        if (!campaign.getBrandProfile().getUser().getId().equals(actorId))
             throw new ForbiddenException("Campaign belongs to another brand");
         if (campaign.getStatus() == CampaignStatus.ARCHIVED || campaign.getStatus() == CampaignStatus.CLOSED)
             throw new ConflictException(ErrorCode.CAMPAIGN_CONTEXT_NOT_READY,
@@ -302,8 +303,40 @@ public class CreatorDiscoveryService {
         List<String> uiNiches = hasText(req.getNiche())
             ? DiscoveryNiches.expand(List.of(req.getNiche()))
             : List.of("__NONE__");
-        Long minFollowers = maximum(CreatorDiscoveryContract.DEFINITION.minFollowers(), req.getMinFollowers());
-        Long maxFollowers = req.getMaxFollowers();
+
+        String relax = hasText(req.getRelaxDimension())
+            ? req.getRelaxDimension().trim().toUpperCase(Locale.ROOT)
+            : "";
+        boolean isSingleRelaxation = List.of("FOLLOWERS", "NICHE", "PLATFORM").contains(relax);
+
+        boolean keepCampaignPlatforms = isSingleRelaxation && !"PLATFORM".equals(relax)
+            && campaign.getPlatforms() != null && !campaign.getPlatforms().isEmpty();
+        List<String> campaignPlatforms = keepCampaignPlatforms
+            ? campaign.getPlatforms().stream().filter(CreatorDiscoveryService::hasText)
+                .map(s -> s.trim().toUpperCase(Locale.ROOT)).toList()
+            : List.of("__NONE__");
+
+        List<String> campaignNiches = (isSingleRelaxation && !"NICHE".equals(relax))
+            ? DiscoveryNiches.expand(campaign.getNiches())
+            : List.of();
+        boolean keepCampaignNiches = !campaignNiches.isEmpty();
+
+        Long minFollowers;
+        Long maxFollowers;
+        if (isSingleRelaxation && "FOLLOWERS".equals(relax)) {
+            Long relaxedMin = maximum(CreatorDiscoveryContract.DEFINITION.minFollowers(), widenedMin(campaign.getFollowerMin()));
+            Long relaxedMax = campaign.getFollowerMax() == null ? null
+                : (campaign.getFollowerMax() > Long.MAX_VALUE / 3 ? Long.MAX_VALUE : Math.round(campaign.getFollowerMax() * 2.5));
+            minFollowers = maximum(relaxedMin, req.getMinFollowers());
+            maxFollowers = minimum(relaxedMax, req.getMaxFollowers());
+        } else if (isSingleRelaxation) {
+            Long campMin = maximum(CreatorDiscoveryContract.DEFINITION.minFollowers(), campaign.getFollowerMin());
+            minFollowers = maximum(campMin, req.getMinFollowers());
+            maxFollowers = minimum(campaign.getFollowerMax(), req.getMaxFollowers());
+        } else {
+            minFollowers = maximum(CreatorDiscoveryContract.DEFINITION.minFollowers(), req.getMinFollowers());
+            maxFollowers = req.getMaxFollowers();
+        }
         if (minFollowers != null && maxFollowers != null && minFollowers > maxFollowers) {
             return Page.empty(pageable);
         }
@@ -329,8 +362,8 @@ public class CreatorDiscoveryService {
             .build();
 
         var slice = metricRepository.searchDiscoveryCreators(
-            false, List.of("__NONE__"),
-            false, List.of("__NONE__"),
+            keepCampaignPlatforms, campaignPlatforms,
+            keepCampaignNiches, keepCampaignNiches ? campaignNiches : List.of("__NONE__"),
             minFollowers, maxFollowers,
             keyword, "", queryVector, systemRequest,
             false, List.of("__NONE__"),

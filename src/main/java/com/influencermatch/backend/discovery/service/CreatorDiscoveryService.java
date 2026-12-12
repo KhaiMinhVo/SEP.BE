@@ -179,6 +179,123 @@ public class CreatorDiscoveryService {
             throw new BadRequestException("Invalid fee range");
     }
 
+    public List<RelaxationSuggestion> getRelaxationSuggestions(UUID campaignId) {
+        Permissions.require(Permission.SEARCH_CREATOR);
+        Campaign campaign = campaignRepository.findById(campaignId)
+            .orElseThrow(() -> new ResourceNotFoundException("Campaign", "id", campaignId));
+        if (campaign.getBrandProfile() == null
+                || campaign.getBrandProfile().getUser() == null
+                || !campaign.getBrandProfile().getUser().getId().equals(Permissions.actor().getId())) {
+            throw new ForbiddenException("Campaign belongs to another brand");
+        }
+
+        boolean hasPlatforms = campaign.getPlatforms() != null && !campaign.getPlatforms().isEmpty();
+        var platforms = hasPlatforms
+            ? campaign.getPlatforms().stream().filter(CreatorDiscoveryService::hasText)
+                .map(s -> s.trim().toUpperCase(Locale.ROOT)).toList()
+            : List.of("__NONE__");
+        var niches = DiscoveryNiches.expand(campaign.getNiches());
+        boolean hasNiches = !niches.isEmpty();
+        Long minFollowers = maximum(CreatorDiscoveryContract.DEFINITION.minFollowers(), campaign.getFollowerMin());
+        Long maxFollowers = campaign.getFollowerMax();
+        var baseReq = DiscoverySearchRequest.builder().similarityExpansion(false).relevanceQuery("").build();
+
+        long baselineCount = metricRepository.countDiscoveryCreators(
+            hasPlatforms, platforms,
+            hasNiches, hasNiches ? niches : List.of("__NONE__"),
+            minFollowers, maxFollowers,
+            "", "", null, baseReq,
+            false, List.of("__NONE__"),
+            List.of("__NONE__"), List.of("__NONE__"));
+
+        List<RelaxationSuggestion> suggestions = new ArrayList<>();
+
+        if (campaign.getFollowerMin() != null || campaign.getFollowerMax() != null) {
+            Long relaxedMin = maximum(CreatorDiscoveryContract.DEFINITION.minFollowers(), widenedMin(campaign.getFollowerMin()));
+            Long relaxedMax = campaign.getFollowerMax() == null ? null
+                : (campaign.getFollowerMax() > Long.MAX_VALUE / 3 ? Long.MAX_VALUE : Math.round(campaign.getFollowerMax() * 2.5));
+            long relaxedCount = metricRepository.countDiscoveryCreators(
+                hasPlatforms, platforms,
+                hasNiches, hasNiches ? niches : List.of("__NONE__"),
+                relaxedMin, relaxedMax,
+                "", "", null, baseReq,
+                false, List.of("__NONE__"),
+                List.of("__NONE__"), List.of("__NONE__"));
+            long delta = Math.max(0L, relaxedCount - baselineCount);
+            if (delta > 0) {
+                suggestions.add(RelaxationSuggestion.builder()
+                    .dimension("FOLLOWERS")
+                    .title("Mở rộng khoảng follower")
+                    .fromLabel(formatFollowerRange(campaign.getFollowerMin(), campaign.getFollowerMax()))
+                    .toLabel(formatFollowerRange(relaxedMin, relaxedMax))
+                    .additionalCount(delta)
+                    .minFollowers(relaxedMin)
+                    .maxFollowers(relaxedMax)
+                    .build());
+            }
+        }
+
+        if (hasNiches) {
+            long relaxedCount = metricRepository.countDiscoveryCreators(
+                hasPlatforms, platforms,
+                false, List.of("__NONE__"),
+                minFollowers, maxFollowers,
+                "", "", null, baseReq,
+                false, List.of("__NONE__"),
+                List.of("__NONE__"), List.of("__NONE__"));
+            long delta = Math.max(0L, relaxedCount - baselineCount);
+            if (delta > 0) {
+                String fromNiche = campaign.getNiches() != null && !campaign.getNiches().isEmpty()
+                    ? String.join(", ", campaign.getNiches()) : "Ngành chiến dịch";
+                suggestions.add(RelaxationSuggestion.builder()
+                    .dimension("NICHE")
+                    .title("Mở rộng ngành hàng")
+                    .fromLabel(fromNiche)
+                    .toLabel("Tất cả ngành liên quan")
+                    .additionalCount(delta)
+                    .minFollowers(minFollowers)
+                    .maxFollowers(maxFollowers)
+                    .build());
+            }
+        }
+
+        if (hasPlatforms && platforms.size() < 3) {
+            long relaxedCount = metricRepository.countDiscoveryCreators(
+                false, List.of("__NONE__"),
+                hasNiches, hasNiches ? niches : List.of("__NONE__"),
+                minFollowers, maxFollowers,
+                "", "", null, baseReq,
+                false, List.of("__NONE__"),
+                List.of("__NONE__"), List.of("__NONE__"));
+            long delta = Math.max(0L, relaxedCount - baselineCount);
+            if (delta > 0) {
+                suggestions.add(RelaxationSuggestion.builder()
+                    .dimension("PLATFORM")
+                    .title("Mở rộng nền tảng")
+                    .fromLabel(String.join(", ", platforms))
+                    .toLabel("TikTok, Instagram & Facebook")
+                    .additionalCount(delta)
+                    .minFollowers(minFollowers)
+                    .maxFollowers(maxFollowers)
+                    .build());
+            }
+        }
+
+        return suggestions;
+    }
+
+    private static String formatFollowerRange(Long min, Long max) {
+        String minStr = min == null ? "0" : compactCount(min);
+        String maxStr = max == null ? "∞" : compactCount(max);
+        return minStr + " – " + maxStr;
+    }
+
+    private static String compactCount(long n) {
+        if (n >= 1_000_000) return String.format(Locale.US, "%.1fM", n / 1_000_000.0).replace(".0M", "M");
+        if (n >= 1_000) return Math.round(n / 1_000.0) + "K";
+        return String.valueOf(n);
+    }
+
     private Page<HybridDiscoveryCreatorProjection> discoverSystemWide(
             Campaign campaign, DiscoverySearchRequest req, Pageable pageable) {
         String keyword = firstText(req.getKeyword());

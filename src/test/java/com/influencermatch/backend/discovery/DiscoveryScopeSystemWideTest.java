@@ -147,4 +147,48 @@ class DiscoveryScopeSystemWideTest {
         assertThatThrownBy(() -> service.discoverCreators(CAMPAIGN_ID, req))
             .isInstanceOf(ForbiddenException.class);
     }
+
+    @Test
+    void relaxationSuggestionsComputePositiveDeltasFromBaseline() {
+        User brandUser = TestActors.user(Role.BRAND);
+        TestActors.authenticate(brandUser);
+
+        CampaignRepository campaignRepo = mock(CampaignRepository.class);
+        CampaignContextRepository contextRepo = mock(CampaignContextRepository.class);
+        PublicCreatorMetricRepository metricRepo = mock(PublicCreatorMetricRepository.class);
+        AiServiceClient aiClient = mock(AiServiceClient.class);
+
+        when(campaignRepo.findById(CAMPAIGN_ID)).thenReturn(Optional.of(sampleCampaign(brandUser)));
+        // Baseline: hasPlatforms=true, hasNiches=true, followerMin=10000, followerMax=100000 -> 8
+        when(metricRepo.countDiscoveryCreators(
+            eq(true), anyList(), eq(true), anyList(), eq(10_000L), eq(100_000L),
+            eq(""), eq(""), isNull(), any(), eq(false), anyList(), anyList(), anyList()
+        )).thenReturn(8L);
+        // Widened followers: hasPlatforms=true, hasNiches=true, followerMin=8000, followerMax=250000 -> 24 (+16)
+        when(metricRepo.countDiscoveryCreators(
+            eq(true), anyList(), eq(true), anyList(), eq(8_000L), eq(250_000L),
+            eq(""), eq(""), isNull(), any(), eq(false), anyList(), anyList(), anyList()
+        )).thenReturn(24L);
+        // Relaxed niche: hasPlatforms=true, hasNiches=false, followerMin=10000, followerMax=100000 -> 19 (+11)
+        when(metricRepo.countDiscoveryCreators(
+            eq(true), anyList(), eq(false), anyList(), eq(10_000L), eq(100_000L),
+            eq(""), eq(""), isNull(), any(), eq(false), anyList(), anyList(), anyList()
+        )).thenReturn(19L);
+        // Relaxed platform: hasPlatforms=false, hasNiches=true, followerMin=10000, followerMax=100000 -> 15 (+7)
+        when(metricRepo.countDiscoveryCreators(
+            eq(false), anyList(), eq(true), anyList(), eq(10_000L), eq(100_000L),
+            eq(""), eq(""), isNull(), any(), eq(false), anyList(), anyList(), anyList()
+        )).thenReturn(15L);
+
+        CreatorDiscoveryService service = new CreatorDiscoveryService(campaignRepo, contextRepo, metricRepo, aiClient);
+        var suggestions = service.getRelaxationSuggestions(CAMPAIGN_ID);
+
+        assertThat(suggestions).hasSize(3);
+        assertThat(suggestions.get(0).getDimension()).isEqualTo("FOLLOWERS");
+        assertThat(suggestions.get(0).getAdditionalCount()).isEqualTo(16L);
+        assertThat(suggestions.get(1).getDimension()).isEqualTo("NICHE");
+        assertThat(suggestions.get(1).getAdditionalCount()).isEqualTo(11L);
+        assertThat(suggestions.get(2).getDimension()).isEqualTo("PLATFORM");
+        assertThat(suggestions.get(2).getAdditionalCount()).isEqualTo(7L);
+    }
 }

@@ -53,6 +53,17 @@ public class AiRecommendationController {
     return ResponseEntity.ok(ApiResponse.ok("KOC recommendations generated successfully", result));
   }
 
+  @PostMapping("/preflight")
+  @PreAuthorize("hasAuthority('RUN_RECOMMENDATION')")
+  @Operation(
+      summary = "Run Phase 0 eligibility and evidence readiness preflight check without consuming quota",
+      security = @SecurityRequirement(name = "BearerAuth"))
+  public ResponseEntity<ApiResponse<RecommendationPreflightDto>> preflightCheck(
+      @PathVariable UUID campaignId,
+      @RequestParam(required = false) List<UUID> creatorIds) {
+    return ResponseEntity.ok(ApiResponse.ok(recommendationService.preflightCheck(campaignId, creatorIds)));
+  }
+
   @GetMapping("/runs")
   @PreAuthorize("hasAuthority('VIEW_OWN_RECOMMENDATION')")
   @Operation(

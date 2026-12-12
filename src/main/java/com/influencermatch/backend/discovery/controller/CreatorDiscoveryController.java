@@ -14,9 +14,13 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import org.springframework.security.core.Authentication;
+import org.springframework.security.core.context.SecurityContextHolder;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 @RestController
 @RequestMapping("/campaigns")
@@ -25,6 +29,35 @@ import java.util.UUID;
 public class CreatorDiscoveryController {
 
     private final CreatorDiscoveryService discoveryService;
+
+    private static final long CACHE_TTL_MS = 60_000L;
+    private static final int CACHE_MAX_ENTRIES = 200;
+
+    private record CacheEntry<T>(T value, long expiresAt) {
+        boolean isValid() { return System.currentTimeMillis() < expiresAt; }
+    }
+
+    private final ConcurrentHashMap<String, CacheEntry<Page<Map<String, Object>>>> discoveryCache =
+        new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CacheEntry<List<RelaxationSuggestion>>> relaxationCache =
+        new ConcurrentHashMap<>();
+
+    private static <T> T getCached(ConcurrentHashMap<String, CacheEntry<T>> cache, String key) {
+        CacheEntry<T> entry = cache.get(key);
+        if (entry == null) return null;
+        if (!entry.isValid()) {
+            cache.remove(key, entry);
+            return null;
+        }
+        return entry.value();
+    }
+
+    private static <T> void putCached(ConcurrentHashMap<String, CacheEntry<T>> cache, String key, T value) {
+        if (cache.size() >= CACHE_MAX_ENTRIES) {
+            cache.clear();
+        }
+        cache.put(key, new CacheEntry<>(value, System.currentTimeMillis() + CACHE_TTL_MS));
+    }
 
     @GetMapping("/{campaignId}/discovery")
     @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('SEARCH_CREATOR')")
@@ -41,10 +74,29 @@ public class CreatorDiscoveryController {
         if (searchRequest.getPage() == null || searchRequest.getPage() < 0) {
             searchRequest.setPage(0);
         }
-            
+
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String actorKey = (auth != null && auth.isAuthenticated() && auth.getPrincipal() != null)
+            ? String.valueOf(auth.getPrincipal()) : null;
+        String cacheKey = actorKey == null ? null
+            : actorKey + "|" + campaignId + "|" + searchRequest.getScope() + "|" + searchRequest.getRelaxDimension() + "|"
+                + searchRequest.getKeyword() + "|" + searchRequest.getNiche() + "|" + searchRequest.getPlatform() + "|"
+                + searchRequest.getMinFollowers() + "|" + searchRequest.getMaxFollowers() + "|"
+                + searchRequest.getMinEr() + "|" + searchRequest.getSortBy() + "|"
+                + searchRequest.getPage() + "|" + searchRequest.getSize();
+        if (cacheKey != null) {
+            Page<Map<String, Object>> cached = getCached(discoveryCache, cacheKey);
+            if (cached != null) {
+                return ResponseEntity.ok(ApiResponse.ok(cached));
+            }
+        }
+
         Page<HybridDiscoveryCreatorProjection> pool = discoveryService.discoverCreators(campaignId, searchRequest);
         
         Page<Map<String, Object>> result = pool.map(CreatorDiscoveryController::toCard);
+        if (cacheKey != null) {
+            putCached(discoveryCache, cacheKey, result);
+        }
         return ResponseEntity.ok(ApiResponse.ok(result));
     }
 
@@ -54,7 +106,21 @@ public class CreatorDiscoveryController {
     @Operation(summary = "Get constraint relaxation suggestions", description = "Computes exact non-overlapping candidate additions when relaxing campaign follower range, niche, or platform without modifying the campaign.")
     public ResponseEntity<ApiResponse<java.util.List<RelaxationSuggestion>>> getRelaxationSuggestions(
             @PathVariable UUID campaignId) {
-        return ResponseEntity.ok(ApiResponse.ok(discoveryService.getRelaxationSuggestions(campaignId)));
+        Authentication auth = SecurityContextHolder.getContext().getAuthentication();
+        String actorKey = (auth != null && auth.isAuthenticated() && auth.getPrincipal() != null)
+            ? String.valueOf(auth.getPrincipal()) : null;
+        String key = actorKey == null ? null : actorKey + "|" + campaignId;
+        if (key != null) {
+            List<RelaxationSuggestion> cached = getCached(relaxationCache, key);
+            if (cached != null) {
+                return ResponseEntity.ok(ApiResponse.ok(cached));
+            }
+        }
+        List<RelaxationSuggestion> result = discoveryService.getRelaxationSuggestions(campaignId);
+        if (key != null) {
+            putCached(relaxationCache, key, result);
+        }
+        return ResponseEntity.ok(ApiResponse.ok(result));
     }
 
     public static Map<String, Object> toCard(HybridDiscoveryCreatorProjection p) {

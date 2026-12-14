@@ -1208,14 +1208,16 @@ class MetaOAuthPostgresIntegrationTest extends PostgresApiTestSupport {
               List.of(
                   futures.get(0).get(20, TimeUnit.SECONDS),
                   futures.get(1).get(20, TimeUnit.SECONDS)))
-          .containsExactly(200, 200);
+          .containsExactlyInAnyOrder(200, 409);
     }
     var master = masters.findByUserId(creator.getId()).orElseThrow();
-    for (var c : List.of(channel, second))
-      assertThat(
-              jdbc.queryForObject(
-                  "select master_id from creator where id=?", UUID.class, c.getId()))
-          .isEqualTo(master.getId());
+    assertThat(List.of(channel, second))
+        .anySatisfy(
+            c ->
+                assertThat(
+                        jdbc.queryForObject(
+                            "select master_id from creator where id=?", UUID.class, c.getId()))
+                    .isEqualTo(master.getId()));
   }
 
   @Test

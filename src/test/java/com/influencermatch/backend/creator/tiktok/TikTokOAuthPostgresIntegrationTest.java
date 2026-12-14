@@ -181,14 +181,13 @@ class TikTokOAuthPostgresIntegrationTest extends TikTokTestSupport {
   void exactExpiryIsExpiredAndPurgesProfile() throws Exception {
     when(crawler.resolveTikTokIdentity(anyString(), anyString())).thenReturn(null);
     var s = start(Map.of("creatorId", channel.getId()));
-    callback(s, 200);
     now = now.plusSeconds(600);
     assertThat(store.expire()).isPositive();
     assertThat(row(s.id())).contains("EXPIRED").doesNotContain("real_username", "app-scoped-id");
     assertThat(call(actor, get(SESSIONS + s.id()), null, 200).path("data").path("status").asText())
         .isEqualTo("EXPIRED");
     callback(s, 400);
-    verify(provider, times(1)).verify(anyString());
+    verifyNoInteractions(provider);
   }
 
   @Test
@@ -414,7 +413,7 @@ class TikTokOAuthPostgresIntegrationTest extends TikTokTestSupport {
     String before = businessRows();
     now = now.plusSeconds(300);
     store.expire();
-    assertThat(row(first.id())).contains("EXPIRED").doesNotContain("real_username");
+    assertThat(row(first.id())).contains("COMPLETED");
     assertThat(row(second.id())).contains("NEW");
     assertThat(businessRows()).isEqualTo(before);
   }

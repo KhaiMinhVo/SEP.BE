@@ -54,6 +54,23 @@ class CooperationContactChannelTest {
     assertThat(delivery.availableDeliveryMethods(Map.of("id", deal))).containsExactly("MANUAL_LINK");
   }
 
+  @Test void deliverCooperationInvitation_UTCID04_unverifiedLinkedAccountHasNoMethods() {
+    UUID master = UUID.randomUUID();
+    when(store.optional(anyString(), eq(master))).thenReturn(Optional.of(Map.of(
+        "email", "test@example.test", "role", "CREATOR", "status", "ACTIVE", "email_verified", false)));
+    assertThat(delivery.availableDeliveryMethods(Map.of("master_id", master))).isEmpty();
+    verifyNoInteractions(sender);
+  }
+
+  @Test void deliverCooperationInvitation_UTCID05_verifiedAccountWithoutEmailUsesPortalOrManual() {
+    UUID master = UUID.randomUUID();
+    when(store.optional(anyString(), eq(master))).thenReturn(Optional.of(Map.of(
+        "role", "CREATOR", "status", "ACTIVE", "email_verified", true)));
+    assertThat(delivery.availableDeliveryMethods(Map.of("master_id", master)))
+        .containsExactly("PORTAL_ONLY", "MANUAL_LINK");
+    verifyNoInteractions(sender);
+  }
+
   @Test void unsupportedChoicesAreRejectedBeforeSending() {
     assertThatThrownBy(() -> CooperationDelivery.validateDeliveryMethod("PORTAL_ONLY", false, true)).isInstanceOf(RuntimeException.class);
     assertThatThrownBy(() -> CooperationDelivery.validateDeliveryMethod("EMAIL_ONLY", true, false)).isInstanceOf(RuntimeException.class);

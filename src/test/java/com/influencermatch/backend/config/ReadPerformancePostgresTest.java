@@ -81,20 +81,25 @@ class ReadPerformancePostgresTest extends PostgresApiTestSupport {
     var admin = account(Role.ADMIN);
     var token = jwt.generateToken(admin);
     var statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
-    statistics.clear();
-    var page = callToken(token, get("/brands").param("size", "100"), null, 200).path("data");
-    long statements = statistics.getPrepareStatementCount();
-    assertThat(statements).as("Hibernate statements for admin brand list").isLessThanOrEqualTo(10);
     int checked = 0;
-    for (var item : page.path("items")) {
-      var detail = expected.get(item.path("id").asText());
-      if (detail != null) {
-        assertThat(item).isEqualTo(detail);
-        checked++;
+    int totalPages = 1;
+    for (int pageNumber = 0; pageNumber < totalPages; pageNumber++) {
+      statistics.clear();
+      var page = callToken(token, get("/brands").param("size", "100")
+          .param("page", Integer.toString(pageNumber)), null, 200).path("data");
+      long statements = statistics.getPrepareStatementCount();
+      assertThat(statements).as("Hibernate statements for admin brand list page %s", pageNumber)
+          .isLessThanOrEqualTo(10);
+      totalPages = page.path("totalPages").asInt();
+      for (var item : page.path("items")) {
+        var detail = expected.get(item.path("id").asText());
+        if (detail != null) {
+          assertThat(item).isEqualTo(detail);
+          checked++;
+        }
       }
     }
     assertThat(checked).isEqualTo(8);
-    System.out.println("PERF brand list: items=" + page.path("items").size()
-        + ", Hibernate statements=" + statements);
+    System.out.println("PERF brand list: verified fixtures=" + checked + ", pages=" + totalPages);
   }
 }

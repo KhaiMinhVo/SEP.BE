@@ -78,6 +78,7 @@ class RolePermissionsTest {
             "VIEW_DATA_OPERATION_LOG",
             "VIEW_USER",
             "CHANGE_USER_STATUS",
+            "DELETE_USER",
             "ASSIGN_USER_ROLE",
             "MANAGE_PROVIDER_CONFIG",
             "MANAGE_RECOMMENDATION_CONFIG",
@@ -89,11 +90,11 @@ class RolePermissionsTest {
   }
 
   @Test
-  void fixedMatrixHasExactly52PermissionsAndNoWildcard() {
-    assertThat(Permission.values()).hasSize(52);
+  void fixedMatrixHasExactly53PermissionsAndNoWildcard() {
+    assertThat(Permission.values()).hasSize(53);
     assertThat(RolePermissions.forRole(Role.BRAND)).hasSize(26);
     assertThat(RolePermissions.forRole(Role.DATA_MANAGER)).hasSize(17);
-    assertThat(RolePermissions.forRole(Role.ADMIN)).hasSize(26);
+    assertThat(RolePermissions.forRole(Role.ADMIN)).hasSize(27);
     assertThat(RolePermissions.names(Role.CREATOR))
         .containsExactlyInAnyOrder(
             "VIEW_OWN_PROFILE",

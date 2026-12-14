@@ -32,7 +32,7 @@ public class ShortlistCompareService {
     var campaign =
         campaigns
             .findById(campaignId)
-            .filter(c -> c.getBrandProfile().getUser().getId().equals(Permissions.actor().getId()))
+            .filter(c -> c.getBrandProfile().isOwnedBy(Permissions.actor().getId()))
             .orElseThrow(() -> new NotFoundException("Campaign not found"));
     var ids = request.creatorIds();
     if (new HashSet<>(ids).size() != ids.size())
@@ -46,7 +46,7 @@ public class ShortlistCompareService {
                             != com.influencermatch.backend.relationship.enums.ShortlistStatus
                                 .REMOVED
                         && i.getUser() != null
-                        && i.getUser().getId().equals(Permissions.actor().getId()))
+                        && i.getUser() != null && i.getUser().getId().equals(Permissions.actor().getId()))
             .collect(Collectors.toMap(i -> i.getCreator().getId(), i -> i));
     if (items.size() != ids.size())
       throw new com.influencermatch.backend.exception.ValidationException(

@@ -120,6 +120,15 @@ class DealServiceUnitTest {
     return row;
   }
 
+  @Test
+  void deletedBrandCannotReceiveFurtherCooperationActions() {
+    var deal = dealRow("CONTACTED", 1, null, null);
+    deal.put("brand_user_id", null);
+    assertThatThrownBy(() -> service.currentOwnership(deal))
+        .isInstanceOf(BusinessException.class).hasMessageContaining("Brand account has been deleted");
+    verifyNoInteractions(db);
+  }
+
   private Map<String, Object> proposalRow(long rev, String kind, BigDecimal fee) {
     Map<String, Object> p = new LinkedHashMap<>();
     p.put("id", proposalId);

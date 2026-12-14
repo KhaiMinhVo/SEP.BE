@@ -110,7 +110,8 @@ public class CreatorIngestionService {
               CreatorDiscoveryContract.DEFINITION.minFollowers())).build();
     }
 
-    if (creator.getId() != null) {
+    boolean existingCreator = creator.getId() != null;
+    if (existingCreator) {
       entityManager.refresh(creator);
       // A retry with the same crawl run must acknowledge the committed metric before
       // repeating slow remote avatar/thumbnail uploads or changing public fields.
@@ -121,6 +122,9 @@ public class CreatorIngestionService {
             .creatorId(creator.getId())
             .metricId(existingMetric != null ? existingMetric.getId() : null)
             .status("SKIPPED")
+            .operation("UNCHANGED")
+            .freshnessStatus(existingMetric != null && existingMetric.getFreshnessStatus() != null
+                ? existingMetric.getFreshnessStatus().name() : null)
             .message("Snapshot already recorded for crawlRunId: " + request.getCrawlRunId())
             .build();
       }
@@ -311,6 +315,8 @@ public class CreatorIngestionService {
     return CreatorIngestionResponse.builder()
         .creatorId(savedCreator.getId())
         .metricId(metric.getId())
+        .operation(existingCreator ? "UPDATED" : "CREATED")
+        .freshnessStatus(metric.getFreshnessStatus().name())
         .status("REJECTED".equals(metric.getCreatorType()) || "BRAND".equals(metric.getCreatorType()) ? "REJECTED" : "SUCCESS")
         .message("REJECTED".equals(metric.getCreatorType()) || "BRAND".equals(metric.getCreatorType())
             ? "Creator remains excluded by manager review" : "Creator data ingested successfully")

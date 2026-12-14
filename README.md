@@ -153,6 +153,33 @@ docker compose logs --tail 200 postgres
 docker compose logs --tail 200 api
 ```
 
+## Admin account deletion (API only)
+
+Use `GET /api/v1/admin/users?q=<email>` to find the exact account ID, then call
+`DELETE /api/v1/admin/users/{id}` with an administrator Bearer token:
+
+```json
+{
+  "email": "account@example.com",
+  "reason": "Release email for a new registration"
+}
+```
+
+This requires `DELETE_USER`, confirms the target email, and returns HTTP 200 with
+the standard empty API response. It permanently deletes the User, login sessions,
+refresh tokens, OTPs, external login identities and private account notifications.
+The email and Google identity can then be registered again with a new User ID.
+The new account does not inherit the old profile, campaigns or history.
+
+Business history (including payments, agreements and immutable evidence) is retained
+with nullable account references. Creator channels remain in the catalog but ownership
+and stored credentials are revoked. This endpoint does not purge all personal data from
+historical snapshots or contract documents. No account-deletion UI is provided.
+
+Deletion and audit logging run in one transaction. A failed deletion rolls back all
+cleanup. Self-deletion and removal of the last active administrator are rejected.
+Apply Flyway migration V73 with the backend release before using this endpoint.
+
 ## Auth endpoints
 
 - `POST /api/v1/auth/register`

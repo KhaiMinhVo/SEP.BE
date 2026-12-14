@@ -15,7 +15,7 @@ import org.hibernate.type.SqlTypes;
 @Getter @Setter @NoArgsConstructor @AllArgsConstructor @SuperBuilder
 public class CreatorClaim extends BaseEntity {
   @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(nullable=false) private Creator creator;
-  @ManyToOne(fetch=FetchType.LAZY,optional=false) @JoinColumn(nullable=false) private User claimant;
+  @ManyToOne(fetch=FetchType.LAZY) @JoinColumn() private User claimant;
   @ManyToOne(fetch=FetchType.LAZY) @JoinColumn(name="invitation_id") private CreatorInvitation invitation;
   private UUID cooperationInvitationId;
   @JdbcTypeCode(SqlTypes.JSON) @Column(nullable=false) private List<String> evidenceUrls;

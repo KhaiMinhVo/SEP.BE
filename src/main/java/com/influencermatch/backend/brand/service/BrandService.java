@@ -381,7 +381,7 @@ public class BrandService {
     if (!(actor.getRole() == Role.ADMIN
             && RolePermissions.forRole(actor.getRole())
                 .contains(Permission.VIEW_BRAND_SUPPORT_DATA))
-        && !(actor.getRole() == Role.BRAND && profile.getUser().getId().equals(actor.getId())))
+        && !(actor.getRole() == Role.BRAND && profile.isOwnedBy(actor.getId())))
       throw new ForbiddenException("You cannot access another user's brand profile");
   }
 
@@ -429,7 +429,7 @@ public class BrandService {
       com.influencermatch.backend.brand.embedding.BrandEmbeddingStore.View view) {
     return new BrandResponse(
         p.getId(),
-        p.getUser().getId(),
+        p.getUser() == null ? null : p.getUser().getId(),
         p.getBusinessName(),
         p.getIndustry(),
         p.getProductCategories(),

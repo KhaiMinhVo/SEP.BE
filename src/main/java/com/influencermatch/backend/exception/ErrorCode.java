@@ -112,6 +112,7 @@ public enum ErrorCode {
   RECOMMENDATION_REQUIRED(HttpStatus.CONFLICT, "Recommendation required before outreach"),
   UPLOAD_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "Upload exceeds size limit"),
   CRAWLER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Crawler is unavailable"),
+  ACCOUNT_DELETE_BLOCKED(HttpStatus.CONFLICT, "Account deletion blocked by linked data"),
   INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error");
   private final HttpStatus status;
   private final String title;

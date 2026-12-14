@@ -40,6 +40,8 @@ class CreatorIngestReceiptPostgresTest extends PostgresApiTestSupport {
         .build();
     JsonNode first = ingest(payload);
     assertThat(first.path("status").asText()).isEqualTo("SUCCESS");
+    assertThat(first.path("operation").asText()).isEqualTo("CREATED");
+    assertThat(first.path("freshnessStatus").asText()).isEqualTo("FRESH");
     String creatorId = first.path("creatorId").asText();
     String metricId = first.path("metricId").asText();
     assertThat(creatorId).isNotBlank();
@@ -48,14 +50,18 @@ class CreatorIngestReceiptPostgresTest extends PostgresApiTestSupport {
     clearInvocations(media);
     JsonNode retry = ingest(payload);
     assertThat(retry.path("status").asText()).isEqualTo("SKIPPED");
+    assertThat(retry.path("operation").asText()).isEqualTo("UNCHANGED");
     assertThat(retry.path("creatorId").asText()).isEqualTo(creatorId);
     assertThat(retry.path("metricId").asText()).isEqualTo(metricId);
     verifyNoInteractions(media);
 
+    jdbc.update("update public_creator_metric set freshness_status='STALE' where creator_id=?::uuid", creatorId);
     var second = payload.toBuilder().crawlRunId("CR-TC05-SECOND").followers(77200L)
         .observedAt(payload.getObservedAt().plusMinutes(1)).build();
     JsonNode fresh = ingest(second);
     assertThat(fresh.path("status").asText()).isEqualTo("SUCCESS");
+    assertThat(fresh.path("operation").asText()).isEqualTo("UPDATED");
+    assertThat(fresh.path("freshnessStatus").asText()).isEqualTo("FRESH");
     assertThat(fresh.path("creatorId").asText()).isEqualTo(creatorId);
     assertThat(jdbc.queryForObject("select count(*) from creator where platform='TIKTOK' and external_id=?",
         Integer.class, payload.getExternalId())).isEqualTo(1);
@@ -63,6 +69,8 @@ class CreatorIngestReceiptPostgresTest extends PostgresApiTestSupport {
         Integer.class, creatorId)).isEqualTo(1);
     assertThat(jdbc.queryForObject("select followers from public_creator_metric where creator_id=?::uuid",
         Long.class, creatorId)).isEqualTo(77200L);
+    assertThat(jdbc.queryForObject("select freshness_status from public_creator_metric where creator_id=?::uuid",
+        String.class, creatorId)).isEqualTo("FRESH");
     assertThat(jdbc.queryForObject("select crawl_run_id from public_creator_metric where creator_id=?::uuid",
         String.class, creatorId)).isEqualTo("CR-TC05-SECOND");
     assertThat(jdbc.queryForObject("select count(*) from post where creator_id=?::uuid",

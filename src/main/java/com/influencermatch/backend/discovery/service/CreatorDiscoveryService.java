@@ -50,7 +50,7 @@ public class CreatorDiscoveryService {
         Campaign campaign = campaignRepository.findById(campaignId)
             .orElseThrow(() -> new ResourceNotFoundException("Campaign", "id", campaignId));
         UUID actorId = Permissions.actor().getId();
-        if (!campaign.getBrandProfile().getUser().getId().equals(actorId))
+        if (!campaign.getBrandProfile().isOwnedBy(actorId))
             throw new ForbiddenException("Campaign belongs to another brand");
         if (campaign.getStatus() == CampaignStatus.ARCHIVED || campaign.getStatus() == CampaignStatus.CLOSED)
             throw new ConflictException(ErrorCode.CAMPAIGN_CONTEXT_NOT_READY,
@@ -186,7 +186,7 @@ public class CreatorDiscoveryService {
             .orElseThrow(() -> new ResourceNotFoundException("Campaign", "id", campaignId));
         if (campaign.getBrandProfile() == null
                 || campaign.getBrandProfile().getUser() == null
-                || !campaign.getBrandProfile().getUser().getId().equals(Permissions.actor().getId())) {
+                || !campaign.getBrandProfile().isOwnedBy(Permissions.actor().getId())) {
             throw new ForbiddenException("Campaign belongs to another brand");
         }
 

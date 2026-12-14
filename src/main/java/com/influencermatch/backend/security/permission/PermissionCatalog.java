@@ -66,6 +66,7 @@ public final class PermissionCatalog {
     add("Billing", Permission.MANAGE_OWN_SUBSCRIPTION, "Manage own subscription and checkout");
     add("Users", Permission.VIEW_USER, "View users");
     add("Users", Permission.CHANGE_USER_STATUS, "Change account status");
+    add("Users", Permission.DELETE_USER, "Permanently delete account and release email");
     add("Users", Permission.ASSIGN_USER_ROLE, "Assign account role");
     add("Billing", Permission.MANAGE_PLAN, "Manage plans");
     add("Billing", Permission.MANAGE_SUBSCRIPTION, "Manage subscriptions");

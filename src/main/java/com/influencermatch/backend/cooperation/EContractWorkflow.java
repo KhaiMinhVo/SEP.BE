@@ -493,7 +493,8 @@ class EContractWorkflow {
     deals.invalidate(dealId);
     deals.stages(dealId,"CANCELLED");
     deals.record(dealId,"CONTRACT_DECLINED",store.revision(deal)+1,Map.of(),uuid(deal.get("accepted_by")));
-    notifications.createAndDispatch(uuid(deal.get("brand_user_id")), NotificationType.COOPERATION_CONTRACT_DECLINED,
+    if (deal.get("brand_user_id") != null)
+      notifications.createAndDispatch(uuid(deal.get("brand_user_id")), NotificationType.COOPERATION_CONTRACT_DECLINED,
         "Hợp đồng bị từ chối", "Creator đã từ chối ký hợp đồng.", "COOPERATION_DEAL", dealId);
   }
 

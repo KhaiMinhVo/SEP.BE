@@ -24,8 +24,8 @@ public class CreatorAccountVerification extends BaseEntity {
   @JoinColumn(name = "creator_id", nullable = false)
   private Creator creator;
 
-  @ManyToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(name = "verified_by_user_id", nullable = false)
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "verified_by_user_id")
   private User verifiedByUser;
 
   @Builder.Default

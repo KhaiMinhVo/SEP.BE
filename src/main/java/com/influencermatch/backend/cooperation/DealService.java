@@ -120,6 +120,7 @@ public class DealService {
   }
 
   void currentOwnership(Map<String, Object> d) {
+    if (d.get("brand_user_id") == null) throw conflict("Brand account has been deleted");
     var members = store.members(uuid(d.get("id")));
     UUID master = uuid(d.get("master_id"));
     if (members.isEmpty()) throw conflict("Deal has no channels");

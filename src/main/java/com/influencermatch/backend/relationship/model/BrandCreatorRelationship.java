@@ -29,8 +29,8 @@ public class BrandCreatorRelationship {
   @Column
   private UUID id;
 
-  @ManyToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(nullable = false)
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn()
   private User user;
 
   @ManyToOne(fetch = FetchType.LAZY, optional = false)

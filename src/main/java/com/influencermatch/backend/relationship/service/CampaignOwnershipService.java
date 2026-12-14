@@ -18,7 +18,7 @@ public class CampaignOwnershipService {
   public Campaign requireOwned(UUID id) {
     Permissions.require(Permission.VIEW_OWN_CAMPAIGN);
     UUID actorId=Permissions.actor().getId();
-    return campaigns.findById(id).filter(c->c.getBrandProfile().getUser().getId().equals(actorId))
+    return campaigns.findById(id).filter(c->c.getBrandProfile().isOwnedBy(actorId))
         .orElseThrow(()->new NotFoundException("Campaign not found"));
   }
 }

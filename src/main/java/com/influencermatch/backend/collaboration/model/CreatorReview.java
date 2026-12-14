@@ -33,8 +33,8 @@ public class CreatorReview {
   @JoinColumn(nullable = false)
   private Collaboration collaboration;
 
-  @ManyToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(name = "reviewed_by_user_id", nullable = false)
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "reviewed_by_user_id")
   private User reviewedBy;
 
   @Column(nullable = false)

@@ -380,7 +380,7 @@ public class CollaborationService {
         review.getId(),
         collaborationId,
         outcome.getId(),
-        review.getReviewedBy().getId(),
+        review.getReviewedBy() == null ? null : review.getReviewedBy().getId(),
         review.getOverallRating(),
         review.getBrandFitRating(),
         review.getWouldCollaborateAgain(),
@@ -420,7 +420,7 @@ public class CollaborationService {
         campaigns
             .findById(campaignId)
             .orElseThrow(() -> new NotFoundException("Campaign not found"));
-    if (!campaign.getBrandProfile().getUser().getId().equals(Permissions.actor().getId())) {
+    if (!campaign.getBrandProfile().isOwnedBy(Permissions.actor().getId())) {
       throw new ForbiddenException("Campaign belongs to another brand");
     }
 
@@ -534,7 +534,7 @@ public class CollaborationService {
                         r.getId(),
                         collaborationId,
                         r.getOutcome().getId(),
-                        r.getReviewedBy().getId(),
+                        r.getReviewedBy() == null ? null : r.getReviewedBy().getId(),
                         r.getOverallRating(),
                         r.getBrandFitRating(),
                         r.getWouldCollaborateAgain(),
@@ -689,7 +689,7 @@ public class CollaborationService {
     Permissions.require(permission);
     if (deals != null) deals.fresh(permission);
     boolean allowed = brand
-        ? collaboration.getCampaign().getBrandProfile().getUser().getId().equals(actor.getId())
+        ? collaboration.getCampaign().getBrandProfile().isOwnedBy(actor.getId())
         : deals != null
             ? deals.canAccessCollaboration(actor.getId(), collaboration.getId())
             : collaboration.getCreator() != null && collaboration.getCreator().getOwner() != null
@@ -779,7 +779,7 @@ public class CollaborationService {
             .orElseThrow(() -> new NotFoundException("Campaign not found"));
     // Keep lifecycle writes from racing against collaboration creation or acceptance.
     entityManager.refresh(campaign);
-    if (!campaign.getBrandProfile().getUser().getId().equals(Permissions.actor().getId()))
+    if (!campaign.getBrandProfile().isOwnedBy(Permissions.actor().getId()))
       throw new ForbiddenException("Campaign belongs to another brand");
     return campaign;
   }
@@ -810,7 +810,7 @@ public class CollaborationService {
   }
 
   private void requireRelationshipOwner(BrandCreatorRelationship relationship) {
-    if (!relationship.getUser().getId().equals(Permissions.actor().getId()))
+    if (relationship.getUser() == null || !relationship.getUser().getId().equals(Permissions.actor().getId()))
       throw new ForbiddenException("Relationship belongs to another brand");
   }
 

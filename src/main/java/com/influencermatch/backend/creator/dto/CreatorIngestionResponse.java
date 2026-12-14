@@ -20,4 +20,6 @@ public class CreatorIngestionResponse {
   private UUID metricId;
   private String status;
   private String message;
+  private String operation;
+  private String freshnessStatus;
 }

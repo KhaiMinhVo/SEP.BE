@@ -188,10 +188,11 @@ public class CreatorClaimService {
             String term = query.trim().toLowerCase(Locale.ROOT);
             String pattern = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
             var matches = new ArrayList<jakarta.persistence.criteria.Predicate>();
+            var claimant = r.join("claimant", jakarta.persistence.criteria.JoinType.LEFT);
             matches.add(cb.like(cb.lower(r.get("creator").get("userName")), pattern, '\\'));
             matches.add(cb.like(cb.lower(r.get("creator").get("displayName")), pattern, '\\'));
-            matches.add(cb.like(cb.lower(r.get("claimant").get("fullName")), pattern, '\\'));
-            matches.add(cb.like(cb.lower(r.get("claimant").get("email")), pattern, '\\'));
+            matches.add(cb.like(cb.lower(claimant.get("fullName")), pattern, '\\'));
+            matches.add(cb.like(cb.lower(claimant.get("email")), pattern, '\\'));
             try {
               var id = UUID.fromString(term);
               matches.add(cb.equal(r.get("creator").get("id"), id));
@@ -236,6 +237,7 @@ public class CreatorClaimService {
       throw new ValidationException("Approval requires valid evidence");
     users.lockRoleChanges();
     CreatorClaim claim = findClaim(id);
+    if (claim.getClaimant() == null) throw conflict("Claimant account has been deleted");
     guard.users(claim.getClaimant().getId(), Permission.REVIEW_CREATOR_CLAIM);
     User reviewer = Permissions.actor();
     if (reviewer.getId().equals(claim.getClaimant().getId()))
@@ -375,6 +377,7 @@ public class CreatorClaimService {
     validate(request);
     users.lockRoleChanges();
     CreatorClaim claim = findClaim(id);
+    if (claim.getClaimant() == null) throw conflict("Claimant account has been deleted");
     guard.users(claim.getClaimant().getId(), Permission.REVIEW_CREATOR_CLAIM);
     guard.identity(claim.getCreator().getId());
     Creator creator = lockedCreator(claim.getCreator().getId());
@@ -453,7 +456,7 @@ public class CreatorClaimService {
     return new ClaimResponse(
         c.getId(),
         c.getCreator().getId(),
-        c.getClaimant().getId(),
+        c.getClaimant() == null ? null : c.getClaimant().getId(),
         c.getEvidenceUrls(),
         c.getNote(),
         c.getStatus(),
@@ -466,8 +469,9 @@ public class CreatorClaimService {
         c.getCreatedAt(),
         c.getUpdatedAt(),
         channel.getUserName(), channel.getDisplayName(), channel.getPlatform(), channel.getAvatarUrl(),
-        c.getClaimant().getFullName(), c.getClaimant().getEmail(),
-        channel.getOwner() != null && channel.getOwner().getId().equals(c.getClaimant().getId()),
+        c.getClaimant() == null ? "Deleted account" : c.getClaimant().getFullName(),
+        c.getClaimant() == null ? null : c.getClaimant().getEmail(),
+        c.getClaimant() != null && channel.getOwner() != null && channel.getOwner().getId().equals(c.getClaimant().getId()),
         projected == null ? null : projected.verification(), c.getCooperationInvitationId(),
         c.getReviewEvidenceType(), c.getReviewVerificationNote(), images);
   }

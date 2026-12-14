@@ -43,8 +43,8 @@ public class ShortlistItem {
   @JoinColumn(name = "master_id")
   private com.influencermatch.backend.creator.model.CreatorMaster master;
 
-  @ManyToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(nullable = false)
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn()
   private User user;
 
   @Enumerated(EnumType.STRING)

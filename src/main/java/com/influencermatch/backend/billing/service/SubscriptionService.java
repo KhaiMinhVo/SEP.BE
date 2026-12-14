@@ -206,7 +206,7 @@ public class SubscriptionService {
 
   private void requireOwnerOrAdmin(BrandProfile brand) {
     if (!Permissions.has(Permission.MANAGE_SUBSCRIPTION)
-        && !brand.getUser().getId().equals(Permissions.actor().getId()))
+        && !brand.isOwnedBy(Permissions.actor().getId()))
       throw new ForbiddenException("Subscription belongs to another brand");
   }
 

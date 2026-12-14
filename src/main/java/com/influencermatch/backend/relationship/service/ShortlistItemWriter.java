@@ -61,7 +61,7 @@ public class ShortlistItemWriter {
               .filter(
                   r ->
                       r.getCampaign().getId().equals(campaignId)
-                          && r.getBrandProfile().getUser().getId().equals(actor.getId()))
+                          && r.getBrandProfile().isOwnedBy(actor.getId()))
               .orElseThrow(
                   () -> new ValidationException("Recommendation run does not belong to Campaign"));
     }

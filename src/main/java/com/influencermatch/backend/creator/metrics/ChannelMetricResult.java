@@ -28,6 +28,10 @@ record ChannelMetricResult(Value followers, Value views, Integer sampleSize) {
     return new ChannelMetricResult(Value.unavailable(status), Value.unavailable(status), null);
   }
 
+  static ChannelMetricResult noVideos(Value followers, String source) {
+    return new ChannelMetricResult(followers, new Value(BigDecimal.ZERO, Status.AVAILABLE, source), 0);
+  }
+
   static ChannelMetricResult aggregate(Value followers, List<Value> sample) {
     var measured = sample.stream().filter(value -> value.number() != null).toList();
     if (measured.isEmpty()) {

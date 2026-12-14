@@ -35,6 +35,10 @@ import org.testcontainers.utility.DockerImageName;
       "application.oauth2.google.enabled=false",
       "application.auth.creator-mock.enabled=false",
       "application.claim-email.dispatch-enabled=false",
+      // Worker tests claim jobs explicitly; background dispatch would race their leases.
+      // The after-commit suites enable each dispatcher and mock its worker explicitly.
+      "application.brand-embedding.enabled=false",
+      "application.campaign-embedding.enabled=false",
       "application.meta.cleanup-enabled=false",
       "application.tiktok.cleanup-enabled=false",
       "application.claim-email.encryption-key=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
@@ -51,6 +55,9 @@ public abstract class PostgresApiTestSupport {
   // No domain suite may dispatch a real crawler job; TikTok fixtures stub resolver responses.
   @org.springframework.boot.test.mock.mockito.MockBean
   protected com.influencermatch.backend.creator.client.CrawlerServiceClient crawler;
+
+  @org.springframework.boot.test.mock.mockito.MockBean
+  protected com.influencermatch.backend.notification.service.NotificationEmailSender notificationEmailSender;
 
   private static final PostgreSQLContainer<?> DB =
       new PostgreSQLContainer<>(

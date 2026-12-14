@@ -133,14 +133,14 @@ public class TikTokOwnershipService {
     var binding =
         bindings
             .findByEnvironmentAndClientKeyAndOpenId(
-                "SANDBOX", session.getClientKey(), proof.openId())
+                session.getEnvironment(), session.getClientKey(), proof.openId())
             .orElse(null);
     var existingChannelBinding =
         existing == null
             ? null
             : bindings
                 .findByEnvironmentAndClientKeyAndCreatorId(
-                    "SANDBOX", session.getClientKey(), existing.getId())
+                    session.getEnvironment(), session.getClientKey(), existing.getId())
                 .orElse(null);
     if (binding != null
             && (existing == null || !binding.getCreator().getId().equals(existing.getId()))
@@ -177,16 +177,19 @@ public class TikTokOwnershipService {
     creator.setSourceType(CreatorSourceType.AUTHORIZED);
     if (!alreadyOwned || creator.getAuthorizedAt() == null) creator.setAuthorizedAt(localNow());
     if (existing == null) creators.save(creator);
-    var verification =
-        verifications
-            .findFirstByCreatorIdAndStatusOrderByVerifiedAtDesc(creator.getId(), "ACTIVE")
-            .orElseGet(() -> CreatorAccountVerification.builder().build());
-    for (var old : verifications.findByCreatorIdAndStatus(creator.getId(), "ACTIVE"))
-      if (verification.getId() == null || !old.getId().equals(verification.getId()))
-        old.setStatus("REVOKED");
+    String method = "TIKTOK_OAUTH_" + session.getEnvironment();
+    var currentProofs = verifications.findByCreatorIdAndStatus(creator.getId(), "ACTIVE").stream()
+        .filter(proofRow -> method.equals(proofRow.getVerificationMethod())
+            && proofRow.getVerifiedByUser().getId().equals(user.getId()))
+        .toList();
+    var verification = currentProofs.stream()
+        .max(Comparator.comparing(CreatorAccountVerification::getVerifiedAt))
+        .orElseGet(() -> CreatorAccountVerification.builder().build());
+    for (var old : currentProofs)
+      if (!old.getId().equals(verification.getId())) old.setStatus("REVOKED");
     verification.setCreator(creator);
     verification.setVerifiedByUser(user);
-    verification.setVerificationMethod("TIKTOK_OAUTH_SANDBOX");
+    verification.setVerificationMethod(method);
     verification.setStatus("ACTIVE");
     verification.setVerifiedAt(localNow());
     verification.setGrantedScopes("user.info.basic,user.info.profile");
@@ -197,7 +200,7 @@ public class TikTokOwnershipService {
     if (binding == null)
       binding =
           TikTokAccountBinding.builder()
-              .environment("SANDBOX")
+              .environment(session.getEnvironment())
               .clientKey(session.getClientKey())
               .openId(proof.openId())
               .creator(creator)
@@ -223,7 +226,7 @@ public class TikTokOwnershipService {
                     "observedAt",
                     identity.observedAt().toString(),
                     "environment",
-                    "SANDBOX",
+                    session.getEnvironment(),
                     "clientKey",
                     session.getClientKey(),
                     "sessionId",

@@ -54,7 +54,8 @@ public class ScheduledChannelMetrics {
       UUID lease, String credential, int failures, String platform, String externalId, String username) {}
 
   public boolean enabled(String platform) {
-    return providers.enabled(platform) && (cipher.configured() || crawlerEnabled && "TIKTOK".equals(platform));
+    return providers.enabled(platform, crawlerEnabled)
+        && (cipher.configured() || crawlerEnabled && "TIKTOK".equals(platform));
   }
 
   public String metaConsent(String url, String platform, OAuthFlow flow) {
@@ -70,6 +71,7 @@ public class ScheduledChannelMetrics {
   }
 
   public void tiktokLinked(UUID creator, UUID master, String externalId, TikTokSandboxProofProvider.Authorization proof) {
+    if (!crawlerEnabled && proof == null) return;
     register(creator, master, "TIKTOK", externalId,
         () -> crawlerEnabled ? null : providers.tiktokGrant(proof, clock.instant()));
   }
@@ -114,6 +116,7 @@ public class ScheduledChannelMetrics {
     worker.execute(() -> {
       try {
         pruneUnlinked();
+        recoverTikTokCrawlerJobs();
         for (int index = 0; index < 3 && runOne(); index++) {
           // Bound each batch so other application work is not starved.
         }
@@ -123,6 +126,35 @@ public class ScheduledChannelMetrics {
         running.set(false);
       }
     });
+  }
+
+  void recoverTikTokCrawlerJobs() {
+    if (!crawlerEnabled || !enabled("TIKTOK")) return;
+    // Previous Production callbacks verified ownership without scheduling the crawler.
+    db.update("""
+        insert into creator_channel_metric_grant as previous
+          (creator_id, master_id, authorized_at, revision, next_run, status)
+        select c.id, c.master_id, c.authorized_at, gen_random_uuid(), ?, 'PENDING'
+        from creator c join creator_master m on m.id=c.master_id
+          join "user" u on u.id=m.user_id
+        where c.platform='TIKTOK' and c.source_type='AUTHORIZED' and c.is_stable_id
+          and c.authorized_at is not null and m.status='ACTIVE'
+          and u.role='CREATOR' and u.status='ACTIVE' and u.email_verified
+          and not exists (select 1 from role_permission_override
+            where role='CREATOR' and permission='CLAIM_CREATOR_PROFILE' and not enabled)
+          and not exists (select 1 from creator_channel_metric_grant g
+            where g.creator_id=c.id and g.master_id=c.master_id and g.authorized_at=c.authorized_at
+              and g.status<>'REAUTH_REQUIRED')
+          and exists (select 1 from creator_effective_identity_evidence e
+            where e.creator_id=c.id and e.owner_id=m.user_id and e.verified_at is not null
+              and e.status='ACTIVE' and e.method in ('TIKTOK_OAUTH_SANDBOX', 'TIKTOK_OAUTH_PRODUCTION'))
+        order by c.id for update of c skip locked
+        on conflict (creator_id) do update set master_id=excluded.master_id,
+          authorized_at=excluded.authorized_at, revision=excluded.revision, credential=null,
+          next_run=excluded.next_run, status=excluded.status, lease_id=null, lease_until=null, failures=0
+        where (previous.master_id, previous.authorized_at)<>(excluded.master_id, excluded.authorized_at)
+          or previous.status='REAUTH_REQUIRED' and (previous.lease_until is null or previous.lease_until<=excluded.next_run)
+        """, timestamp(clock.instant()));
   }
 
   boolean runOne() {
@@ -138,6 +170,8 @@ public class ScheduledChannelMetrics {
       // Persist rotated credentials before reading metrics. A failed stats request must not lose the new token.
       if (renewed != current && !Boolean.TRUE.equals(tx.execute(status -> persistRenewal(job, renewed)))) return true;
       var result = providers.collect(renewed);
+      if (result.views().status() == NO_DATA && providers.hasNoVideos(renewed))
+        result = ChannelMetricResult.noVideos(result.followers(), "PLATFORM_API");
       boolean reauthorize = result.followers().status() == PERMISSION_REQUIRED
           && result.views().status() == PERMISSION_REQUIRED;
       finish(job, result, reauthorize);
@@ -154,26 +188,32 @@ public class ScheduledChannelMetrics {
   private void collectWithCrawler(Job job) {
     boolean tiktok = "TIKTOK".equals(job.platform());
     var publicMetrics = crawler.collect(job.platform(), job.externalId(), job.username());
-    var followers = tiktok ? publicMetrics.followers() : readPlatformFollowers(job);
-    finish(job, new ChannelMetricResult(followers, publicMetrics.views(), publicMetrics.sampleSize()),
-        !tiktok && followers.status() == PERMISSION_REQUIRED);
+    var result = tiktok ? publicMetrics : readPlatformMetrics(job, publicMetrics);
+    finish(job, result, !tiktok && result.followers().status() == PERMISSION_REQUIRED);
   }
 
-  private ChannelMetricResult.Value readPlatformFollowers(Job job) {
-    if (job.credential() == null) return ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED);
-    try {
-      var current = cipher.decrypt(job.channel(), job.revision(), job.credential());
-      var renewed = providers.renew(current, clock.instant());
-      if (renewed != current && !Boolean.TRUE.equals(tx.execute(status -> persistRenewal(job, renewed))))
-        return ChannelMetricResult.Value.unavailable(FAILED);
-      return providers.followers(renewed);
-    } catch (ChannelMetricProviders.ReauthorizationRequired
-        | com.influencermatch.backend.exception.ForbiddenException error) {
-      return ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED);
-    } catch (RuntimeException error) {
-      log.warn("Channel followers update failed: platform={}, errorType={}", job.platform(), error.getClass().getSimpleName());
-      return ChannelMetricResult.Value.unavailable(FAILED);
+  private ChannelMetricResult readPlatformMetrics(Job job, ChannelMetricResult publicMetrics) {
+    var followers = ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED);
+    if (job.credential() != null) {
+      try {
+        var current = cipher.decrypt(job.channel(), job.revision(), job.credential());
+        var renewed = providers.renew(current, clock.instant());
+        if (renewed != current && !Boolean.TRUE.equals(tx.execute(status -> persistRenewal(job, renewed))))
+          return new ChannelMetricResult(ChannelMetricResult.Value.unavailable(FAILED),
+              publicMetrics.views(), publicMetrics.sampleSize());
+        followers = providers.followers(renewed);
+        // A missing view sample can only become zero with separate proof from a media list.
+        if (publicMetrics.views().number() == null && providers.hasNoVideos(renewed))
+          return ChannelMetricResult.noVideos(followers, "PLATFORM_API");
+      } catch (ChannelMetricProviders.ReauthorizationRequired
+          | com.influencermatch.backend.exception.ForbiddenException error) {
+        followers = ChannelMetricResult.Value.unavailable(PERMISSION_REQUIRED);
+      } catch (RuntimeException error) {
+        log.warn("Channel followers update failed: platform={}, errorType={}", job.platform(), error.getClass().getSimpleName());
+        followers = ChannelMetricResult.Value.unavailable(FAILED);
+      }
     }
+    return new ChannelMetricResult(followers, publicMetrics.views(), publicMetrics.sampleSize());
   }
 
   private Job claim() {

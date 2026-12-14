@@ -418,4 +418,117 @@ class AiRecommendationFeedbackPhase4Test {
         .isInstanceOf(com.influencermatch.backend.exception.ForbiddenException.class);
     verify(campaignContextRepository, never()).save(any());
   }
+
+  @Test
+  @DisplayName("submitRecommendationFeedback UTCID14 [N]: Preserve custom context data and immutable archived JSON")
+  void feedbackPreservesArchivedJsonAndContextLineage() {
+    var sourceId = UUID.randomUUID();
+    var brandContextId = UUID.randomUUID();
+    var original = objectMapper.createObjectNode();
+    original.putArray("excludedCreatorIds");
+    original.putArray("feedbackHistory");
+    original.put("privateContextField", "retained");
+    var before = original.deepCopy();
+    var context = CampaignContext.builder().campaign(campaign).contextVersion(2).active(true)
+        .brandContextId(brandContextId).embeddingSourceContextId(sourceId).contextData(original).build();
+    when(campaignContextRepository.findByCampaignIdOrderByContextVersionDesc(campaignId)).thenReturn(List.of(context));
+    var creatorId = UUID.randomUUID();
+    var result = service.processFeedback(campaignId, RecommendationFeedbackRequest.builder()
+        .creatorId(creatorId).action(" reject ").build());
+    var saved = ArgumentCaptor.forClass(CampaignContext.class);
+    var order = inOrder(campaignContextRepository);
+    order.verify(campaignContextRepository).findByCampaignIdOrderByContextVersionDesc(campaignId);
+    order.verify(campaignContextRepository).saveAndFlush(context);
+    order.verify(campaignContextRepository).save(saved.capture());
+    assertThat(result.getAction()).isEqualTo("REJECT");
+    assertThat(original).isEqualTo(before);
+    assertThat(saved.getValue().getContextData().path("privateContextField").asText()).isEqualTo("retained");
+    assertThat(saved.getValue().getContextData().path("excludedCreatorIds").get(0).asText()).isEqualTo(creatorId.toString());
+    assertThat(saved.getValue().getBrandContextId()).isEqualTo(brandContextId);
+    assertThat(saved.getValue().getEmbeddingSourceContextId()).isEqualTo(sourceId);
+    verifyNoInteractions(subscriptionService, aiServiceClient, brandPatternRepository);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest(name = "submitRecommendationFeedback {0}")
+  @org.junit.jupiter.params.provider.ValueSource(strings = {
+      "UTCID06", "UTCID07", "UTCID08", "UTCID09", "UTCID10", "UTCID11", "UTCID12", "UTCID13"})
+  void acceptFeedbackHandlesOptionalFieldsAndSparseContext(String caseId) {
+    var data = objectMapper.createObjectNode();
+    data.putArray("feedbackHistory"); data.putArray("excludedCreatorIds");
+    if (caseId.equals("UTCID10")) data.remove("feedbackHistory");
+    if (caseId.equals("UTCID11")) data.remove("excludedCreatorIds");
+    boolean firstContext = caseId.equals("UTCID12") || caseId.equals("UTCID13");
+    var old = CampaignContext.builder().campaign(campaign).contextVersion(3).active(true)
+        .contextData(caseId.equals("UTCID09") ? null : data).build();
+    var before = data.deepCopy();
+    when(campaignContextRepository.findByCampaignIdOrderByContextVersionDesc(campaignId))
+        .thenReturn(firstContext ? List.of() : List.of(old));
+    var creatorId = UUID.randomUUID();
+    var request = RecommendationFeedbackRequest.builder().creatorId(creatorId).action("ACCEPT")
+        .reasonCode(caseId.equals("UTCID06") ? "OFF_BRAND" : null)
+        .reasonNote(caseId.equals("UTCID07") ? "A detailed note" : null).build();
+
+    var started = java.time.LocalDateTime.now();
+    var result = service.processFeedback(campaignId, request);
+
+    var saved = ArgumentCaptor.forClass(CampaignContext.class);
+    verify(campaignContextRepository).save(saved.capture());
+    var next = saved.getValue();
+    assertThat(next.isActive()).isTrue();
+    assertThat(next.getContextVersion()).isEqualTo(firstContext ? 1 : 4);
+    assertThat(result.getNewContextVersion()).isEqualTo(next.getContextVersion());
+    assertThat(next.getContextData().path("excludedCreatorIds").isArray()).isTrue();
+    assertThat(next.getContextData().path("excludedCreatorIds")).isEmpty();
+    assertThat(next.getContextData().path("feedbackHistory")).singleElement().satisfies(entry -> {
+      assertThat(entry.path("creatorId").asText()).isEqualTo(creatorId.toString());
+      assertThat(entry.path("action").asText()).isEqualTo("ACCEPT");
+      assertThat(entry.has("reasonCode")).isEqualTo(caseId.equals("UTCID06"));
+      assertThat(entry.has("reasonNote")).isEqualTo(caseId.equals("UTCID07"));
+      if (caseId.equals("UTCID06")) assertThat(entry.path("reasonCode").asText()).isEqualTo("OFF_BRAND");
+      if (caseId.equals("UTCID07")) assertThat(entry.path("reasonNote").asText()).isEqualTo("A detailed note");
+      assertThat(java.time.LocalDateTime.parse(entry.path("timestamp").asText()))
+          .isBetween(started, java.time.LocalDateTime.now());
+    });
+    assertThat(data).isEqualTo(before);
+    if (firstContext) {
+      verify(campaignContextRepository, never()).saveAndFlush(any());
+      assertThat(next.getContextData().path("platforms")).isEqualTo(objectMapper.valueToTree(campaign.getPlatforms()));
+      assertThat(next.getContextData().path("niches")).isEqualTo(objectMapper.valueToTree(campaign.getNiches()));
+    } else {
+      assertThat(old.isActive()).isFalse(); assertThat(old.getArchivedAt()).isNotNull();
+      verify(campaignContextRepository).saveAndFlush(old);
+    }
+    verifyNoInteractions(subscriptionService, aiServiceClient);
+  }
+
+  @Test
+  void feedbackPatternFailureDoesNotDiscardSavedContext() {
+    when(brandPatternRepository.findByBrandProfileIdAndPatternType(brandProfileId, "REJECTION_FEEDBACK"))
+        .thenThrow(new IllegalStateException("Pattern unavailable"));
+    var result = service.processFeedback(campaignId, RecommendationFeedbackRequest.builder()
+        .creatorId(UUID.randomUUID()).action("REJECT").reasonCode("OFF_BRAND").build());
+    assertThat(result.getNewContextVersion()).isEqualTo(1);
+    assertThat(result.getTotalExcludedCount()).isEqualTo(1);
+    var context = ArgumentCaptor.forClass(CampaignContext.class);
+    verify(campaignContextRepository).save(context.capture());
+    assertThat(context.getValue().isActive()).isTrue();
+    assertThat(context.getValue().getContextData().path("feedbackHistory").get(0).path("reasonCode").asText())
+        .isEqualTo("OFF_BRAND");
+    verify(brandPatternRepository, never()).save(any());
+    verifyNoInteractions(subscriptionService, aiServiceClient);
+  }
+
+  @Test
+  void feedbackContextArchiveFailureDoesNotCreateNewContextOrLearnPattern() {
+    var context = CampaignContext.builder().campaign(campaign).contextVersion(1).active(true)
+        .contextData(objectMapper.createObjectNode()).build();
+    when(campaignContextRepository.findByCampaignIdOrderByContextVersionDesc(campaignId)).thenReturn(List.of(context));
+    var failure = new org.springframework.dao.DataIntegrityViolationException("Archive failed");
+    doThrow(failure).when(campaignContextRepository).saveAndFlush(context);
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.processFeedback(campaignId,
+        RecommendationFeedbackRequest.builder().creatorId(UUID.randomUUID()).action("REJECT").reasonCode("OFF_BRAND").build()))
+        .isSameAs(failure);
+    verify(campaignContextRepository, never()).save(any());
+    verifyNoInteractions(brandPatternRepository, subscriptionService, aiServiceClient);
+  }
 }

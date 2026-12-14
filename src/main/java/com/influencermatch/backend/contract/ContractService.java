@@ -154,9 +154,10 @@ public class ContractService {
   @Transactional
   public void close(UUID collaboration, UUID id, long expected, String reason, boolean terminate) {
     var row = locked(collaboration,id,expected);
-    var allowed = terminate ? Set.of("SIGNED","EXTERNAL_UPLOADED") : Set.of("DRAFT","PENDING_BRAND","PENDING_CREATOR");
-    if (!allowed.contains(row.get("status"))) throw conflict("Action unavailable for this contract state");
-    String next = terminate ? "TERMINATED_RECORDED" : "REVOKED";
+    if (terminate) throw conflict("Hãy dùng quy trình chấm dứt trong phần vận hành hợp tác.");
+    if (!Set.of("DRAFT", "PENDING_BRAND", "PENDING_CREATOR").contains(row.get("status")))
+      throw conflict("Action unavailable for this contract state");
+    String next = "REVOKED";
     db.update("update collaboration_contract set status=?,termination_reason=?,state_version=state_version+1 where id=?",next,reason,id);
     db.update("update contract_guest_token set revoked_at=now() where contract_id=? and revoked_at is null",id);
     audit.record("CONTRACT_"+next,"CONTRACT",id,row.get("status"),next,reason);

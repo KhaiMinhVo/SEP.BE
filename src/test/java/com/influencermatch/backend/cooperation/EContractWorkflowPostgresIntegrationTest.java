@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.influencermatch.backend.contract.ContractStorageService;
@@ -29,7 +31,8 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
   void confirmsBeforeSigningAndRequiresTheCurrentPdfAndBothSignatures() throws Exception {
     when(provider.enabled()).thenReturn(true);
     when(provider.template()).thenReturn("sys_test");
-    when(storage.storeContractPdf(any())).thenReturn(UUID.randomUUID(),UUID.randomUUID());
+    UUID signedKey = UUID.randomUUID();
+    when(storage.storeContractPdf(any())).thenReturn(UUID.randomUUID(), signedKey);
     String dealPath="/campaigns/"+campaign+"/deals/"+deal;
     String creatorPath="/creators/portal/cooperation-deals/"+deal;
     request(brand,dealPath+"/invitations",Map.of("expectedRevision",2,"deliveryMethod","PORTAL_ONLY"),200);
@@ -106,6 +109,7 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     assertThat(request(owner,path+"/signing-link",null,200).path("url").asText()).endsWith("/creator");
     when(provider.get("/contracts/{id}","remote-two")).thenReturn(remote("completed","signed","signed"));
     byte[] signed=pdf.render("Hợp đồng đã ký",List.of("Bản demo"));
+    when(storage.readContractPdf(signedKey)).thenReturn(signed);
     when(provider.pdf("remote-two",true)).thenReturn(signed);
     when(provider.get("/contracts/{id}/audit-trail","remote-two"))
         .thenReturn(json.createObjectNode().put("documentSha256","wrong-hash"),
@@ -120,7 +124,17 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     for(int i=0;i<2;i++) mvc.perform(post("/webhooks/econtract").contentType("application/json").content(event)
         .header("X-Econtract-Signature",signature(event))).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNoContent());
     assertThat(jdbc.queryForObject("select count(*) from collaboration_contract where collaboration_id=?",Integer.class,id)).isEqualTo(1);
+    for (var signer : List.of(brand, owner)) {
+      mvc.perform(get(path + "/document").header("Authorization", "Bearer " + jwt.generateToken(signer)))
+          .andExpect(status().isOk())
+          .andExpect(content().contentType("application/pdf"))
+          .andExpect(content().bytes(signed));
+    }
     call(owner,get("/collaborations/"+id),null,200);
+    request(brand,dealPath+"/cancel",Map.of("expectedRevision",3,"reason","Test cancellation"),409);
+    UUID contractId = jdbc.queryForObject("select id from collaboration_contract where collaboration_id=?", UUID.class, id);
+    request(brand, "/collaborations/"+id+"/contracts/"+contractId+"/termination",
+        Map.of("expectedVersion",1,"reason","Test contract termination"),409);
     request(brand,dealPath+"/start",Map.of("expectedRevision",3),200);
   }
 

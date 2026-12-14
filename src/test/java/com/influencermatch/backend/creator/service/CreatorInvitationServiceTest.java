@@ -78,6 +78,29 @@ class CreatorInvitationServiceTest {
     SecurityContextHolder.clearContext();
   }
 
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(longs = {-1, 0, 1})
+  void verifyInvitationExpiryAtFixedClockHasExclusiveUpperBoundary(long seconds) {
+    var now = java.time.Instant.parse("2026-12-13T12:00:00Z");
+    org.springframework.test.util.ReflectionTestUtils.setField(invitationService, "clock",
+        java.time.Clock.fixed(now, java.time.ZoneOffset.UTC));
+    var creator = Creator.builder().id(UUID.randomUUID()).platform("YOUTUBE").userName("channel").build();
+    var invitation = CreatorInvitation.builder().id(UUID.randomUUID()).targetCreator(creator)
+        .status("PENDING").expiresAt(LocalDateTime.ofInstant(now.plusSeconds(seconds), java.time.ZoneOffset.UTC)).build();
+    when(creatorInvitationRepository.findByTokenHash(CreatorInvitationService.hashToken("token")))
+        .thenReturn(Optional.of(invitation));
+    if (seconds > 0) {
+      assertThat(invitationService.verifyInvitationToken(" token ").getCreatorId()).isEqualTo(creator.getId());
+    } else {
+      assertThatThrownBy(() -> invitationService.verifyInvitationToken(" token "))
+          .isInstanceOfSatisfying(ConflictException.class,
+              e -> assertThat(e.code()).isEqualTo(ErrorCode.INVITATION_EXPIRED));
+    }
+    assertThat(invitation.getStatus()).isEqualTo("PENDING");
+    verify(creatorInvitationRepository, never()).save(any());
+    verifyNoInteractions(creatorRepository, userRepository);
+  }
+
   @Test
   @DisplayName("sendCreatorInvitation UTCID01 [N]: Owned campaign invitation is queued with seven-day expiry")
   void sendInvitation_success() {

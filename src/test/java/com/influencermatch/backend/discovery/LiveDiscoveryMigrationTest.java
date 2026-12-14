@@ -23,7 +23,9 @@ class LiveDiscoveryMigrationTest {
       jdbc.update("INSERT INTO migration_preservation_probe VALUES(1,'keep-existing-data')");
 
       var upgrade = Flyway.configure().dataSource(source).locations("classpath:db/migration").target("64").load();
-      assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(2);
+      var pending = upgrade.info().pending();
+      assertThat(pending).extracting(m -> m.getVersion().toString()).contains("63", "64");
+      assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(pending.length);
       upgrade.validate();
       assertThat(upgrade.info().current().getVersion().toString()).isEqualTo("64");
       assertThat(jdbc.queryForList("SELECT column_name FROM information_schema.columns "

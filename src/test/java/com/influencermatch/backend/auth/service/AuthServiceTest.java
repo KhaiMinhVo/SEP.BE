@@ -87,7 +87,8 @@ class AuthServiceTest {
 
     // WHEN & THEN
     assertThatThrownBy(() -> authService.register(request)).isInstanceOf(BusinessException.class);
-    verify(userRepository, never()).save(any());
+    verify(userRepository, never()).saveAndFlush(any());
+    verifyNoInteractions(passwordEncoder, issuer);
   }
 
   @Test
@@ -119,8 +120,8 @@ class AuthServiceTest {
   }
 
   @Test
-  @DisplayName("Login - Locked user throws BusinessException")
-  void login_LockedUser_ThrowsException() {
+  @DisplayName("Login - Session issuer rejection is propagated")
+  void login_SessionIssuerRejects_PropagatesException() {
     // GIVEN
     LoginRequest request = createValidLoginRequest();
     User lockedUser =
@@ -138,8 +139,7 @@ class AuthServiceTest {
     when(auth.getPrincipal()).thenReturn(lockedUser);
 
     // WHEN & THEN
-    // Locked user has isAccountNonLocked() = false, so issue() must throw UNAUTHENTICATED
-    RefreshTokenService.Issued mockIssued = new RefreshTokenService.Issued("token", null);
+    // Account checks belong to the authentication manager and session issuer.
     when(issuer.issue(lockedUser, "PASSWORD"))
         .thenThrow(
             new BusinessException(
@@ -166,6 +166,7 @@ class AuthServiceTest {
         .fullName("New User")
         .businessName("Brand")
         .phoneNumber("0912345678")
+        .contractProfile(com.influencermatch.backend.support.TestAuthHttp.brandContractProfile())
         .policyAcceptance(com.influencermatch.backend.support.TestAuthHttp.acceptance())
         .build();
   }
@@ -183,6 +184,7 @@ class AuthServiceTest {
             .fullName("  Test  ")
             .businessName("Brand")
             .phoneNumber("0912345678")
+            .contractProfile(com.influencermatch.backend.support.TestAuthHttp.brandContractProfile())
             .policyAcceptance(com.influencermatch.backend.support.TestAuthHttp.acceptance())
             .build();
     when(passwordEncoder.encode(req.getPassword())).thenReturn("encoded");
@@ -196,6 +198,31 @@ class AuthServiceTest {
   }
 
   @Test
+  void registerAllowsOmittedAndNullContractProfileWhileValidatingNonNullProfiles() {
+    var req = createValidRegisterRequest();
+    req.setContractProfile(null);
+    when(passwordEncoder.encode(req.getPassword())).thenReturn("encoded");
+    authService.register(req);
+
+    var validWithProfile = createValidRegisterRequest();
+    validWithProfile.setEmail("with-profile@example.com");
+    validWithProfile.setContractProfile(com.influencermatch.backend.support.TestAuthHttp.brandContractProfile());
+    authService.register(validWithProfile);
+
+    var emptyProfile = createValidRegisterRequest();
+    emptyProfile.setEmail("empty-profile@example.com");
+    emptyProfile.setContractProfile(java.util.Map.of());
+    assertThatThrownBy(() -> authService.register(emptyProfile))
+        .isInstanceOf(com.influencermatch.backend.exception.ValidationException.class);
+
+    var partialProfile = createValidRegisterRequest();
+    partialProfile.setEmail("partial-profile@example.com");
+    partialProfile.setContractProfile(java.util.Map.of("client_name", "Brand"));
+    assertThatThrownBy(() -> authService.register(partialProfile))
+        .isInstanceOf(com.influencermatch.backend.exception.ValidationException.class);
+  }
+
+  @Test
   void invalidPasswordDoesNotGenerateAnyTokens() {
     when(authenticationManager.authenticate(any()))
         .thenThrow(
@@ -203,7 +230,111 @@ class AuthServiceTest {
                 "Bad password"));
     assertThatThrownBy(() -> authService.login(createValidLoginRequest()))
         .isInstanceOf(org.springframework.security.authentication.BadCredentialsException.class);
-    verifyNoInteractions(jwtTokenProvider, refreshTokenService);
+    verifyNoInteractions(jwtTokenProvider, refreshTokenService, issuer);
     verify(userRepository, never()).save(any());
+  }
+
+  @Test
+  void loginUnverifiedEmailDoesNotSaveLastLoginOrIssueSession() {
+    testUser.setEmailVerified(false);
+    when(authenticationManager.authenticate(any()))
+        .thenReturn(new UsernamePasswordAuthenticationToken(testUser, null));
+    assertThatThrownBy(() -> authService.login(createValidLoginRequest()))
+        .isInstanceOfSatisfying(BusinessException.class,
+            e -> assertThat(e.code()).isEqualTo(com.influencermatch.backend.exception.ErrorCode.EMAIL_NOT_VERIFIED));
+    assertThat(testUser.getLastLoginAt()).isNull();
+    verify(userRepository, never()).save(any());
+    verifyNoInteractions(issuer);
+  }
+
+  @Test
+  void loginNormalizesCredentialsAndPersistsTimestampBeforeIssuingSession() {
+    var request = LoginRequest.builder().email("  CASE@EXAMPLE.TEST  ").password("Secret123!").build();
+    when(authenticationManager.authenticate(any()))
+        .thenReturn(new UsernamePasswordAuthenticationToken(testUser, null));
+    var before = java.time.LocalDateTime.now();
+    authService.login(request);
+    var credentials = org.mockito.ArgumentCaptor.forClass(org.springframework.security.core.Authentication.class);
+    var order = inOrder(userRepository, authenticationManager, issuer);
+    order.verify(userRepository).lockRoleChanges();
+    order.verify(authenticationManager).authenticate(credentials.capture());
+    order.verify(userRepository).save(testUser);
+    order.verify(issuer).issue(testUser, "PASSWORD");
+    assertThat(credentials.getValue().getPrincipal()).isEqualTo("case@example.test");
+    assertThat(credentials.getValue().getCredentials()).isEqualTo("Secret123!");
+    assertThat(testUser.getLastLoginAt()).isBetween(before, java.time.LocalDateTime.now());
+  }
+
+  @Test
+  void registerPolicyFailureStopsBeforeConfigurationOrPersistence() {
+    var request = createValidRegisterRequest();
+    var failure = new com.influencermatch.backend.exception.ValidationException("Policy required");
+    doThrow(failure).when(registration).validate(request.getPolicyAcceptance());
+    assertThatThrownBy(() -> authService.register(request)).isSameAs(failure);
+    verifyNoInteractions(verification, userRepository, passwordEncoder, issuer);
+    verify(registration, never()).brand(any(), any(), any());
+  }
+
+  @Test
+  void registerInvalidPhoneStopsBeforeEmailLockOrPersistence() {
+    var request = createValidRegisterRequest();
+    request.setPhoneNumber("invalid");
+    assertThatThrownBy(() -> authService.register(request))
+        .isInstanceOfSatisfying(BusinessException.class,
+            e -> assertThat(e.code()).isEqualTo(com.influencermatch.backend.exception.ErrorCode.VALIDATION_ERROR));
+    verifyNoInteractions(verification, userRepository, passwordEncoder);
+    verify(registration, never()).consent(any(), any(), any());
+  }
+
+  @Test
+  void registerUnavailableEmailSenderDoesNotCreateAccount() {
+    var failure = new IllegalStateException("SMTP unavailable");
+    doThrow(failure).when(verification).requireConfigured();
+    assertThatThrownBy(() -> authService.register(createValidRegisterRequest())).isSameAs(failure);
+    verifyNoInteractions(userRepository, passwordEncoder);
+    verify(verification, never()).sendInitial(any());
+  }
+
+  @Test
+  void registerPersistsAccountBeforeBrandConsentAndVerification() {
+    var request = createValidRegisterRequest();
+    when(passwordEncoder.encode(request.getPassword())).thenReturn("encoded");
+    authService.register(request);
+    var saved = org.mockito.ArgumentCaptor.forClass(User.class);
+    var order = inOrder(userRepository, registration, verification);
+    order.verify(registration).validate(request.getPolicyAcceptance());
+    order.verify(verification).requireConfigured();
+    order.verify(userRepository).lockRegistrationEmail(request.getEmail());
+    order.verify(userRepository).existsByEmail(request.getEmail());
+    order.verify(userRepository).saveAndFlush(saved.capture());
+    var user = saved.getValue();
+    order.verify(registration).brand(user, request.getBusinessName(), request.getPhoneNumber());
+    order.verify(registration).consent(user, request.getPolicyAcceptance(), "PASSWORD_REGISTRATION");
+    order.verify(verification).sendInitial(user);
+    assertThat(user.isEmailVerified()).isFalse();
+    assertThat(user.getStatus()).isEqualTo(UserStatus.ACTIVE);
+    verifyNoInteractions(issuer);
+  }
+
+  @Test
+  void refreshUsesRotatedUserSessionAndToken() {
+    var sid = java.util.UUID.randomUUID();
+    var response = LoginResponse.builder().accessToken("new-access").refreshToken("new-refresh").build();
+    when(refreshTokenService.rotate("old-refresh"))
+        .thenReturn(new RefreshTokenService.Rotated(testUser, "new-refresh", sid));
+    when(issuer.response(testUser, sid, "new-refresh")).thenReturn(response);
+    assertThat(authService.refresh(new com.influencermatch.backend.auth.dto.RefreshTokenRequest("old-refresh")))
+        .isSameAs(response);
+    verify(refreshTokenService).rotate("old-refresh");
+    verifyNoInteractions(authenticationManager, userRepository, passwordEncoder);
+  }
+
+  @Test
+  void refreshReplayPropagatesWithoutIssuingResponse() {
+    var failure = new com.influencermatch.backend.exception.RefreshTokenReplayException();
+    when(refreshTokenService.rotate("replayed")).thenThrow(failure);
+    assertThatThrownBy(() -> authService.refresh(new com.influencermatch.backend.auth.dto.RefreshTokenRequest("replayed")))
+        .isSameAs(failure);
+    verifyNoInteractions(issuer, authenticationManager, userRepository);
   }
 }

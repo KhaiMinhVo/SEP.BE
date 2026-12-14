@@ -21,6 +21,12 @@ import org.springframework.boot.test.mock.mockito.MockBean;
  * Outreach no longer sends Claim invitations; these scenarios now exercise PostgreSQL, not Mockito
  * transactions.
  */
+@org.springframework.test.context.TestPropertySource(properties = {
+    "ECONTRACT_ENABLED=true",
+    "ECONTRACT_API_KEY=test-key",
+    "ECONTRACT_WEBHOOK_SECRET=test-secret",
+    "ECONTRACT_TEMPLATE_ID=test-template"
+})
 class ShortlistOutreachPhase4Test extends PostgresApiTestSupport {
   @Autowired CreatorRepository creators;
   @Autowired CreatorMasterRepository masters;

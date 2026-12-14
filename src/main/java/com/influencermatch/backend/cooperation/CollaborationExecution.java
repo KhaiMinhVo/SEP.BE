@@ -162,6 +162,7 @@ public class CollaborationExecution {
   ObjectNode view(UUID id) {
     var snapshot = s.json.<ObjectNode>valueToTree(history.snapshot(id));
     if ("PLANNED".equals(snapshot.path("status").asText())) {
+      snapshot.put("hasFinalContract", deals.hasFinalContract(id));
       snapshot.put("econtractPending", s.optional("""
           select e.collaboration_id from cooperation_econtract e where e.collaboration_id=?
             and not exists (select 1 from effective_collaboration_contract c where c.collaboration_id=e.collaboration_id
@@ -185,7 +186,7 @@ public class CollaborationExecution {
       return ((ObjectNode) snapshot).put("videoSubmissionRequired", videos.required());
     }
     var result = select(snapshot, "id", "campaignId", "campaignStatus", "status", "agreedFee",
-        "currency", "contractPolicy", "econtractPending", "executionSource", "executionRevision", "managementMode", "completionMethod",
+        "currency", "contractPolicy", "econtractPending", "hasFinalContract", "executionSource", "executionRevision", "managementMode", "completionMethod",
         "terminatedAt", "terminationReason", "terminationEvidence", "terminationMethod", "terminationAgreedAt", "exitRequests");
     result.put("videoSubmissionRequired", videos.required());
     var deliverables = result.putArray("deliverables");

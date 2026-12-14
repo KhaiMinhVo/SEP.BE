@@ -345,11 +345,92 @@ class CreatorClaimResolutionServiceTest {
 
     verify(oAuthProofClient, never()).exchangeAndVerify(any(), any(), any(), any());
   }
+  @Test void resolveClaim_UTCID06_authenticatedActorWithNullExplicitUserIsRejected() {
+    assertThatThrownBy(() -> resolutionService.resolveClaim("YOUTUBE", "code", "token", null))
+        .isInstanceOf(com.influencermatch.backend.exception.ForbiddenException.class);
+    verifyNoInteractions(creatorInvitationRepository, creatorRepository, oAuthProofClient, creatorMasterRepository);
+  }
+
+  @Test void resolveClaim_UTCID09_inactiveActorIsRejectedBeforeTokenLookup() {
+    var user = actor();
+    user.setStatus(UserStatus.DISABLED);
+    assertThatThrownBy(() -> resolutionService.resolveClaim("YOUTUBE", "code", "token", user))
+        .isInstanceOf(com.influencermatch.backend.exception.BusinessException.class)
+        .satisfies(e -> assertThat(((com.influencermatch.backend.exception.BusinessException) e).code())
+            .isEqualTo(ErrorCode.UNAUTHENTICATED));
+    verifyNoInteractions(creatorInvitationRepository, creatorRepository, oAuthProofClient, creatorMasterRepository);
+  }
+
+  @Test void resolveClaim_UTCID12_missingInvitationTokenHashDoesNotExchangeCode() {
+    assertThatThrownBy(() -> resolutionService.resolveClaim("YOUTUBE", "code", "unknown-token", actor()))
+        .isInstanceOf(com.influencermatch.backend.exception.ResourceNotFoundException.class);
+    verify(creatorInvitationRepository).findByTokenHash(CreatorInvitationService.hashToken("unknown-token"));
+    verifyNoInteractions(creatorRepository, oAuthProofClient, creatorMasterRepository);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"UTCID13", "UTCID15", "UTCID16", "UTCID17"})
+  void resolveClaim_missingOrRetargetedLockedRecordsNeverAuthorize(String caseId) {
+    var user = actor();
+    var channel = Creator.builder().id(UUID.randomUUID()).platform("YOUTUBE").externalId("UC_TARGET").build();
+    var invitation = CreatorInvitation.builder().id(UUID.randomUUID()).targetCreator(channel)
+        .invitedEmail(user.getEmail()).status("PENDING").expiresAt(LocalDateTime.now().plusDays(1)).build();
+    when(creatorInvitationRepository.findByTokenHash(anyString())).thenReturn(Optional.of(invitation));
+    if (caseId.equals("UTCID13")) {
+      when(userRepository.findLockedByEmail(user.getEmail())).thenReturn(Optional.empty());
+    } else if (!caseId.equals("UTCID15")) {
+      when(creatorRepository.findLockedById(channel.getId())).thenReturn(Optional.of(channel));
+      if (caseId.equals("UTCID17")) {
+        var retargeted = CreatorInvitation.builder().id(invitation.getId())
+            .targetCreator(Creator.builder().id(UUID.randomUUID()).platform("YOUTUBE").build())
+            .invitedEmail(user.getEmail()).status("PENDING").expiresAt(invitation.getExpiresAt()).build();
+        when(creatorInvitationRepository.findLockedById(invitation.getId())).thenReturn(Optional.of(retargeted));
+      }
+    }
+    Class<? extends Throwable> expected = caseId.equals("UTCID13")
+        ? com.influencermatch.backend.exception.ForbiddenException.class
+        : caseId.equals("UTCID17") ? com.influencermatch.backend.exception.ValidationException.class
+        : com.influencermatch.backend.exception.ResourceNotFoundException.class;
+    assertThatThrownBy(() -> resolutionService.resolveClaim("YOUTUBE", "code", "token", user))
+        .as(caseId).isInstanceOf(expected);
+    assertThat(channel.getMaster()).isNull();
+    assertThat(invitation.getStatus()).isEqualTo("PENDING");
+    verify(creatorRepository, never()).save(any());
+    verify(creatorInvitationRepository, never()).save(any());
+    verifyNoInteractions(oAuthProofClient, creatorMasterRepository, accountVerificationRepository,
+        providerIdentityRepository, identityAuditRepository, shortlistItemRepository, relationshipRepository);
+  }
+
   @Test void anonymousCallbackCannotCreateAnAccount() {
     org.springframework.security.core.context.SecurityContextHolder.clearContext();
     assertThatThrownBy(()->resolutionService.resolveClaim("TIKTOK","code","token",null))
         .isInstanceOf(com.influencermatch.backend.exception.BusinessException.class);
     verifyNoInteractions(userRepository,creatorInvitationRepository,creatorRepository,oAuthProofClient);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.NullAndEmptySource
+  @org.junit.jupiter.params.provider.ValueSource(strings = {" ", "\t"})
+  void missingAuthorizationCodeFailsBeforeTokenLookup(String code) {
+    assertThatThrownBy(() -> resolutionService.resolveClaim("YOUTUBE", code, "token", actor()))
+        .isInstanceOf(com.influencermatch.backend.exception.ValidationException.class);
+    verifyNoInteractions(creatorInvitationRepository, creatorRepository, oAuthProofClient, creatorMasterRepository);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.NullAndEmptySource
+  @org.junit.jupiter.params.provider.ValueSource(strings = {" ", "\t"})
+  void missingInvitationTokenFailsBeforeTokenLookup(String token) {
+    assertThatThrownBy(() -> resolutionService.resolveClaim("YOUTUBE", "code", token, actor()))
+        .isInstanceOf(com.influencermatch.backend.exception.ValidationException.class);
+    verifyNoInteractions(creatorInvitationRepository, creatorRepository, oAuthProofClient, creatorMasterRepository);
+  }
+
+  @Test void explicitUserCannotImpersonateAuthenticatedClaimant() {
+    var another = User.builder().id(UUID.randomUUID()).role(Role.CREATOR).status(UserStatus.ACTIVE).build();
+    assertThatThrownBy(() -> resolutionService.resolveClaim("YOUTUBE", "code", "token", another))
+        .isInstanceOf(com.influencermatch.backend.exception.ForbiddenException.class);
+    verifyNoInteractions(creatorInvitationRepository, creatorRepository, oAuthProofClient, creatorMasterRepository);
   }
   @Test void unverifiedCreatorCannotUseCallback() {
     var user=actor();user.setEmailVerified(false);

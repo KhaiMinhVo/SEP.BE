@@ -50,6 +50,7 @@ import org.testcontainers.utility.DockerImageName;
     properties = {
       "spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.enabled=true",
       "application.bootstrap-admin.enabled=false", "application.oauth2.google.enabled=false",
+      "application.brand-embedding.enabled=false", "application.campaign-embedding.enabled=false",
       "spring.jpa.show-sql=false", "logging.level.org.hibernate.SQL=WARN",
       "logging.level.com.influencermatch=INFO"
     })
@@ -137,8 +138,13 @@ VALUES ('10000000-0000-0000-0000-000000000007','10000000-0000-0000-0000-00000000
           Flyway.configure()
               .dataSource(fresh.getJdbcUrl(), fresh.getUsername(), fresh.getPassword())
               .load();
-      assertThat(flyway.migrate().migrationsExecuted).isEqualTo(54);
-      assertThat(flyway.info().current().getVersion().toString()).isEqualTo("55");
+      var pending = flyway.info().pending();
+      assertThat(pending).isNotEmpty();
+      var latest = java.util.Arrays.stream(pending).map(org.flywaydb.core.api.MigrationInfo::getVersion)
+          .filter(java.util.Objects::nonNull).max(java.util.Comparator.naturalOrder()).orElseThrow();
+      assertThat(flyway.migrate().migrationsExecuted).isEqualTo(pending.length);
+      assertThat(flyway.info().current().getVersion()).isEqualTo(latest);
+      assertThat(flyway.info().pending()).isEmpty();
       assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
       assertThat(jdbc.queryForObject("select execution_source from collaboration where id='10000000-0000-0000-0000-000000000006'",String.class)).isEqualTo("LEGACY");
       assertThat(jdbc.queryForObject("select count(*) from collaboration_deliverable where collaboration_id='10000000-0000-0000-0000-000000000006'",Long.class)).isZero();

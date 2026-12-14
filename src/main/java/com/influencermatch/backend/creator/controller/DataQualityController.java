@@ -36,7 +36,7 @@ public class DataQualityController {
   }
 
   @PutMapping("/{id}/approve")
-  @Operation(summary = "Approve a pending metric snapshot", description = "id is metricId. Empty object keeps Niche; optional niche replaces it. AI confidence is preserved.")
+  @Operation(summary = "Approve a pending metric snapshot", description = "id is metricId. Optional niche and creatorType replace current values. Changing KOC/KOL requires a reason. AI confidence is preserved and the decision is audited.")
   public ApiResponse<QualityItem> approve(@PathVariable UUID id, @Valid @RequestBody ApproveRequest request) {
     return ApiResponse.ok(service.approve(id, request));
   }

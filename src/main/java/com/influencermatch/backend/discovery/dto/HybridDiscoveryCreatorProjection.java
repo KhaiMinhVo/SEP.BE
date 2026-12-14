@@ -31,4 +31,7 @@ public interface HybridDiscoveryCreatorProjection {
     java.time.LocalDateTime getObservedAt();
     default java.util.List<String> getExpansionReasons() { return java.util.List.of(); }
     default boolean getIsSimilarFallback() { return !getExpansionReasons().isEmpty(); }
+    default String getCampaignEligibility() { return "MEETS_REQUIREMENTS"; }
+    default java.util.List<String> getEligibilityReasons() { return java.util.List.of(); }
+    default String getDiscoveryScope() { return null; }
 }

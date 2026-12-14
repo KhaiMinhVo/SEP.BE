@@ -65,7 +65,11 @@ public class AuthServiceImpl implements AuthService {
             .passwordHash(passwordEncoder.encode(request.getPassword()))
             .fullName(request.getFullName().trim())
             .role(Role.BRAND)
-            .contractProfile(com.influencermatch.backend.user.service.ContractProfileFields.validate(Role.BRAND,request.getContractProfile()))
+            .contractProfile(
+                request.getContractProfile() == null
+                    ? null
+                    : com.influencermatch.backend.user.service.ContractProfileFields.validate(
+                        Role.BRAND, request.getContractProfile()))
             .emailVerified(false) // new users must verify email
             .status(UserStatus.ACTIVE)
             .build();

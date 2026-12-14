@@ -177,6 +177,24 @@ class GoogleBrandLoginPostgresIntegrationTest extends PostgresApiTestSupport {
   }
 
   @Test
+  void googleRegistrationAllowsOmittedContractProfileAndRejectsPartialProfile() throws Exception {
+    Attempt a = start();
+    String email = email(), subject = UUID.randomUUID().toString(), raw = proof(a, email, subject);
+    login(a, raw, 200);
+    var partial = registrationBody(a);
+    partial.put("contractProfile", Map.of("client_name", "Brand"));
+    complete(a, partial, 400);
+
+    var omitted = registrationBody(a);
+    omitted.remove("contractProfile");
+    var done = complete(a, omitted, 200).getResponse();
+    var data = json.readTree(done.getContentAsString()).path("data");
+    assertThat(data.path("status").asText()).isEqualTo("AUTHENTICATED");
+    assertThat(data.path("user").path("onboardingStatus").asText()).isEqualTo("PENDING");
+    assertThat(users.findByEmail(email).orElseThrow().getContractProfile()).isNull();
+  }
+
+  @Test
   void newBrandSignsInWithPasswordAndGoogleAfterLogout() throws Exception {
     var a = start();
     String email = email(), subject = UUID.randomUUID().toString();

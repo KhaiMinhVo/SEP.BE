@@ -98,6 +98,61 @@ class ShortlistCartPhase1Test {
   }
 
   @Test
+  void conflictingCreatorAliasesDoNotReadOrWriteShortlist() {
+    var request = AddShortlistItemRequest.builder().creatorId(creatorId)
+        .creatorAccountId(UUID.randomUUID()).build();
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> shortlistService.addCreatorToShortlist(campaignId, request))
+        .isInstanceOf(com.influencermatch.backend.exception.ValidationException.class)
+        .hasMessageContaining("aliases must match");
+    verifyNoInteractions(shortlistItemRepository, creatorRepository, recommendationRunRepository, relationshipRepository);
+  }
+
+  @Test
+  void addCreatorToShortlist_UTCID07_missingBothCreatorIdsDoesNotWrite() {
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> shortlistService.addCreatorToShortlist(
+        campaignId, AddShortlistItemRequest.builder().build()))
+        .isInstanceOf(com.influencermatch.backend.exception.ValidationException.class)
+        .hasMessageContaining("Creator ID is required");
+    verifyNoInteractions(shortlistItemRepository, creatorRepository, recommendationRunRepository, relationshipRepository);
+  }
+
+  @Test
+  void addCreatorToShortlist_UTCID08_missingCreatorDoesNotWrite() {
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> shortlistService.addCreatorToShortlist(
+        campaignId, AddShortlistItemRequest.builder().creatorId(creatorId).build()))
+        .isInstanceOf(com.influencermatch.backend.exception.NotFoundException.class)
+        .hasMessageContaining("Creator not found");
+    verify(creatorRepository).findById(creatorId);
+    verify(shortlistItemRepository, never()).saveAndFlush(any());
+    verifyNoInteractions(recommendationRunRepository, relationshipRepository);
+  }
+
+  @Test
+  void addCreatorToShortlist_UTCID09_foreignRecommendationRunDoesNotWrite() {
+    var runId = UUID.randomUUID();
+    when(creatorRepository.findById(creatorId)).thenReturn(Optional.of(creator));
+    when(recommendationRunRepository.findById(runId)).thenReturn(Optional.of(
+        com.influencermatch.backend.campaign.model.RecommendationRun.builder().id(runId)
+            .campaign(Campaign.builder().id(UUID.randomUUID()).build()).build()));
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> shortlistService.addCreatorToShortlist(
+        campaignId, AddShortlistItemRequest.builder().creatorId(creatorId).recommendationRunId(runId).build()))
+        .isInstanceOf(com.influencermatch.backend.exception.ValidationException.class)
+        .hasMessageContaining("Recommendation run does not belong");
+    verify(shortlistItemRepository, never()).saveAndFlush(any());
+    verifyNoInteractions(relationshipRepository);
+  }
+
+  @Test
+  void closedCampaignCannotAddCreatorOrCreateRelationship() {
+    campaign.setStatus(com.influencermatch.backend.campaign.enums.CampaignStatus.CLOSED);
+    org.assertj.core.api.Assertions.assertThatThrownBy(() -> shortlistService.addCreatorToShortlist(campaignId,
+        AddShortlistItemRequest.builder().creatorId(creatorId).build()))
+        .isInstanceOfSatisfying(com.influencermatch.backend.exception.ConflictException.class,
+            e -> assertThat(e.code()).isEqualTo(com.influencermatch.backend.exception.ErrorCode.INVALID_CAMPAIGN_TRANSITION));
+    verifyNoInteractions(shortlistItemRepository, creatorRepository, relationshipRepository);
+  }
+
+  @Test
   @DisplayName("Cart Add: First time adding creator returns ADDED status with total count")
   void testAddCreatorToShortlist_firstTime() {
     when(shortlistItemRepository.findByCampaignIdAndCreatorId(campaignId, creatorId))

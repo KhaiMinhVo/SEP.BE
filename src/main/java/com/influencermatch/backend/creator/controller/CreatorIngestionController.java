@@ -18,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequestMapping("/creators")
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 @Tag(name = "Creators", description = "Brand-facing Creator Search, Listing, and Data Ingestion")
 public class CreatorIngestionController {
 
@@ -31,7 +32,20 @@ public class CreatorIngestionController {
       security = @SecurityRequirement(name = "CreatorServiceKey"))
   public ResponseEntity<ApiResponse<CreatorIngestionResponse>> ingestCreatorData(
       @RequestBody CreatorIngestionRequest request) {
-    CreatorIngestionResponse response = ingestionService.ingestCreatorData(request);
-    return ResponseEntity.ok(ApiResponse.ok(response));
+    long started = System.nanoTime();
+    log.info("Creator ingest start run={} platform={} externalId={}",
+        request.getCrawlRunId(), request.getPlatform(), request.getExternalId());
+    try {
+      CreatorIngestionResponse response = ingestionService.ingestCreatorData(request);
+      // The transactional service has returned through its proxy: commit has completed here.
+      log.info("Creator ingest completed run={} status={} creator={} metric={} elapsedMs={}",
+          request.getCrawlRunId(), response.getStatus(), response.getCreatorId(), response.getMetricId(),
+          (System.nanoTime() - started) / 1_000_000);
+      return ResponseEntity.ok(ApiResponse.ok(response));
+    } catch (RuntimeException failure) {
+      log.warn("Creator ingest failed run={} error={} elapsedMs={}", request.getCrawlRunId(),
+          failure.getClass().getSimpleName(), (System.nanoTime() - started) / 1_000_000);
+      throw failure;
+    }
   }
 }

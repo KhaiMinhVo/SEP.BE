@@ -472,6 +472,50 @@ class DealServiceUnitTest {
   // ===================== transitionDeal (6 UTCIDs) =====================
 
   @Test
+  void respondToDeal_UTCID06_contractDocumentPreventsPortalAcceptance() {
+    TestActors.authenticate(creatorUser);
+    var deal = dealRow("SENT", 3L, null, null);
+    stubCommonDealQueries(deal, proposalRow(2L, "OFFER", BigDecimal.TEN), "ACTIVE",
+        new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.queryForList(eq("select id from deal_contract_document where deal_id=? limit 1"), eq(dealId)))
+        .thenReturn(List.of(Map.of("id", UUID.randomUUID())));
+    assertThatThrownBy(() -> service.respond(dealId, "accept", new CooperationDtos.Revision(3L)))
+        .isInstanceOfSatisfying(BusinessException.class,
+            ex -> assertThat(ex.code()).isEqualTo(ErrorCode.DEAL_STATE_CONFLICT));
+    verify(db, never()).update(anyString(), any(Object[].class));
+    verifyNoInteractions(audit);
+    assertThat(deal.get("accepted_revision")).isNull();
+  }
+
+  @Test
+  void transitionDeal_UTCID07_unconfirmedDealCannotStart() {
+    TestActors.authenticate(brandUser);
+    var deal = dealRow("SENT", 3L, null, collaborationId);
+    stubCommonDealQueries(deal, proposalRow(2L, "OFFER", BigDecimal.TEN), "ACTIVE",
+        new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    assertThatThrownBy(() -> service.transition(campaignId, dealId, "start", new CooperationDtos.Cancel(3L, "Start")))
+        .isInstanceOfSatisfying(BusinessException.class,
+            ex -> assertThat(ex.code()).isEqualTo(ErrorCode.DEAL_STATE_CONFLICT))
+        .hasMessageContaining("Confirmed deal required");
+    verify(db, never()).update(anyString(), any(Object[].class));
+    verifyNoInteractions(audit);
+  }
+
+  @Test
+  void transitionDeal_UTCID08_inProgressCollaborationCannotStartAgain() {
+    TestActors.authenticate(brandUser);
+    var deal = dealRow("CONFIRMED", 3L, 2L, collaborationId);
+    stubCommonDealQueries(deal, proposalRow(2L, "OFFER", BigDecimal.TEN), "ACTIVE",
+        new BigDecimal("10000000"), "SINGLE", List.of(), "IN_PROGRESS", 1L);
+    assertThatThrownBy(() -> service.transition(campaignId, dealId, "start", new CooperationDtos.Cancel(3L, "Start")))
+        .isInstanceOfSatisfying(BusinessException.class,
+            ex -> assertThat(ex.code()).isEqualTo(ErrorCode.DEAL_STATE_CONFLICT))
+        .hasMessageContaining("Only PLANNED");
+    verify(db, never()).update(anyString(), any(Object[].class));
+    verifyNoInteractions(audit);
+  }
+
+  @Test
   @DisplayName("transitionDeal UTCID01 [N]: Start CONFIRMED deal on ACTIVE campaign transitions collaboration to IN_PROGRESS")
   void transitionDeal_startValidMovesToInProgressAndIncrementsRevision() {
     TestActors.authenticate(brandUser);

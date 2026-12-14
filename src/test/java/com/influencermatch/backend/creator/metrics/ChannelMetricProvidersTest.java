@@ -34,6 +34,7 @@ class ChannelMetricProvidersTest {
         new MetaOAuthProperties(true, "1", "unused", null, "v26.0", "", ""),
         new InstagramOAuthProperties(true, "1", "unused", "v26.0", "", ""),
         new TikTokLoginProperties(true, "app", "unused", "", ""),
+        new TikTokOAuthSettings(TikTokOAuthSettings.Mode.SANDBOX, null),
         new InstagramUnifiedOAuthProperties(true, "2", "unused", "456", "v26.0", "", ""), builder.build());
     for (String flag : List.of("facebookEnabled", "facebookInsights", "instagramEnabled",
         "instagramInsights", "tiktokEnabled", "tiktokVideo")) {
@@ -47,6 +48,27 @@ class ChannelMetricProvidersTest {
     var result = providers.collect(facebookGrant(false));
     assertThat(result.followers().number()).isEqualByComparingTo("28");
     assertThat(result.views().status()).isEqualTo(PERMISSION_REQUIRED);
+    http.verify();
+  }
+
+  @Test
+  void facebookConfirmsZeroOnlyAfterCheckingBothCollections() {
+    respond(FB + "/111/video_reels", "{\"data\":[]}");
+    respond(FB + "/111/published_posts", "{\"data\":[]}");
+    assertThat(providers.hasNoVideos(facebookGrant(true))).isTrue();
+    http.verify();
+  }
+
+  @Test
+  void instagramWithMoreMediaPagesCannotConfirmZeroFromTheFirstPage() {
+    var grant = new MetricGrant("INSTAGRAM", "999", "ig-token", null,
+        Set.of("instagram_business_manage_insights"), NOW.plusSeconds(3600), null, false, true);
+    respond(IG + "/999/media", """
+        {"data":[{"media_type":"IMAGE"}],"paging":{"next":"https://graph.instagram.com/next"}}
+        """);
+    respond(IG + "/999/media", "{\"data\":[{\"media_type\":\"IMAGE\"}]}");
+    assertThat(providers.hasNoVideos(grant)).isFalse();
+    assertThat(providers.hasNoVideos(grant)).isTrue();
     http.verify();
   }
 

@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.influencermatch.backend.creator.client.provider.TikTokSandboxProofProvider;
 import com.influencermatch.backend.creator.meta.*;
 import com.influencermatch.backend.creator.tiktok.TikTokLoginProperties;
+import com.influencermatch.backend.creator.tiktok.TikTokOAuthSettings;
 import com.influencermatch.backend.exception.ForbiddenException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -29,13 +30,15 @@ class ChannelMetricProviders {
   private final MetaOAuthProperties facebook;
   private final InstagramOAuthProperties instagram;
   private final TikTokLoginProperties tiktok;
+  private final TikTokOAuthSettings tiktokSettings;
   private final InstagramUnifiedOAuthProperties unified;
   private final RestClient http;
 
   @org.springframework.beans.factory.annotation.Autowired
   ChannelMetricProviders(MetaOAuthProperties facebook, InstagramOAuthProperties instagram,
-      TikTokLoginProperties tiktok, InstagramUnifiedOAuthProperties unified) {
-    this(facebook, instagram, tiktok, unified, client());
+      TikTokLoginProperties tiktok, TikTokOAuthSettings tiktokSettings,
+      InstagramUnifiedOAuthProperties unified) {
+    this(facebook, instagram, tiktok, tiktokSettings, unified, client());
   }
 
   @Value("${application.channel-metrics.facebook:false}")
@@ -65,18 +68,18 @@ class ChannelMetricProviders {
   @Value("${application.channel-metrics.tiktok-video:false}")
   private boolean tiktokVideo;
 
-  boolean enabled(String platform) {
+  boolean enabled(String platform, boolean crawlerEnabled) {
     return switch (platform) {
       case "FACEBOOK" -> facebookEnabled && facebook.enabled();
       case "INSTAGRAM" -> instagramEnabled
           && (instagram.enabled() || facebook.enabled() || unified != null && unified.enabled());
-      case "TIKTOK" -> tiktokEnabled && tiktok.enabled();
+      case "TIKTOK" -> tiktokEnabled && (crawlerEnabled || (tiktokSettings.sandbox() && tiktok.enabled()));
       default -> false;
     };
   }
 
   String consentForLink(String original, String platform, OAuthFlow flow, boolean crawlerViews) {
-    if (!enabled(platform)) return original;
+    if (!enabled(platform, crawlerViews)) return original;
     var builder = UriComponentsBuilder.fromUriString(original);
     if (flow == OAuthFlow.INSTAGRAM_LOGIN) {
       if (crawlerViews || !instagramInsights) return original;
@@ -249,6 +252,40 @@ class ChannelMetricProviders {
         Map.of("fields", "followers_count")).path("followers_count"));
   }
 
+  boolean hasNoVideos(MetricGrant grant) {
+    if (!grant.insights() || "TIKTOK".equals(grant.mode())) return false;
+    String subject = graphBase(grant.mode()) + grant.subject();
+    try {
+      if ("FACEBOOK".equals(grant.mode())) {
+        return facebookInsights
+            && emptyCollection(get(subject + "/video_reels", grant.token(), Map.of("limit", "1")))
+            && emptyCollection(get(subject + "/published_posts", grant.token(), Map.of("limit", "1")));
+      }
+      if (!instagramInsights) return false;
+      var media = get(subject + "/media", grant.token(), Map.of("fields", "media_type", "limit", "25"));
+      if (media.hasNonNull("error") || !lastPage(media)) return false;
+      for (JsonNode item : graphItems(media)) {
+        if (!"IMAGE".equals(item.path("media_type").asText())) return false;
+      }
+      return true;
+    } catch (RuntimeException unavailable) {
+      // Permission failures and incomplete responses do not confirm a video count.
+      return false;
+    }
+  }
+
+  private boolean emptyCollection(JsonNode response) {
+    return !response.hasNonNull("error") && lastPage(response) && graphItems(response).isEmpty();
+  }
+
+  private boolean lastPage(JsonNode response) {
+    var paging = response.path("paging");
+    if (paging.isMissingNode() || paging.isNull()) return true;
+    if (!paging.isObject()) return false;
+    var next = paging.path("next");
+    return next.isMissingNode() || next.isNull() || (next.isTextual() && next.asText().isBlank());
+  }
+
   static final class ReauthorizationRequired extends RuntimeException {}
 
   private record FacebookVideo(String id, Instant publishedAt, String metric) {}
@@ -359,6 +396,9 @@ class ChannelMetricProviders {
       requireTikTokResult(result);
       var videos = result.path("data").path("videos");
       if (!videos.isArray() && !videos.isMissingNode()) throw new IllegalStateException("Invalid videos");
+      var hasMore = result.path("data").path("has_more");
+      if (videos.isArray() && videos.isEmpty() && hasMore.isBoolean() && !hasMore.booleanValue())
+        return ChannelMetricResult.noVideos(followers, "PLATFORM_API");
       var sample = new LinkedHashMap<String, ChannelMetricResult.Value>();
       for (JsonNode video : videos) {
         String id = video.path("id").asText("");

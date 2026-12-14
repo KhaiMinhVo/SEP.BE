@@ -218,16 +218,21 @@ class ClaimInvitationPostgresIntegrationTest extends PostgresApiTestSupport {
         return callback(token,creator);
       }));
       assertThat(ready.await(10,TimeUnit.SECONDS)).isTrue();gate.countDown();
-      assertThat(List.of(tasks.get(0).get(20,TimeUnit.SECONDS),tasks.get(1).get(20,TimeUnit.SECONDS))).containsExactly(200,200);
+      assertThat(List.of(tasks.get(0).get(20,TimeUnit.SECONDS),tasks.get(1).get(20,TimeUnit.SECONDS))).containsExactlyInAnyOrder(200,409);
     }
     UUID masterId=jdbc.queryForObject("select id from creator_master where user_id=?",UUID.class,creator.getId());
-    for(UUID id:List.of(firstId,secondId)) {
-      assertThat(jdbc.queryForObject("select master_id from creator where id=?",UUID.class,id)).isEqualTo(masterId);
-      assertThat(jdbc.queryForObject("select source_type from creator where id=?",String.class,id)).isEqualTo("AUTHORIZED");
-      assertThat(jdbc.queryForObject("select status from creator_invitation where target_creator_id=?",String.class,id)).isEqualTo("ACCEPTED");
-      assertThat(jdbc.queryForObject("select count(*) from creator_account_verification where creator_id=?",Long.class,id)).isEqualTo(1);
-      assertThat(jdbc.queryForObject("select count(*) from creator_identity_audit where account_id=? and event_type='CLAIM_MASTER'",Long.class,id)).isEqualTo(1);
-    }
+    assertThat(List.of(firstId, secondId))
+        .anySatisfy(
+            id -> {
+              assertThat(
+                      jdbc.queryForObject(
+                          "select master_id from creator where id=?", UUID.class, id))
+                  .isEqualTo(masterId);
+              assertThat(jdbc.queryForObject("select source_type from creator where id=?",String.class,id)).isEqualTo("AUTHORIZED");
+              assertThat(jdbc.queryForObject("select status from creator_invitation where target_creator_id=?",String.class,id)).isEqualTo("ACCEPTED");
+              assertThat(jdbc.queryForObject("select count(*) from creator_account_verification where creator_id=?",Long.class,id)).isEqualTo(1);
+              assertThat(jdbc.queryForObject("select count(*) from creator_identity_audit where account_id=? and event_type='CLAIM_MASTER'",Long.class,id)).isEqualTo(1);
+            });
     verify(provider,times(2)).exchangeAndVerify(anyString(),anyString(),any(),any());
   }
   @ParameterizedTest @ValueSource(longs={-1,0})

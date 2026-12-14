@@ -12,8 +12,15 @@ public final class DataQualityDtos {
   private DataQualityDtos() {}
 
   public record ApproveRequest(
-      @Size(max = 120) @Pattern(regexp = "(?s).*\\S.*", message = "Niche must not be blank") String niche) {
-    public ApproveRequest { niche = niche == null ? null : niche.trim(); }
+      @Size(max = 120) @Pattern(regexp = "(?s).*\\S.*", message = "Niche must not be blank") String niche,
+      @Pattern(regexp = "KOC|KOL", message = "Invalid creator classification") String creatorType,
+      @Size(max = 255) String reason) {
+    public ApproveRequest(String niche) { this(niche, null, null); }
+    public ApproveRequest {
+      niche = niche == null ? null : niche.trim();
+      creatorType = creatorType == null ? null : creatorType.trim().toUpperCase(java.util.Locale.ROOT);
+      reason = reason == null ? null : reason.trim();
+    }
   }
 
   public record RejectRequest(

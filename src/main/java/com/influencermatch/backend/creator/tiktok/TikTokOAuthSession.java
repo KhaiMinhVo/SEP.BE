@@ -26,6 +26,10 @@ public class TikTokOAuthSession extends BaseEntity {
   @Column(nullable = false, length = 255)
   private String clientKey;
 
+  @Builder.Default
+  @Column(nullable = false, length = 16)
+  private String environment = "SANDBOX";
+
   @Column(nullable = false, unique = true, length = 64)
   private String stateHash;
 

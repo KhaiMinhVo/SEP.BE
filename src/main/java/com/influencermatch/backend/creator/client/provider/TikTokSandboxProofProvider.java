@@ -118,21 +118,21 @@ public class TikTokSandboxProofProvider implements OAuthProofProvider {
   private static void logTokenRejection(int status, JsonNode token) {
     String error = token.path("error").asText();
     String logId = token.path("log_id").asText();
-    log.warn("TikTok Sandbox token exchange rejected: {}, hint={}, httpStatus={}, providerLogId={}",
+    log.warn("TikTok token exchange rejected: {}, hint={}, httpStatus={}, providerLogId={}",
         OAUTH_ERRORS.contains(error) ? error : "unrecognized_error", tokenErrorHint(token),
         status, logId.matches("[0-9a-fA-F]{8,80}") ? logId : "unavailable");
   }
 
-  private JsonNode exchangeToken(String code) {
+  private JsonNode exchangeToken(String code, TikTokLoginProperties credentials) {
     // Send bytes to preserve the exact Content-Type from TikTok's web token request.
     var form =
         String.join(
             "&",
-            "client_key=" + URLEncoder.encode(config.clientKey(), UTF_8),
-            "client_secret=" + URLEncoder.encode(config.clientSecret(), UTF_8),
+            "client_key=" + URLEncoder.encode(credentials.clientKey(), UTF_8),
+            "client_secret=" + URLEncoder.encode(credentials.clientSecret(), UTF_8),
             "code=" + URLEncoder.encode(code, UTF_8),
             "grant_type=authorization_code",
-            "redirect_uri=" + URLEncoder.encode(config.redirectUri(), UTF_8));
+            "redirect_uri=" + URLEncoder.encode(credentials.redirectUri(), UTF_8));
     ResponseEntity<JsonNode> response;
     try {
       response = http.post()
@@ -178,7 +178,11 @@ public class TikTokSandboxProofProvider implements OAuthProofProvider {
   }
 
   public Authorization authorize(String code) {
-    config.requireConfigured();
+    return authorize(code, config);
+  }
+
+  public Authorization authorize(String code, TikTokLoginProperties credentials) {
+    credentials.requireConfigured();
     if (code == null
         || code.isBlank()
         || code.length() > 4096
@@ -188,7 +192,7 @@ public class TikTokSandboxProofProvider implements OAuthProofProvider {
       throw new BusinessException(
           ErrorCode.TIKTOK_AUTHORIZATION_REJECTED, "TikTok authorization code is required");
     try {
-      var token = exchangeToken(code);
+      var token = exchangeToken(code, credentials);
       String accessToken = text(token, "access_token", 8192), openId = text(token, "open_id", 255);
       var scopes = Set.copyOf(Arrays.asList(text(token, "scope", 2048).split(",")));
       if (!"Bearer".equalsIgnoreCase(text(token, "token_type", 32))

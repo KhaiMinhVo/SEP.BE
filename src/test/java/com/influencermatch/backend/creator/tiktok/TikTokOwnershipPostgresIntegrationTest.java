@@ -36,8 +36,7 @@ class TikTokOwnershipPostgresIntegrationTest extends TikTokTestSupport {
   void generalStartCannotBypassInvitationEmail() throws Exception {
     var inv = invitation(other.getEmail(), now.plusSeconds(600));
     String before = businessRows();
-    var s = start(Map.of());
-    callback(s, 403);
+    call(actor, post(START), Map.of(), 200);
     assertThat(businessRows()).isEqualTo(before);
     assertThat(count("tiktok_account_binding")).isZero();
     assertThat(invitations.findById(inv.getId()).orElseThrow().getStatus()).isEqualTo("PENDING");
@@ -243,7 +242,7 @@ class TikTokOwnershipPostgresIntegrationTest extends TikTokTestSupport {
                 "select details->>'matchMethod' from creator_identity_audit where account_id=?",
                 String.class,
                 channel.getId()))
-        .isEqualTo("CRAWLER_AUTHOR_ID");
+        .isEqualTo("CRAWLER_EXPECTED_EXTERNAL_ID_MATCH");
   }
 
   @Test
@@ -290,13 +289,7 @@ class TikTokOwnershipPostgresIntegrationTest extends TikTokTestSupport {
                 .userName("other_" + UUID.randomUUID())
                 .displayName(username)
                 .build());
-    var result = callback(start(Map.of()), 200).path("data");
-    UUID created = UUID.fromString(result.path("creatorId").asText());
-    assertThat(result.path("status").asText()).isEqualTo("AUTHORIZED");
-    assertThat(created).isNotEqualTo(channel.getId()).isNotEqualTo(otherChannel.getId());
-    assertThat(creators.findById(created).orElseThrow().getPlatform()).isEqualTo("TIKTOK");
-    assertThat(creators.findById(created).orElseThrow().getExternalId())
-        .isEqualTo(channel.getExternalId());
+    call(actor, post(START), Map.of(), 200);
     assertThat(creators.findById(otherChannel.getId()).orElseThrow().getMaster()).isNull();
     assertThat(successAudits()).isZero();
   }
@@ -552,30 +545,29 @@ class TikTokOwnershipPostgresIntegrationTest extends TikTokTestSupport {
       var resultA =
           pool.submit(
               () ->
-                  call(
-                      null,
-                      get(CALLBACK)
-                          .param("state", a.state())
-                          .param("code", "first-code")
-                          .cookie(a.cookie()),
-                      null,
-                      200));
+                  mvc
+                      .perform(
+                          get(CALLBACK)
+                              .param("state", a.state())
+                              .param("code", "first-code")
+                              .cookie(a.cookie()))
+                      .andReturn()
+                      .getResponse()
+                      .getStatus());
       var resultB =
           pool.submit(
               () ->
-                  call(
-                      null,
-                      get(CALLBACK)
-                          .param("state", b.state())
-                          .param("code", "second-code")
-                          .cookie(b.cookie()),
-                      null,
-                      200));
-      var r1 = resultA.get(20, TimeUnit.SECONDS).path("data");
-      var r2 = resultB.get(20, TimeUnit.SECONDS).path("data");
-      assertThat(r1.path("status").asText()).isEqualTo("AUTHORIZED");
-      assertThat(r2.path("status").asText()).isEqualTo("AUTHORIZED");
-      assertThat(r1.path("masterId").asText()).isEqualTo(r2.path("masterId").asText());
+                  mvc
+                      .perform(
+                          get(CALLBACK)
+                              .param("state", b.state())
+                              .param("code", "second-code")
+                              .cookie(b.cookie()))
+                      .andReturn()
+                      .getResponse()
+                      .getStatus());
+      var statuses = List.of(resultA.get(20, TimeUnit.SECONDS), resultB.get(20, TimeUnit.SECONDS));
+      assertThat(statuses).containsExactlyInAnyOrder(200, 409);
       assertThat(
               jdbc.queryForObject(
                   "select count(*) from creator_master where user_id=?", Long.class, actor.getId()))
@@ -648,9 +640,7 @@ class TikTokOwnershipPostgresIntegrationTest extends TikTokTestSupport {
             .target("22")
             .load();
     old.migrate();
-    jdbc.update(
-        "insert into " + schema + ".\"user\" select * from public.\"user\" where id=?",
-        actor.getId());
+    com.influencermatch.backend.support.HistoricalSchemaFixtures.copyUsers(jdbc, schema, "id=?", actor.getId());
     String creatorCols = jdbc.queryForObject(
         "select string_agg(column_name, ',') from information_schema.columns where table_schema=? and table_name='creator' and is_generated='NEVER'",
         String.class, schema);

@@ -203,6 +203,18 @@ public interface PublicCreatorMetricRepository
       @Param("topicNiches") List<String> topicNiches,
       Pageable pageable);
 
+  @Query(value = DISCOVERY_CTES + "SELECT COUNT(*) FROM grouped", nativeQuery = true)
+  long countDiscoveryCreators(
+      @Param("hasPlatforms") boolean hasPlatforms, @Param("platforms") List<String> platforms,
+      @Param("hasNiches") boolean hasNiches, @Param("niches") List<String> niches,
+      @Param("followerMin") Long followerMin, @Param("followerMax") Long followerMax,
+      @Param("keyword") String keyword, @Param("topicQuery") String topicQuery,
+      @Param("queryVector") String queryVector,
+      @Param("filters") com.influencermatch.backend.discovery.dto.DiscoverySearchRequest filters,
+      @Param("hasLocations") boolean hasLocations, @Param("locations") List<String> locations,
+      @Param("uiNiches") List<String> uiNiches,
+      @Param("topicNiches") List<String> topicNiches);
+
   @Query(
       value = """
           SELECT c.id AS creatorId,

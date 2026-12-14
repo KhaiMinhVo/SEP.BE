@@ -250,7 +250,8 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
     String registrationToken = params.getFirst("token");
     assertThat(params.getFirst("cooperationToken")).isEqualTo(fixture.token());
     call(null, post("/auth/creator/register"), Map.of("invitationToken", registrationToken, "fullName", "Invited Creator",
-        "password", "Password123!", "policyAcceptance", TestAuthHttp.acceptance()), 201);
+        "password", "Password123!", "policyAcceptance", TestAuthHttp.acceptance(),
+        "contractProfile", TestAuthHttp.creatorContractProfile()), 201);
     var newCreator = users.findByEmail(email).orElseThrow();
     assertThat(newCreator.getRole()).isEqualTo(Role.CREATOR);
     assertThat(jdbc.queryForObject("select master_id from creator where id=?", UUID.class, channel.getId())).isNull();

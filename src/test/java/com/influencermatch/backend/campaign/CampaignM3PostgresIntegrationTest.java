@@ -21,6 +21,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+@org.springframework.test.context.TestPropertySource(properties = "spring.task.scheduling.enabled=false")
 class CampaignM3PostgresIntegrationTest extends PostgresApiTestSupport {
   @Autowired CampaignEmbeddingStore store;
   @Autowired CampaignEmbeddingWorker worker;
@@ -275,9 +276,8 @@ class CampaignM3PostgresIntegrationTest extends PostgresApiTestSupport {
     verify(ai, never()).getEmbedding(anyString());
     worker.process(job());
     clearInvocations(ai);
-    var empty = call(owner, recommendation("pending-empty"), null, 409);
-    assertThat(empty.path("code").asText()).isEqualTo("RECOMMENDATION_NO_CANDIDATES");
-    assertThat(used()).isZero();
+    var empty = call(owner, recommendation("pending-empty"), null, 200);
+    assertThat(used()).isOne();
     verify(metrics, never())
         .findTopCandidatesByEmbedding(
             anyString(), anyBoolean(), any(), anyBoolean(), any(), any(), any(), anyInt());
@@ -304,8 +304,7 @@ class CampaignM3PostgresIntegrationTest extends PostgresApiTestSupport {
     assertThat(used()).isZero();
 
     var pending = call(owner, recommendation("draft-run"), null, 409);
-    assertThat(pending.path("code").asText()).isEqualTo("CAMPAIGN_EMBEDDING_NOT_READY");
-    assertThat(pending.path("embeddingStatus").asText()).isEqualTo("PENDING");
+    assertThat(pending.path("code").asText()).isEqualTo("RECOMMENDATION_NO_CANDIDATES");
     assertThat(etag(campaign)).isNotEqualTo(draftRevision);
     var campaignStatus =
         call(owner, get("/campaigns/" + campaign), null, 200).path("data");
@@ -455,8 +454,7 @@ class CampaignM3PostgresIntegrationTest extends PostgresApiTestSupport {
       if (attempt < 5) now = now.plusSeconds(15L << (attempt - 1));
     }
     var failedRequest = call(owner, recommendation("failed-embedding"), null, 409);
-    assertThat(failedRequest.path("code").asText()).isEqualTo("CAMPAIGN_EMBEDDING_NOT_READY");
-    assertThat(failedRequest.path("embeddingStatus").asText()).isEqualTo("FAILED");
+    assertThat(failedRequest.path("code").asText()).isEqualTo("RECOMMENDATION_NO_CANDIDATES");
     assertThat(used()).isZero();
     assertThat(etag(campaign)).isEqualTo(tag);
     call(owner, post("/campaigns/" + campaign + "/context/embedding/retry"), null, 200);

@@ -34,20 +34,50 @@ class RolePermissionServiceTest {
     when(configs.lockByRole(Role.BRAND)).thenReturn(Optional.of(config));return config;
   }
   Update update(long version, Permission p, boolean enabled) { return new Update(version,List.of(new Change(p,enabled))); }
-  @Test void disabledCapabilityIsPersistedAndAudited() {
+  @Test
+  @DisplayName("updateRolePermissions UTCID01 [N]: Changed permission is saved, versioned and audited")
+  void disabledCapabilityIsPersistedAndAudited() {
     var config=config();
     var result=service.update(Role.BRAND,update(0,Permission.CREATE_CAMPAIGN,false));
     assertThat(result.version()).isEqualTo(1);
     assertThat(result.permissions()).filteredOn(p -> p.permission()==Permission.CREATE_CAMPAIGN)
-        .allMatch(p -> !p.enabled() && p.defaultEnabled() && p.editable());
+        .singleElement().satisfies(p -> {
+          assertThat(p.enabled()).isFalse();
+          assertThat(p.defaultEnabled()).isTrue();
+          assertThat(p.editable()).isTrue();
+        });
     verify(overrides).save(any());
     verify(audit).record(eq("UPDATE_ROLE_PERMISSIONS"),eq("ROLE_PERMISSION"),eq(config.getId()),any(),any(),anyString());
   }
-  @Test void enablingDefaultIsNoop() {
+  @Test
+  @DisplayName("updateRolePermissions UTCID02 [N]: Matching permission state is a no-op")
+  void enablingDefaultIsNoop() {
     config();service.update(Role.BRAND,update(0,Permission.CREATE_CAMPAIGN,true));
     verifyNoInteractions(audit);verify(overrides,never()).save(any());verify(configs,never()).save(any());
   }
-  @Test void staleVersionDoesNotWrite() {
+
+  @Test
+  @DisplayName("updateRolePermissions UTCID03 [B]: One supported change updates one override and increments version once")
+  void enablingPreviouslyDisabledPermissionUpdatesExistingRowAndVersionOnce() {
+    var config = config();
+    var row = new RolePermissionOverride();
+    row.setId(UUID.randomUUID()); row.setRole(Role.BRAND);
+    row.setPermission(Permission.CREATE_CAMPAIGN); row.setEnabled(false);
+    when(overrides.findByRole(Role.BRAND)).thenReturn(List.of(row));
+    var result = service.update(Role.BRAND, update(0, Permission.CREATE_CAMPAIGN, true));
+    assertThat(row.isEnabled()).isTrue();
+    assertThat(result.version()).isEqualTo(1);
+    assertThat(result.permissions()).filteredOn(p -> p.permission() == Permission.CREATE_CAMPAIGN)
+        .singleElement().satisfies(p -> assertThat(p.enabled()).isTrue());
+    verify(overrides).save(row);
+    verify(configs).save(config);
+    verify(overrides).flush(); verify(configs).flush();
+    verify(audit).record(eq("UPDATE_ROLE_PERMISSIONS"), eq("ROLE_PERMISSION"), eq(config.getId()),
+        any(), eq(result), anyString());
+  }
+  @Test
+  @DisplayName("updateRolePermissions UTCID04 [A]: Stale version rejects changes without saving")
+  void staleVersionDoesNotWrite() {
     config();
     assertThatThrownBy(() -> service.update(Role.BRAND,update(1,Permission.CREATE_CAMPAIGN,false)))
         .isInstanceOfSatisfying(BusinessException.class,e -> assertThat(e.code()).isEqualTo(ErrorCode.OPTIMISTIC_CONFLICT));
@@ -76,6 +106,19 @@ class RolePermissionServiceTest {
   void updateRolePermissions_adminRoleThrowsValidation() {
     assertThatThrownBy(() -> service.update(Role.ADMIN, update(0, Permission.VIEW_USER, false)))
         .isInstanceOf(BusinessException.class);
+    verifyNoInteractions(configs, overrides, audit);
+  }
+
+  @Test
+  @DisplayName("updateRolePermissions UTCID07 [A]: Permission outside the target role is rejected without saving")
+  void updateRolePermissions_outOfRolePermissionDoesNotWrite() {
+    assertThat(RolePermissions.forRole(Role.BRAND)).doesNotContain(Permission.VIEW_USER);
+    var request = update(0, Permission.VIEW_USER, false);
+
+    assertThatThrownBy(() -> service.update(Role.BRAND, request))
+        .isInstanceOfSatisfying(BusinessException.class,
+            e -> assertThat(e.code()).isEqualTo(ErrorCode.VALIDATION_ERROR));
+
     verifyNoInteractions(configs, overrides, audit);
   }
 }

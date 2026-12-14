@@ -30,7 +30,7 @@ public class CampaignWriteLock {
     var c =
         campaigns.findLockedById(id).orElseThrow(() -> new NotFoundException("Campaign not found"));
     em.refresh(c);
-    if (!c.getBrandProfile().getUser().getId().equals(user.getId()))
+    if (!c.getBrandProfile().isOwnedBy(user.getId()))
       throw new ForbiddenException("You cannot access another Brand campaign");
     return c;
   }

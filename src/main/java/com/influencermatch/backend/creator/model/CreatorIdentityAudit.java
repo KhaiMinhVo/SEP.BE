@@ -29,8 +29,8 @@ public class CreatorIdentityAudit extends BaseEntity {
   @JoinColumn(name = "account_id")
   private Creator account;
 
-  @ManyToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(name = "performed_by", nullable = false)
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "performed_by")
   private User performedBy;
 
   @JdbcTypeCode(SqlTypes.JSON)

@@ -66,6 +66,9 @@ public class PublicCreatorMetric {
   @Column(name = "content_summary", columnDefinition = "TEXT")
   private String contentSummary;
 
+  @Column(columnDefinition = "TEXT")
+  private String bio;
+
   @Column(name = "collected_at", nullable = false)
   private LocalDateTime collectedAt;
 

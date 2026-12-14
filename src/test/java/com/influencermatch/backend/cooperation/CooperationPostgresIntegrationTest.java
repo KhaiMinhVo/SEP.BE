@@ -210,10 +210,28 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
 
   record OnboardingFixture(UUID deal, UUID invitation, String token) {}
 
+  Map<String,Object> signedInvitation(UUID id, long revision, String method) {
+    UUID proposal = jdbc.queryForObject("""
+        select id from cooperation_proposal where deal_id=? order by revision desc limit 1
+        """, UUID.class, id);
+    UUID draft = UUID.randomUUID(), signed = UUID.randomUUID();
+    String hash = "0".repeat(64);
+    jdbc.update("""
+        insert into deal_contract_document(id,deal_id,proposal_id,document_type,pdf_key,pdf_sha256,uploaded_by)
+        values(?,?,?,'DRAFT',?,?,?)
+        """, draft, id, proposal, UUID.randomUUID(), hash, brand.getId());
+    jdbc.update("""
+        insert into deal_contract_document(id,deal_id,proposal_id,document_type,parent_id,pdf_key,pdf_sha256,uploaded_by)
+        values(?,?,?,'BRAND_SIGNED',?,?,?,?)
+        """, signed, id, proposal, draft, UUID.randomUUID(), hash, brand.getId());
+    return method == null ? Map.of("expectedRevision", revision, "signedDocumentId", signed)
+        : Map.of("expectedRevision", revision, "signedDocumentId", signed, "deliveryMethod", method);
+  }
+
   OnboardingFixture onboardingInvitation(Creator channel) throws Exception {
     UUID id = prepared(List.of(channel), 100000);
     var sent = call(brand, post(root() + "/" + id + "/invitations")
-        .header("Idempotency-Key", UUID.randomUUID().toString()), Map.of("expectedRevision", 2), 200).path("data");
+        .header("Idempotency-Key", UUID.randomUUID().toString()), signedInvitation(id, 2, null), 200).path("data");
     UUID invitation = UUID.fromString(sent.path("invitationId").asText());
     String payload = jdbc.queryForObject("select payload from cooperation_email_job where invitation_id=?", String.class, invitation);
     String token = java.net.URI.create(invitationCipher.decrypt(payload).link()).getQuery().substring("token=".length());
@@ -232,7 +250,8 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
     String registrationToken = params.getFirst("token");
     assertThat(params.getFirst("cooperationToken")).isEqualTo(fixture.token());
     call(null, post("/auth/creator/register"), Map.of("invitationToken", registrationToken, "fullName", "Invited Creator",
-        "password", "Password123!", "policyAcceptance", TestAuthHttp.acceptance()), 201);
+        "password", "Password123!", "policyAcceptance", TestAuthHttp.acceptance(),
+        "contractProfile", TestAuthHttp.creatorContractProfile()), 201);
     var newCreator = users.findByEmail(email).orElseThrow();
     assertThat(newCreator.getRole()).isEqualTo(Role.CREATOR);
     assertThat(jdbc.queryForObject("select master_id from creator where id=?", UUID.class, channel.getId())).isNull();
@@ -260,10 +279,9 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
     assertThat(((Number) deal.get("revision")).intValue()).isEqualTo(3);
     assertThat(deal.get("accepted_revision")).isNull();
     assertThat(deal.get("collaboration_id")).isNull();
-    var detail = call(newCreator, get("/creators/portal/cooperation-deals/" + fixture.deal()), null, 200).path("data");
-    call(newCreator, post("/creators/portal/cooperation-deals/" + fixture.deal() + "/accept"), Map.of("expectedRevision", 3), 200);
-    assertThat(jdbc.queryForObject("select accepted_revision from cooperation_deal where id=?", Integer.class, fixture.deal()))
-        .isEqualTo(detail.path("proposal").path("revision").asInt());
+    assertThat(call(newCreator, get("/creators/portal/cooperation-deals/" + fixture.deal() + "/contract"), null, 200)
+        .path("data").path("sent").asBoolean()).isTrue();
+    call(newCreator, post("/creators/portal/cooperation-deals/" + fixture.deal() + "/accept"), Map.of("expectedRevision", 3), 409);
     call(creator, post("/cooperation-invitations/continue"), Map.of("token", fixture.token()), 403);
   }
 
@@ -747,7 +765,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         call(
                 brand,
                 post(root() + "/" + id + "/invitations").header("Idempotency-Key", "manual"),
-                Map.of("expectedRevision", 2),
+                signedInvitation(id, 2, null),
                 200)
             .path("data");
     assertThat(sent.path("emailStatus").asText()).isEqualTo("MANUAL_REQUIRED");
@@ -785,7 +803,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         call(
                 brand,
                 post(root() + "/" + id + "/invitations").header("Idempotency-Key", "send"),
-                Map.of("expectedRevision", 2),
+                signedInvitation(id, 2, null),
                 200)
             .path("data");
     assertThat(sent.path("emailStatus").asText()).isEqualTo("QUEUED");
@@ -808,7 +826,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         call(
                 brand,
                 post(root() + "/" + id + "/invitations").header("Idempotency-Key", "send"),
-                Map.of("expectedRevision", 2),
+                signedInvitation(id, 2, null),
                 200)
             .path("data");
     UUID inv = UUID.fromString(sent.path("invitationId").asText());
@@ -850,7 +868,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
     call(
         brand,
         post(root() + "/" + id + "/invitations").header("Idempotency-Key", "unavailable"),
-        Map.of("expectedRevision", 2),
+        signedInvitation(id, 2, null),
         503);
     assertThat(
             jdbc.queryForObject(
@@ -948,7 +966,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
   @Test
   void withdrawalInvalidatesInvitationAndCreatorDeclineDoesNotCreateCollaboration() throws Exception {
     UUID id = prepared(List.of(channel(true)), 100000);
-    var sent = call(brand, post(root() + "/" + id + "/invitations").header("Idempotency-Key", "withdraw-invite"), Map.of("expectedRevision", 2, "deliveryMethod", "PORTAL_ONLY"), 200).path("data");
+    var sent = call(brand, post(root() + "/" + id + "/invitations").header("Idempotency-Key", "withdraw-invite"), signedInvitation(id, 2, "PORTAL_ONLY"), 200).path("data");
     UUID invitation = UUID.fromString(sent.path("invitationId").asText());
     call(brand, post(root() + "/" + id + "/cancel"), Map.of("expectedRevision", 2, "reason", "Withdraw before agreement"), 200);
     assertThat(call(brand, get("/cooperation-invitations/" + invitation + "/email-delivery"), null, 200).path("data").path("active").asBoolean()).isFalse();
@@ -1095,7 +1113,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         call(
                 brand,
                 post(root() + "/" + id + "/invitations").header("Idempotency-Key", "retry"),
-                Map.of("expectedRevision", 2),
+                signedInvitation(id, 2, null),
                 200)
             .path("data");
     UUID inv = UUID.fromString(sent.path("invitationId").asText());
@@ -1148,7 +1166,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         call(
                 brand,
                 post(root() + "/" + deal + "/invitations").header("Idempotency-Key", "resend"),
-                Map.of("expectedRevision", 2),
+                signedInvitation(deal, 2, null),
                 200)
             .path("data");
     UUID invitation = UUID.fromString(sent.path("invitationId").asText());
@@ -1194,7 +1212,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         call(
                 brand,
                 post(root() + "/" + id + "/invitations").header("Idempotency-Key", "send1"),
-                Map.of("expectedRevision", 2),
+                signedInvitation(id, 2, null),
                 200)
             .path("data");
     UUID inv = UUID.fromString(sent.path("invitationId").asText());
@@ -1216,7 +1234,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         call(
                 brand,
                 post(root() + "/" + id + "/invitations").header("Idempotency-Key", "send2"),
-                Map.of("expectedRevision", 3),
+                signedInvitation(id, 3, null),
                 200)
             .path("data");
     UUID next = UUID.fromString(newer.path("invitationId").asText());
@@ -1370,7 +1388,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
       call(
           brand,
           post(root() + "/" + id + "/invitations").header("Idempotency-Key", "db-fail"),
-          Map.of("expectedRevision", 2),
+          signedInvitation(id, 2, null),
           500);
     } finally {
       jdbc.execute("drop trigger reject_cooperation_enqueue on cooperation_email_job");
@@ -1394,7 +1412,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
             call(
                     brand,
                     post(root() + "/" + deal + "/invitations").header("Idempotency-Key", "workers"),
-                    Map.of("expectedRevision", 2),
+                    signedInvitation(deal, 2, null),
                     200)
                 .path("data")
                 .path("invitationId")
@@ -1438,7 +1456,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
                     brand,
                     post(root() + "/" + deal + "/invitations")
                         .header("Idempotency-Key", "manual-limits"),
-                    Map.of("expectedRevision", 2),
+                    signedInvitation(deal, 2, null),
                     200)
                 .path("data")
                 .path("invitationId")

@@ -380,7 +380,7 @@ public class CollaborationService {
         review.getId(),
         collaborationId,
         outcome.getId(),
-        review.getReviewedBy().getId(),
+        review.getReviewedBy() == null ? null : review.getReviewedBy().getId(),
         review.getOverallRating(),
         review.getBrandFitRating(),
         review.getWouldCollaborateAgain(),
@@ -420,7 +420,7 @@ public class CollaborationService {
         campaigns
             .findById(campaignId)
             .orElseThrow(() -> new NotFoundException("Campaign not found"));
-    if (!campaign.getBrandProfile().getUser().getId().equals(Permissions.actor().getId())) {
+    if (!campaign.getBrandProfile().isOwnedBy(Permissions.actor().getId())) {
       throw new ForbiddenException("Campaign belongs to another brand");
     }
 
@@ -429,12 +429,42 @@ public class CollaborationService {
             ? collaborations.findByCampaignId(campaignId, pageable)
             : collaborations.findByCampaignIdAndStatus(campaignId, status, pageable);
 
+    List<Collaboration> content = page.getContent();
+    List<UUID> collabIds = content.stream().map(Collaboration::getId).toList();
+    Set<UUID> outcomeIds =
+        collabIds.isEmpty() ? Set.of() : outcomes.findCollaborationIdsWithOutcome(collabIds);
+    List<UUID> nonLegacyWithoutOutcomeIds =
+        content.stream()
+            .filter(c -> !outcomeIds.contains(c.getId()) && !"LEGACY".equals(c.getExecutionSource()))
+            .map(Collaboration::getId)
+            .toList();
+    Set<UUID> revisionOutcomeIds =
+        nonLegacyWithoutOutcomeIds.isEmpty()
+            ? Set.of()
+            : ((List<?>)
+                    entityManager
+                        .createNativeQuery(
+                            "select distinct collaboration_id from collaboration_outcome_revision"
+                                + " where collaboration_id in (:ids)")
+                        .setParameter("ids", nonLegacyWithoutOutcomeIds)
+                        .getResultList())
+                .stream()
+                    .map(id -> id instanceof UUID u ? u : UUID.fromString(id.toString()))
+                    .collect(java.util.stream.Collectors.toSet());
+    Set<UUID> reviewedIds =
+        collabIds.isEmpty() ? Set.of() : reviews.findCollaborationIdsWithReview(collabIds);
+    Map<UUID, List<CollaborationChannelDto>> channelsByCollab =
+        (deals == null || collabIds.isEmpty())
+            ? Map.of()
+            : deals.channelsByCollaborationIds(collabIds);
+
     List<CollaborationSummaryDto> items =
-        page.getContent().stream()
+        content.stream()
             .map(
                 c -> {
-                  boolean hasOutcome = hasRecordedOutcome(c);
-                  boolean hasReview = reviews.existsByCollaborationId(c.getId());
+                  boolean hasOutcome =
+                      outcomeIds.contains(c.getId()) || revisionOutcomeIds.contains(c.getId());
+                  boolean hasReview = reviewedIds.contains(c.getId());
                   String creatorName =
                       c.getCreator().getDisplayName() != null
                               && !c.getCreator().getDisplayName().isBlank()
@@ -458,7 +488,8 @@ public class CollaborationService {
                       c.getUpdatedAt(),
                       hasOutcome,
                       hasReview,
-                      deals.channels(c.getId()));
+                      channelsByCollab.getOrDefault(c.getId(), List.of()),
+                      deals != null ? deals.contractStatus(c.getId()) : null);
                 })
             .toList();
 
@@ -503,7 +534,7 @@ public class CollaborationService {
                         r.getId(),
                         collaborationId,
                         r.getOutcome().getId(),
-                        r.getReviewedBy().getId(),
+                        r.getReviewedBy() == null ? null : r.getReviewedBy().getId(),
                         r.getOverallRating(),
                         r.getBrandFitRating(),
                         r.getWouldCollaborateAgain(),
@@ -658,12 +689,13 @@ public class CollaborationService {
     Permissions.require(permission);
     if (deals != null) deals.fresh(permission);
     boolean allowed = brand
-        ? collaboration.getCampaign().getBrandProfile().getUser().getId().equals(actor.getId())
+        ? collaboration.getCampaign().getBrandProfile().isOwnedBy(actor.getId())
         : deals != null
             ? deals.canAccessCollaboration(actor.getId(), collaboration.getId())
             : collaboration.getCreator() != null && collaboration.getCreator().getOwner() != null
                 && collaboration.getCreator().getOwner().getId().equals(actor.getId());
     if (!allowed) throw new ForbiddenException("Collaboration ownership required");
+    if (!brand && deals != null) deals.requireCreatorContractReady(collaboration.getId());
     return brand;
   }
 
@@ -734,7 +766,8 @@ public class CollaborationService {
                   c.getUpdatedAt(),
                   hasOutcome,
                   false,
-                  deals != null ? deals.channels(c.getId()) : Collections.emptyList());
+                  deals != null ? deals.channels(c.getId()) : Collections.emptyList(),
+                  deals != null ? deals.contractStatus(c.getId()) : null);
             })
         .toList();
   }
@@ -746,7 +779,7 @@ public class CollaborationService {
             .orElseThrow(() -> new NotFoundException("Campaign not found"));
     // Keep lifecycle writes from racing against collaboration creation or acceptance.
     entityManager.refresh(campaign);
-    if (!campaign.getBrandProfile().getUser().getId().equals(Permissions.actor().getId()))
+    if (!campaign.getBrandProfile().isOwnedBy(Permissions.actor().getId()))
       throw new ForbiddenException("Campaign belongs to another brand");
     return campaign;
   }
@@ -777,7 +810,7 @@ public class CollaborationService {
   }
 
   private void requireRelationshipOwner(BrandCreatorRelationship relationship) {
-    if (!relationship.getUser().getId().equals(Permissions.actor().getId()))
+    if (relationship.getUser() == null || !relationship.getUser().getId().equals(Permissions.actor().getId()))
       throw new ForbiddenException("Relationship belongs to another brand");
   }
 

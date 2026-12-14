@@ -61,7 +61,7 @@ public class ShortlistItemWriter {
               .filter(
                   r ->
                       r.getCampaign().getId().equals(campaignId)
-                          && r.getBrandProfile().getUser().getId().equals(actor.getId()))
+                          && r.getBrandProfile().isOwnedBy(actor.getId()))
               .orElseThrow(
                   () -> new ValidationException("Recommendation run does not belong to Campaign"));
     }
@@ -98,7 +98,7 @@ public class ShortlistItemWriter {
                   .recommendationRun(run)
                   .status(ShortlistStatus.SAVED)
                   .addedAt(
-                      LocalDateTime.ofInstant(clock.instant(), java.time.ZoneId.systemDefault()))
+                      LocalDateTime.ofInstant(clock.instant(), java.time.ZoneOffset.UTC))
                   .build());
       action = "ADDED";
     }
@@ -114,16 +114,7 @@ public class ShortlistItemWriter {
                 + " to Shortlist");
     dto.setTotalShortlistCount(
         items.countByCampaignIdAndStatusNot(campaignId, ShortlistStatus.REMOVED));
-    if (!action.equals("ALREADY_EXISTS")) {
-      events.publishEvent(
-          new ShortlistRefreshEvents.Requested(
-              campaignId,
-              id,
-              creator.getPlatform(),
-              creator.getUserName(),
-              creator.getDisplayName()));
-      dto.setRefreshRequestStatus("PENDING_DISPATCH");
-    }
+    // Saving a selection uses stored data. Only explicit, quota-checked requests may crawl.
     return dto;
   }
 }

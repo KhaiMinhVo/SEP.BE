@@ -119,7 +119,7 @@ public class RefundService {
     Payment existing = payments.findById(id)
         .orElseThrow(() -> new ResourceNotFoundException("Payment not found"));
     if (ownerAllowed && !Permissions.has(Permission.MANAGE_SUBSCRIPTION)
-        && !existing.getBrandProfile().getUser().getId().equals(Permissions.actor().getId()))
+        && !existing.getBrandProfile().isOwnedBy(Permissions.actor().getId()))
       throw new ForbiddenException("Payment belongs to another brand");
     // Match checkout/callback lock ordering; lock quota row before inspecting usage.
     brands.lockForBilling(existing.getBrandProfile().getId()).orElseThrow();
@@ -131,7 +131,7 @@ public class RefundService {
     return p;
   }
 
-  LocalDateTime now() { return LocalDateTime.now(clock.withZone(java.time.ZoneId.systemDefault())); }
+  LocalDateTime now() { return LocalDateTime.now(clock.withZone(java.time.ZoneOffset.UTC)); }
 
   private void requirePaid(Payment p) {
     if (p.getStatus() != PaymentStatus.PAID || p.getAmount() == null || p.getAmount().signum() <= 0

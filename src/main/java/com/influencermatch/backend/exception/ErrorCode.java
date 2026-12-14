@@ -9,9 +9,11 @@ public enum ErrorCode {
   DEAL_REVISION_CONFLICT(HttpStatus.CONFLICT, "Deal revision changed"),
   DEAL_STATE_CONFLICT(HttpStatus.CONFLICT, "Deal workflow conflict"),
   COLLABORATION_VIDEO_REQUIRED(HttpStatus.CONFLICT, "Video submission required"),
+  ECONTRACT_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "eContract unavailable"),
   COLLABORATION_VIDEO_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Video storage unavailable"),
   DEAL_BUDGET_EXCEEDED(HttpStatus.CONFLICT, "Campaign budget exceeded"),
   DEAL_BUDGET_UNAVAILABLE(HttpStatus.CONFLICT, "Campaign commitment cannot be assessed"),
+  INVITATION_BUDGET_EXPIRED(HttpStatus.CONFLICT, "Lời mời hết hạn do ngân sách chiến dịch không còn đủ."),
   DEAL_SINGLE_LIMIT(HttpStatus.CONFLICT, "Single Creator limit reached"),
   IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT, "Idempotency key already used for different content"),
   POLICY_VERSION_CHANGED(HttpStatus.CONFLICT, "Policy version changed"),
@@ -39,6 +41,7 @@ public enum ErrorCode {
   CREATOR_INVITATION_INVALID(
       HttpStatus.BAD_REQUEST, "Invitation is invalid, expired or already used"),
   DATA_QUALITY_REVIEW_CONFLICT(HttpStatus.CONFLICT, "Snapshot is no longer pending quality review"),
+  CREATOR_IDENTITY_CONFLICT(HttpStatus.CONFLICT, "Channel username conflicts with a stored external ID"),
   CREATOR_CLAIM_CONFLICT(HttpStatus.CONFLICT, "Creator claim conflict"),
   CREATOR_ALREADY_LINKED(
       HttpStatus.CONFLICT, "Creator account has already been claimed and linked"),
@@ -97,7 +100,7 @@ public enum ErrorCode {
   UNSUPPORTED_MEDIA_TYPE(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "Unsupported media type"),
   AI_SERVICE_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "AI service is unavailable"),
   AI_PARSE_ERROR(HttpStatus.BAD_GATEWAY, "AI returned an unprocessable response"),
-  TIKTOK_OAUTH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "TikTok Sandbox unavailable"),
+  TIKTOK_OAUTH_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "TikTok OAuth unavailable"),
   TIKTOK_INVALID_STATE(HttpStatus.BAD_REQUEST, "Invalid TikTok state"),
   TIKTOK_SESSION_EXPIRED(HttpStatus.BAD_REQUEST, "TikTok session expired"),
   TIKTOK_ALREADY_PROCESSED(HttpStatus.CONFLICT, "TikTok session already processed"),
@@ -108,6 +111,8 @@ public enum ErrorCode {
   CAMPAIGN_DELETE_BLOCKED(HttpStatus.CONFLICT, "Campaign cannot be permanently deleted"),
   RECOMMENDATION_REQUIRED(HttpStatus.CONFLICT, "Recommendation required before outreach"),
   UPLOAD_TOO_LARGE(HttpStatus.PAYLOAD_TOO_LARGE, "Upload exceeds size limit"),
+  CRAWLER_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Crawler is unavailable"),
+  ACCOUNT_DELETE_BLOCKED(HttpStatus.CONFLICT, "Account deletion blocked by linked data"),
   INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR, "Internal server error");
   private final HttpStatus status;
   private final String title;

@@ -7,7 +7,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.data.domain.Page;
+import org.springframework.data.domain.Slice;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
@@ -19,6 +19,15 @@ import org.springframework.stereotype.Repository;
 public interface PublicCreatorMetricRepository
     extends JpaRepository<PublicCreatorMetric, UUID>, JpaSpecificationExecutor<PublicCreatorMetric> {
 
+  @Query("""
+      select m from PublicCreatorMetric m
+      join fetch m.creator c
+      left join fetch c.master master
+      left join fetch master.user
+      where c.discoveryHidden = false
+      """)
+  List<PublicCreatorMetric> findVisibleForListing();
+
   // Creator discovery uses observed AI/crawl labels, not the crawl configuration.
   @Query(value = """
       SELECT DISTINCT BTRIM(part) AS name
@@ -29,7 +38,11 @@ public interface PublicCreatorMetricRepository
       """, nativeQuery = true)
   List<String> findDistinctNicheNames();
 
-  Optional<PublicCreatorMetric> findByCreatorId(UUID creatorId);
+  @Query(value = """
+      SELECT * FROM public_creator_metric WHERE creator_id=:creatorId
+      ORDER BY collected_at DESC, id DESC LIMIT 1
+      """, nativeQuery = true)
+  Optional<PublicCreatorMetric> findByCreatorId(@Param("creatorId") UUID creatorId);
 
   boolean existsByCreatorIdAndCrawlRunId(UUID creatorId, String crawlRunId);
 
@@ -47,7 +60,9 @@ public interface PublicCreatorMetricRepository
                  c.platform, c.location, c.user_name AS userName, c.avatar_url AS avatarUrl,
                  c.profile_url AS profileUrl, m.followers, m.avg_views AS avgViews,
                  m.avg_likes AS avgLikes, m.niche, m.category,
-                 m.engagement_rate AS engagementRate, m.content_summary AS contentSummary,
+                 m.freshness_status AS freshnessStatus, m.collected_at AS collectedAt,
+                 m.observed_at AS observedAt,
+                 m.engagement_rate AS engagementRate, m.content_summary AS contentSummary, m.bio AS bio,
                  to_tsvector('simple', COALESCE(m.content_summary, '') || ' ' || COALESCE(m.niche, ''))
                      || post_evidence.search_vector AS contentVector,
                  post_evidence.topicConsistency,
@@ -79,29 +94,23 @@ public interface PublicCreatorMetricRepository
                              '#[^[:space:]#]+', ' ', 'g')) @@ plainto_tsquery('simple', term))), 0.0) AS topicConsistency
               FROM post p WHERE p.creator_id = c.id
           ) post_evidence ON true
-          WHERE c.discovery_hidden = false
-            AND m.creator_type IN ('KOL', 'KOC') AND m.freshness_status = 'FRESH'
-            AND (m.quality_reviewed_at IS NOT NULL OR (
-              (m.data_confidence IS NULL OR m.data_confidence >= 0.7)
-              AND ((NULLIF(BTRIM(m.niche), '') IS NOT NULL AND UPPER(BTRIM(m.niche)) <> 'UNKNOWN')
-                OR (NULLIF(BTRIM(m.category), '') IS NOT NULL AND UPPER(BTRIM(m.category)) NOT IN ('UNKNOWN', 'GENERAL')))))
-            AND m.id = (SELECT latest.id FROM public_creator_metric latest
-                        WHERE latest.creator_id = c.id
-                        ORDER BY latest.collected_at DESC, latest.id DESC LIMIT 1)
+          WHERE
+          """ + CreatorDiscoveryEligibility.SQL + """
             AND (:hasPlatforms = false OR c.platform IN (:platforms))
             AND (COALESCE(BTRIM(CAST(:#{#filters.platform} AS text)), '') = ''
                  OR UPPER(c.platform) = UPPER(BTRIM(CAST(:#{#filters.platform} AS text))))
             AND (:hasLocations = false OR LOWER(BTRIM(c.location)) IN (:locations))
             AND (:hasNiches = false OR LOWER(BTRIM(m.category)) IN (:niches)
-                 OR (:#{#filters.similarityExpansion} = true AND CAST(:queryVector AS text) IS NOT NULL
-                     AND c.embedding IS NOT NULL AND vector_norm(c.embedding) > 0
-                     AND 1.0 - (c.embedding <=> CAST(CAST(:queryVector AS text) AS vector)) >= 0.5)
                  OR EXISTS (SELECT 1 FROM unnest(string_to_array(COALESCE(m.niche, ''), ',')) AS part
                             WHERE LOWER(BTRIM(part)) IN (:niches)))
             AND (COALESCE(BTRIM(CAST(:#{#filters.niche} AS text)), '') = ''
                  OR LOWER(BTRIM(m.category)) IN (:uiNiches)
                  OR EXISTS (SELECT 1 FROM unnest(string_to_array(COALESCE(m.niche, ''), ',')) AS part
                             WHERE LOWER(BTRIM(part)) IN (:uiNiches)))
+            AND (:#{#filters.taxonomyKeyword} = false
+                 OR LOWER(BTRIM(m.category)) IN (:#{#filters.keywordNiches})
+                 OR EXISTS (SELECT 1 FROM unnest(string_to_array(COALESCE(m.niche, ''), ',')) AS keyword_part
+                            WHERE LOWER(BTRIM(keyword_part)) IN (:#{#filters.keywordNiches})))
             AND (CAST(:followerMin AS bigint) IS NULL OR m.followers >= :followerMin)
             AND (CAST(:followerMax AS bigint) IS NULL OR m.followers <= :followerMax)
             AND (COALESCE(BTRIM(CAST(:#{#filters.tier} AS text)), '') = ''
@@ -116,18 +125,17 @@ public interface PublicCreatorMetricRepository
                  OR :#{#filters.isClaimed} = (c.source_type = 'AUTHORIZED' OR c.authorized_at IS NOT NULL))
             AND (:topicQuery = ''
                  OR (:#{#filters.similarityExpansion} = true AND (
-                     (LOWER(BTRIM(m.category)) IN (:topicNiches)
+                     (LOWER(BTRIM(m.category)) IN (:niches)
                          AND (COALESCE(UPPER(BTRIM(m.niche)), 'UNKNOWN') IN ('', 'UNKNOWN', 'GENERAL')
                               OR LOWER(BTRIM(m.niche)) IN (:topicNiches)))
                      OR EXISTS (SELECT 1 FROM unnest(string_to_array(COALESCE(m.niche, ''), ',')) AS related_part
-                                WHERE LOWER(BTRIM(related_part)) IN (:topicNiches))
-                     OR (CAST(:queryVector AS text) IS NOT NULL AND c.embedding IS NOT NULL AND vector_norm(c.embedding) > 0
-                         AND 1.0 - (c.embedding <=> CAST(CAST(:queryVector AS text) AS vector)) >= 0.5)))
+                                WHERE LOWER(BTRIM(related_part)) IN (:topicNiches))))
                  OR (COALESCE(m.search_vector, ''::tsvector) || post_evidence.search_vector) @@ websearch_to_tsquery('simple', :topicQuery)
                  OR LOWER(BTRIM(m.category)) IN (:topicNiches)
                  OR EXISTS (SELECT 1 FROM unnest(string_to_array(COALESCE(m.niche, ''), ',')) AS topic_part
                             WHERE LOWER(BTRIM(topic_part)) IN (:topicNiches)))
             AND (COALESCE(BTRIM(CAST(:#{#filters.keyword} AS text)), '') = ''
+                 OR :#{#filters.taxonomyKeyword} = true
                  OR (CAST(:queryVector AS text) IS NOT NULL AND c.embedding IS NOT NULL AND vector_norm(c.embedding) > 0
                      AND 1.0 - (c.embedding <=> CAST(CAST(:queryVector AS text) AS vector)) >= 0.5)
                  OR (COALESCE(m.search_vector, ''::tsvector) || post_evidence.search_vector || to_tsvector('simple', COALESCE(c.display_name, '') || ' ' || COALESCE(c.user_name, '')))
@@ -171,6 +179,8 @@ public interface PublicCreatorMetricRepository
       )
       """;
 
+  // Discovery merges at most 50 candidates and computes its API total itself.
+  // A Slice avoids rerunning the expensive evidence query just to count discarded matches.
   @Query(value = DISCOVERY_CTES + """
       SELECT * FROM grouped
       ORDER BY
@@ -180,8 +190,8 @@ public interface PublicCreatorMetricRepository
              THEN comparableFee END,
         hybridScore DESC, followers DESC NULLS LAST, creatorId
       """,
-      countQuery = DISCOVERY_CTES + "SELECT count(DISTINCT groupKey) FROM filtered", nativeQuery = true)
-  Page<HybridDiscoveryCreatorProjection> searchDiscoveryCreators(
+      nativeQuery = true)
+  Slice<HybridDiscoveryCreatorProjection> searchDiscoveryCreators(
       @Param("hasPlatforms") boolean hasPlatforms, @Param("platforms") List<String> platforms,
       @Param("hasNiches") boolean hasNiches, @Param("niches") List<String> niches,
       @Param("followerMin") Long followerMin, @Param("followerMax") Long followerMax,
@@ -192,6 +202,18 @@ public interface PublicCreatorMetricRepository
       @Param("uiNiches") List<String> uiNiches,
       @Param("topicNiches") List<String> topicNiches,
       Pageable pageable);
+
+  @Query(value = DISCOVERY_CTES + "SELECT COUNT(*) FROM grouped", nativeQuery = true)
+  long countDiscoveryCreators(
+      @Param("hasPlatforms") boolean hasPlatforms, @Param("platforms") List<String> platforms,
+      @Param("hasNiches") boolean hasNiches, @Param("niches") List<String> niches,
+      @Param("followerMin") Long followerMin, @Param("followerMax") Long followerMax,
+      @Param("keyword") String keyword, @Param("topicQuery") String topicQuery,
+      @Param("queryVector") String queryVector,
+      @Param("filters") com.influencermatch.backend.discovery.dto.DiscoverySearchRequest filters,
+      @Param("hasLocations") boolean hasLocations, @Param("locations") List<String> locations,
+      @Param("uiNiches") List<String> uiNiches,
+      @Param("topicNiches") List<String> topicNiches);
 
   @Query(
       value = """
@@ -273,7 +295,7 @@ public interface PublicCreatorMetricRepository
             AND s.status != 'REMOVED'
             AND (m.id IS NULL OR (m.creator_type IN ('KOL', 'KOC') AND m.freshness_status = 'FRESH'))
             AND (m.id IS NULL OR m.quality_reviewed_at IS NOT NULL OR (
-              (m.data_confidence IS NULL OR m.data_confidence >= 0.7)
+              (m.data_confidence IS NULL OR m.data_confidence >= :#{T(com.influencermatch.backend.discovery.service.CreatorDiscoveryContract).DEFINITION.minDataConfidence()})
               AND NULLIF(BTRIM(m.niche), '') IS NOT NULL AND UPPER(BTRIM(m.niche)) <> 'UNKNOWN'))
             AND (:hasExcludedIds = false OR c.id NOT IN (:excludedIds))
           ORDER BY semanticScore DESC NULLS LAST, c.id

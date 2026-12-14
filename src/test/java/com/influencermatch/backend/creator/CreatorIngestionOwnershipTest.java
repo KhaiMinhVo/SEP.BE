@@ -124,7 +124,11 @@ class CreatorIngestionOwnershipTest {
             .build());
 
     assertThat(response.getStatus()).isEqualTo("SKIPPED");
+    assertThat(response.getCreatorId()).isEqualTo(creatorId);
+    assertThat(response.getMetricId()).isEqualTo(existingMetric.getId());
     assertThat(response.getMessage()).contains("Snapshot already recorded");
+    verify(creators, never()).save(any());
+    verifyNoInteractions(posts);
     verify(metrics, never()).save(any());
   }
 }

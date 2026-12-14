@@ -24,7 +24,7 @@ public class CampaignM3ContextService {
   private final java.time.Clock clock;
 
   public CampaignContext latest(UUID id) {
-    return contexts.findByCampaignIdOrderByContextVersionDesc(id).stream().findFirst().orElse(null);
+    return contexts.findFirstByCampaignIdOrderByContextVersionDesc(id).orElse(null);
   }
 
   @Transactional(propagation = Propagation.MANDATORY)

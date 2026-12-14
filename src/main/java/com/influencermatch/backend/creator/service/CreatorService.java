@@ -89,6 +89,7 @@ public class CreatorService {
         .niche(metric != null ? metric.getNiche() : null)
         .category(metric != null ? metric.getCategory() : null)
         .contentSummary(metric != null ? metric.getContentSummary() : null)
+        .bio(metric != null ? metric.getBio() : null)
         .estimatedFeeMin(feeMin)
         .estimatedFeeMax(feeMax)
         .actualFee(metric != null ? metric.getActualFee() : null)

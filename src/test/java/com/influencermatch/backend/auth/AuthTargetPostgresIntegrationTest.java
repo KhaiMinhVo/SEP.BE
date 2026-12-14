@@ -43,6 +43,7 @@ class AuthTargetPostgresIntegrationTest extends PostgresApiTestSupport {
             "Real Brand",
             "phoneNumber",
             "0912345678",
+            "contractProfile", com.influencermatch.backend.support.TestAuthHttp.brandContractProfile(),
             "policyAcceptance",
             TestAuthHttp.acceptance()));
   }

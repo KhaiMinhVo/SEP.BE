@@ -429,10 +429,8 @@ class CreatorCatalogPostgresIntegrationTest extends PostgresApiTestSupport {
             .defaultSchema(schema);
     config.target("31").load().migrate();
     try {
-      jdbc.update(
-          "insert into " + schema + ".\"user\" select * from public.\"user\" where id in (?,?)",
-          dm.getId(),
-          owner.getId());
+      com.influencermatch.backend.support.HistoricalSchemaFixtures.copyUsers(
+          jdbc, schema, "id in (?,?)", dm.getId(), owner.getId());
       String creatorCols = jdbc.queryForObject(
           "select string_agg(column_name, ',') from information_schema.columns where table_schema=? and table_name='creator' and is_generated='NEVER'",
           String.class, schema);

@@ -163,6 +163,7 @@ public class CreatorRegistrationInvitationService {
                 .fullName(request.fullName().trim())
                 .passwordHash(encoder.encode(request.password()))
                 .role(Role.CREATOR)
+                .contractProfile(com.influencermatch.backend.user.service.ContractProfileFields.validate(Role.CREATOR,request.contractProfile()))
                 .status(UserStatus.ACTIVE)
                 .emailVerified(false)
                 .build());

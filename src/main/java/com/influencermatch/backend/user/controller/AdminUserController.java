@@ -25,6 +25,24 @@ import org.springframework.web.bind.annotation.*;
 @org.springframework.security.access.prepost.PreAuthorize("hasRole('ADMIN')")
 public class AdminUserController {
   private final AdminUserService service;
+  private final AccountDeletionService deletion;
+
+  @Operation(
+      summary = "Permanently delete an account and release its email",
+      description = "ADMIN and DELETE_USER required. Confirm the target email and provide a reason. "
+          + "Deletes the User, login sessions, OTPs and external login identities. "
+          + "Retains business history with null account references; releases owned Creator channels. "
+          + "A new registration receives a new ID and cannot access the previous account's history. "
+          + "Cannot delete yourself or the last active administrator. This is not a business-data purge.")
+  @org.springframework.security.access.prepost.PreAuthorize(
+      "hasRole('ADMIN') and hasAuthority('DELETE_USER')")
+  @DeleteMapping("/{id}")
+  public ApiResponse<Void> delete(
+      @PathVariable UUID id,
+      @Valid @RequestBody com.influencermatch.backend.user.dto.DeleteUserRequest request) {
+    deletion.delete(id, request);
+    return ApiResponse.empty();
+  }
 
   @ModelAttribute
   public void privateResponse(jakarta.servlet.http.HttpServletResponse response) {

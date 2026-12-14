@@ -111,4 +111,69 @@ class CollaborationVideoPostgresIntegrationTest extends ExecutionScenarioSupport
     accept();
     assertThat(state().path("status").asText()).isEqualTo("AWAITING_REVIEW");
   }
+
+  @Test
+  void attachesAndListsTimestampCommentsPerSubmissionWithAccessControl() throws Exception {
+    var unitId = unit();
+    var deliverable = root + "/deliverables/" + unitId;
+    var prepare = deliverable + "/submission-uploads";
+    var submissions = deliverable + "/submissions";
+    var otherBrand = account(Role.BRAND);
+    var otherCreator = account(Role.CREATOR);
+
+    UUID upload1 = UUID.fromString(
+        request(owner, prepare, Map.of("expectedRevision", 1, "fileName", "draft-v1.mp4", "sizeBytes", 4096), 200)
+            .path("uploadId").asText());
+    var sub1 = request(owner, submissions, Map.of("expectedRevision", 1, "uploadId", upload1), 200)
+        .path("deliverables").get(0).path("submissions").get(0);
+    String sub1Id = sub1.path("id").asText();
+    String commentsUrl = submissions + "/" + sub1Id + "/comments";
+
+    // Unauthorized actors cannot read or write comments
+    call(otherBrand, get(commentsUrl), null, 403);
+    call(otherCreator, get(commentsUrl), null, 403);
+    request(otherBrand, commentsUrl, Map.of("timestampSeconds", 15, "content", "Intruder"), 403);
+    request(otherCreator, commentsUrl, Map.of("timestampSeconds", 15, "content", "Intruder"), 403);
+
+    // Validation checks on timestampSeconds and content
+    request(brand, commentsUrl, Map.of("timestampSeconds", -1, "content", "Invalid time"), 400);
+    request(brand, commentsUrl, Map.of("timestampSeconds", 15, "content", "   "), 400);
+
+    // Brand adds comments out of order (00:42 then 00:15) and Creator replies at 00:15
+    var c42 = request(brand, commentsUrl, Map.of("timestampSeconds", 42, "content", "Chèn CTA rõ hơn ở cuối"), 200);
+    assertThat(c42.path("timestampSeconds").asInt()).isEqualTo(42);
+    assertThat(c42.path("actorRole").asText()).isEqualTo("BRAND");
+
+    String idemKey = UUID.randomUUID().toString();
+    var c15 = request(brand, commentsUrl, Map.of("timestampSeconds", 15, "content", "Cảnh mở hộp hơi tối, tăng sáng"), 200, idemKey);
+    var c15Replay = request(brand, commentsUrl, Map.of("timestampSeconds", 15, "content", "Cảnh mở hộp hơi tối, tăng sáng"), 200, idemKey);
+    assertThat(c15Replay.path("id").asText()).isEqualTo(c15.path("id").asText());
+
+    request(owner, commentsUrl, Map.of("timestampSeconds", 15, "content", "Đã ghi nhận, em sẽ chỉnh sáng cảnh 00:15"), 200);
+
+    // GET returns comments sorted by timestampSeconds ASC, createdAt ASC
+    var listForBrand = call(brand, get(commentsUrl), null, 200).path("data");
+    assertThat(listForBrand).hasSize(3);
+    assertThat(listForBrand.get(0).path("timestampSeconds").asInt()).isEqualTo(15);
+    assertThat(listForBrand.get(0).path("actorRole").asText()).isEqualTo("BRAND");
+    assertThat(listForBrand.get(1).path("timestampSeconds").asInt()).isEqualTo(15);
+    assertThat(listForBrand.get(1).path("actorRole").asText()).isEqualTo("CREATOR");
+    assertThat(listForBrand.get(2).path("timestampSeconds").asInt()).isEqualTo(42);
+
+    // Deliverable execution snapshot includes comments per submission for both Brand and Creator
+    var creatorView = call(owner, get(root + "/deliverables"), null, 200).path("data");
+    assertThat(creatorView.path("deliverables").get(0).path("submissions").get(0).path("comments")).hasSize(3);
+
+    // Revision 2 starts with its own clean comment list while Revision 1 preserves its comments
+    request(brand, deliverable + "/review", Map.of("expectedRevision", 2, "submissionRevision", 1,
+        "decision", "REQUEST_CHANGES", "completedChecklist", List.of(), "reason", "Sửa theo mốc 00:15 và 00:42"), 200);
+    UUID upload2 = UUID.fromString(
+        request(owner, prepare, Map.of("expectedRevision", 3, "fileName", "draft-v2.mp4", "sizeBytes", 4096), 200)
+            .path("uploadId").asText());
+    var sub2 = request(owner, submissions, Map.of("expectedRevision", 3, "uploadId", upload2), 200)
+        .path("deliverables").get(0).path("submissions").get(1);
+    String sub2Id = sub2.path("id").asText();
+    assertThat(call(brand, get(submissions + "/" + sub2Id + "/comments"), null, 200).path("data")).isEmpty();
+    assertThat(call(brand, get(commentsUrl), null, 200).path("data")).hasSize(3);
+  }
 }

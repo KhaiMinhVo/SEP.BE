@@ -6,7 +6,9 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import com.fasterxml.jackson.databind.*;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.influencermatch.backend.creator.tiktok.TikTokLoginConfig;
 import com.influencermatch.backend.creator.tiktok.TikTokLoginProperties;
+import com.influencermatch.backend.creator.tiktok.TikTokOAuthSettings;
 import com.influencermatch.backend.exception.*;
 import java.io.IOException;
 import java.net.URI;
@@ -16,6 +18,7 @@ import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.*;
@@ -46,6 +49,47 @@ class TikTokLoginProviderTest {
     var builder = RestClient.builder();
     server = MockRestServiceServer.bindTo(builder).build();
     provider = new TikTokSandboxProofProvider(config(), builder.build());
+  }
+
+  @Test
+  void bindsProductionSettingsSeparatelyFromLegacySandboxSettings() {
+    var context = new ApplicationContextRunner().withUserConfiguration(TikTokLoginConfig.class);
+    context.run(ctx -> assertThat(ctx.getBean(TikTokOAuthSettings.class).sandbox()).isTrue());
+    context.withPropertyValues(
+        "application.tiktok.client-key=sandbox-key",
+        "application.tiktok-oauth.mode=PRODUCTION",
+        "application.tiktok-oauth.production.enabled=true",
+        "application.tiktok-oauth.production.client-key=production-key",
+        "application.tiktok-oauth.production.client-secret=production-test-secret",
+        "application.tiktok-oauth.production.redirect-uri=https://prod.example/api/v1/integrations/tiktok/callback",
+        "application.tiktok-oauth.production.scope=user.info.basic,user.info.profile")
+        .run(ctx -> {
+          var sandbox = ctx.getBean(TikTokLoginProperties.class);
+          var options = ctx.getBean(TikTokOAuthSettings.class);
+          var selected = options.select(sandbox);
+          selected.requireConfigured();
+          assertThat(sandbox.clientKey()).isEqualTo("sandbox-key");
+          assertThat(selected.clientKey()).isEqualTo("production-key");
+        });
+  }
+
+  @Test
+  void exchangesCodeWithSelectedProductionCredentials() {
+    var production = new TikTokLoginProperties(
+        true, "production-key", "production-test-secret",
+        "https://prod.example/api/v1/integrations/tiktok/callback",
+        "user.info.basic,user.info.profile");
+    server.expect(requestTo(TOKEN))
+        .andExpect(content().string(
+            "client_key=production-key&client_secret=production-test-secret&code=real-code"
+                + "&grant_type=authorization_code&redirect_uri=https%3A%2F%2Fprod.example"
+                + "%2Fapi%2Fv1%2Fintegrations%2Ftiktok%2Fcallback"))
+        .andRespond(withSuccess(token().toString(), MediaType.APPLICATION_JSON));
+    profileReply(profile());
+
+    assertThat(provider.authorize("real-code", production).account().username())
+        .isEqualTo("actual_username");
+    server.verify();
   }
 
   ObjectNode token() {

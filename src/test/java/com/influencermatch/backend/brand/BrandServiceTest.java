@@ -130,6 +130,24 @@ class BrandServiceTest {
   }
 
   @Test
+  void createMissingOwnerDoesNotPersistProfileOrContext() {
+    assertThatThrownBy(() -> service.create(request(null), auth))
+        .isInstanceOfSatisfying(BusinessException.class,
+            e -> assertThat(e.code()).isEqualTo(ErrorCode.RESOURCE_NOT_FOUND));
+    verify(profiles, never()).save(any());
+    verifyNoInteractions(contexts);
+  }
+
+  @Test
+  void createProfileSaveFailureDoesNotCreateContext() {
+    when(users.findById(owner.getId())).thenReturn(Optional.of(owner));
+    var failure = new org.springframework.dao.DataIntegrityViolationException("Profile insert failed");
+    when(profiles.save(any())).thenThrow(failure);
+    assertThatThrownBy(() -> service.create(request(null), auth)).isSameAs(failure);
+    verifyNoInteractions(contexts);
+  }
+
+  @Test
   void updateRefreshesContextAndPreservesLearnedEvidence() {
     var p = profile();
     var c = context(p);

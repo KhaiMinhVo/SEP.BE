@@ -36,9 +36,24 @@ public class DataQualityController {
   }
 
   @PutMapping("/{id}/approve")
-  @Operation(summary = "Approve a pending metric snapshot", description = "id is metricId. Empty object keeps Niche; optional niche replaces it. AI confidence is preserved.")
+  @Operation(summary = "Approve a pending metric snapshot", description = "id is metricId. Optional niche and creatorType replace current values. Changing KOC/KOL requires a reason. AI confidence is preserved and the decision is audited.")
   public ApiResponse<QualityItem> approve(@PathVariable UUID id, @Valid @RequestBody ApproveRequest request) {
     return ApiResponse.ok(service.approve(id, request));
+  }
+
+  @PostMapping("/audit-review/statuses")
+  public ApiResponse<java.util.List<QualityItem>> auditReviewStatuses(
+      @Valid @RequestBody @jakarta.validation.constraints.Size(min = 1, max = 200)
+      java.util.List<@jakarta.validation.constraints.NotNull UUID> creatorIds) {
+    return ApiResponse.ok(service.auditReviewStatuses(creatorIds));
+  }
+
+  @PutMapping("/creators/{creatorId}/audit-review")
+  @Operation(summary = "Save or revise a human decision after content audit",
+      description = "Re-review requires expectedQualityReviewedAt from the current status. Snapshot and previous decision must still match; every decision appends an audit entry.")
+  public ApiResponse<QualityItem> reviewAuditedCreator(@PathVariable UUID creatorId,
+      @Valid @RequestBody AuditReviewRequest request) {
+    return ApiResponse.ok(service.reviewAuditedCreator(creatorId, request));
   }
 
   @PutMapping("/{id}/reject")

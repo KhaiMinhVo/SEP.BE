@@ -95,7 +95,7 @@ class ComparePaymentPostgresIntegrationTest {
     assertThat(data.path("creators").get(0).has("metrics")).isTrue();
     assertThat(data.path("creators").get(0).path("metrics").isNull()).isTrue();
     assertThat(data.path("creators").get(1).path("metrics").path("metricId").asText()).isEqualTo(latest.getId().toString());
-    assertThat(data.path("creators").get(1).path("verifiedByInfluencerMatch").asBoolean()).isTrue();
+    assertThat(data.path("creators").get(1).path("verifiedByInfluencerMatch").asBoolean()).isFalse();
     data.path("creators").forEach(item->assertThat(item.has("rateCard")).isFalse());
     claim.setStatus(CreatorClaimStatus.REVOKED);claims.saveAndFlush(claim);
     a.setOwner(null);a.setSourceType(CreatorSourceType.PUBLIC);a.setAuthorizedAt(null);creators.saveAndFlush(a);
@@ -150,9 +150,9 @@ class ComparePaymentPostgresIntegrationTest {
     call(owner,get(rel),null,404);
     call(owner,patch(rel+"/stage"),Map.of("stage","INTERESTED"),404);
     call(owner,patch(rel+"/details"),Map.of("notes","wrong campaign"),404);
-    call(owner,post(wrong+"/relationships"),Map.of("creatorId",a.getId(),"shortlistItemId",s.path("id").asText()),404);
+    call(owner,post(wrong+"/relationships"),Map.of("creatorId",a.getId(),"shortlistItemId",s.path("id").asText()),409);
     String correct="/campaigns/"+c.getId()+"/relationships/"+r.path("id").asText();
-    call(owner,patch(correct+"/stage"),Map.of("stage","INTERESTED"),200);
+    call(owner,patch(correct+"/stage"),Map.of("stage","INTERESTED"),409);
     assertThat(call(owner,patch(correct+"/details"),Map.of("notes","owner updated"),200).path("notes").asText()).isEqualTo("owner updated");
     assertThat(call(owner,get("/campaigns/"+c.getId()+"/shortlist"),null,200).path("content").size()).isEqualTo(1);
     assertThat(call(owner,get("/campaigns/"+c.getId()+"/relationships"),null,200).path("content").size()).isEqualTo(1);

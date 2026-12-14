@@ -327,6 +327,17 @@ class CollaborationServiceTest {
         ErrorCode.INVALID_COLLABORATION_STATE);
   }
 
+  @Test
+  void reviewCreator_UTCID07_archivedCampaignCannotBeReviewedEvenWithOutcome() {
+    campaign.setStatus(CampaignStatus.ARCHIVED);
+    collaboration.setStatus(CollaborationStatus.COMPLETED);
+    when(outcomes.findByCollaborationId(collaboration.getId())).thenReturn(Optional.of(
+        CampaignOutcome.builder().id(UUID.randomUUID()).collaboration(collaboration).build()));
+    assertCode(() -> service.review(collaboration.getId(), review()), ErrorCode.INVALID_COLLABORATION_STATE);
+    verifyNoInteractions(reviews);
+    verify(outcomes, never()).findByCollaborationId(any());
+  }
+
   @ParameterizedTest
   @EnumSource(
       value = CampaignStatus.class,
@@ -382,34 +393,62 @@ class CollaborationServiceTest {
 
   @Test
   void createWithOptionalFeeAndCurrencyFallsBackToRelationship() {
-    relationship.setAgreedFee(new BigDecimal("1800000.00"));
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "deals", null);
+    relationship.setAgreedFee(new BigDecimal("350"));
     relationship.setCurrency("VND");
-    doThrow(new ValidationException("Missing Deal and consent"))
-        .when(gateway)
-        .confirmLegacy(any(), any(), any());
-    assertCode(
-        () ->
-            service.create(
-                campaign.getId(),
-                new CreateCollaborationRequest(relationship.getId(), null, null, "note")),
-        ErrorCode.VALIDATION_ERROR);
-    assertThat(relationship.getAgreedFee()).isEqualByComparingTo("1800000.00");
-    verify(collaborations, never()).save(any());
+    when(collaborations.save(any())).thenAnswer(call -> {
+      Collaboration saved = call.getArgument(0);
+      saved.setId(UUID.randomUUID());
+      return saved;
+    });
+    var result = service.create(campaign.getId(),
+        new CreateCollaborationRequest(relationship.getId(), null, null, "  agreed deliverables  "));
+    assertThat(result.agreedFee()).isEqualByComparingTo("350");
+    assertThat(result.currency()).isEqualTo("VND");
+    assertThat(result.note()).isEqualTo("agreed deliverables");
+    var saved = org.mockito.ArgumentCaptor.forClass(Collaboration.class);
+    verify(collaborations).save(saved.capture());
+    assertThat(saved.getValue().getAgreedFee()).isEqualByComparingTo("350");
+    assertThat(saved.getValue().getCurrency()).isEqualTo("VND");
+    assertThat(saved.getValue().getNote()).isEqualTo("agreed deliverables");
+    assertThat(relationship.getStage()).isEqualTo(RelationshipStage.COLLABORATING);
+    verifyNoInteractions(gateway);
   }
 
   @Test
   void crossCampaignAndInvalidCurrencyDoNotWrite() {
-    doThrow(new ValidationException("Relationship belongs to another Campaign"))
-        .when(gateway)
-        .confirmLegacy(any(), any(), any());
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "deals", null);
+    relationship.setCampaign(Campaign.builder().id(UUID.randomUUID()).build());
     assertCode(() -> service.create(campaign.getId(), request()), ErrorCode.VALIDATION_ERROR);
-    assertCode(
-        () ->
-            service.create(
-                campaign.getId(),
-                new CreateCollaborationRequest(relationship.getId(), BigDecimal.ONE, "ZZZ", null)),
-        ErrorCode.VALIDATION_ERROR);
+    relationship.setCampaign(campaign);
+    assertThatThrownBy(() -> service.create(campaign.getId(),
+        new CreateCollaborationRequest(relationship.getId(), BigDecimal.ONE, "QQQQ", "Agreement")))
+        .isInstanceOfSatisfying(jakarta.validation.ConstraintViolationException.class,
+            ex -> assertThat(ex.getConstraintViolations()).singleElement()
+                .satisfies(v -> assertThat(v.getPropertyPath().toString()).isEqualTo("currency")));
     verify(collaborations, never()).save(any());
+    verifyNoInteractions(gateway);
+  }
+
+  @Test
+  void createCollaboration_UTCID09_missingRequestAndRelationshipFeeDoesNotWrite() {
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "deals", null);
+    relationship.setAgreedFee(null);
+    assertThatThrownBy(() -> service.create(campaign.getId(),
+        new CreateCollaborationRequest(relationship.getId(), null, "VND", "Agreement")))
+        .isInstanceOf(ValidationException.class).hasMessageContaining("agreedFee is required");
+    verify(collaborations, never()).save(any());
+    assertThat(relationship.getStage()).isEqualTo(RelationshipStage.CONTACTED);
+  }
+
+  @Test
+  void createCollaboration_UTCID11_blankAgreementNoteDoesNotWrite() {
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "deals", null);
+    assertThatThrownBy(() -> service.create(campaign.getId(),
+        new CreateCollaborationRequest(relationship.getId(), BigDecimal.TEN, "VND", "   ")))
+        .isInstanceOf(ValidationException.class).hasMessageContaining("note is required");
+    verify(collaborations, never()).save(any());
+    assertThat(relationship.getStage()).isEqualTo(RelationshipStage.CONTACTED);
   }
 
   @Test
@@ -449,8 +488,10 @@ class CollaborationServiceTest {
     when(campaigns.findById(campaign.getId())).thenReturn(Optional.of(campaign));
     when(collaborations.findByCampaignId(eq(campaign.getId()), any()))
         .thenReturn(new PageImpl<>(List.of(collaboration), PageRequest.of(0, 20), 1));
-    when(outcomes.existsByCollaborationId(collaboration.getId())).thenReturn(true);
-    when(reviews.existsByCollaborationId(collaboration.getId())).thenReturn(false);
+    when(outcomes.findCollaborationIdsWithOutcome(List.of(collaboration.getId())))
+        .thenReturn(Set.of(collaboration.getId()));
+    when(reviews.findCollaborationIdsWithReview(List.of(collaboration.getId())))
+        .thenReturn(Set.of());
 
     var page = service.getCampaignCollaborations(campaign.getId(), null, PageRequest.of(0, 20));
     assertThat(page.totalElements()).isEqualTo(1);
@@ -503,6 +544,7 @@ class CollaborationServiceTest {
     assertThat(detail.id()).isEqualTo(collaboration.getId());
     assertThat(detail.outcome()).isNotNull();
     assertThat(detail.outcome().views()).isEqualTo(5000L);
+    assertThat(detail.outcome().resultNote()).isEqualTo("Great");
     assertThat(detail.review()).isNotNull();
     assertThat(detail.review().overallRating()).isEqualTo((short) 5);
   }
@@ -515,6 +557,70 @@ class CollaborationServiceTest {
     when(collaborations.findById(collaboration.getId())).thenReturn(Optional.of(collaboration));
     assertCode(
         () -> service.getCollaborationDetail(collaboration.getId()), ErrorCode.ACCESS_DENIED);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.NullAndEmptySource
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"   "})
+  void getCollaborationDetail_UTCID07_blankDisplayNameUsesUsername(String displayName) {
+    collaboration.getCreator().setDisplayName(displayName);
+    collaboration.getCreator().setUserName("creator_handle");
+    assertThat(service.getCollaborationDetail(collaboration.getId()).creatorName()).isEqualTo("creator_handle");
+    verify(collaborations, never()).save(any());
+  }
+
+  @Test
+  void detailForCreatorHidesBrandNotesReviewAndBrandEvidence() {
+    var creator = com.influencermatch.backend.support.TestActors.user(Role.CREATOR);
+    authenticate(creator);
+    when(gateway.canAccessCollaboration(creator.getId(), collaboration.getId())).thenReturn(true);
+    collaboration.setNote("Private brand note");
+    when(outcomes.findByCollaborationId(collaboration.getId())).thenReturn(Optional.of(
+        CampaignOutcome.builder().id(UUID.randomUUID()).collaboration(collaboration)
+            .views(100L).resultNote("Private performance assessment").build()));
+    var publicEvidence = EvidenceAsset.builder().id(UUID.randomUUID()).collaboration(collaboration)
+        .source("CREATOR_SUBMITTED").storageUrl("https://example.test/creator").build();
+    var privateEvidence = EvidenceAsset.builder().id(UUID.randomUUID()).collaboration(collaboration)
+        .source("BRAND_RECORDED").storageUrl("https://example.test/private").build();
+    when(evidenceAssets.findByCollaborationIdOrderByUploadedAtDesc(collaboration.getId()))
+        .thenReturn(List.of(privateEvidence, publicEvidence));
+    var result = service.getCollaborationDetail(collaboration.getId());
+    assertThat(result.note()).isNull();
+    assertThat(result.review()).isNull();
+    assertThat(result.outcome().resultNote()).isNull();
+    assertThat(result.outcome().views()).isEqualTo(100L);
+    assertThat(result.evidenceAssets()).singleElement()
+        .satisfies(asset -> assertThat(asset.id()).isEqualTo(publicEvidence.getId()));
+    verifyNoInteractions(reviews);
+    verify(gateway).requireCreatorContractReady(collaboration.getId());
+  }
+
+  @Test
+  void missingDetailDoesNotReadOutcomeReviewOrEvidence() {
+    assertThatThrownBy(() -> service.getCollaborationDetail(UUID.randomUUID()))
+        .isInstanceOf(NotFoundException.class);
+    verifyNoInteractions(outcomes, reviews, evidenceAssets);
+  }
+
+  @Test
+  void legacyOutcomeCannotBypassRevisionAwareExecution() {
+    collaboration.setExecutionSource("PORTAL");
+    assertCode(() -> service.recordOutcome(collaboration.getId(), outcome()), ErrorCode.INVALID_COLLABORATION_STATE);
+    verifyNoInteractions(outcomes);
+    assertThat(relationship.getStage()).isEqualTo(RelationshipStage.CONTACTED);
+    assertThat(collaboration.getPublishedContentUrl()).isNull();
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {0, 6})
+  void invalidReviewRatingFailsBeforeRepositoryReadsOrEvents(int rating) {
+    var publisher = mock(org.springframework.context.ApplicationEventPublisher.class);
+    org.springframework.test.util.ReflectionTestUtils.setField(service, "eventPublisher", publisher);
+    clearInvocations(collaborations, campaigns, relationships);
+    assertThatThrownBy(() -> service.review(collaboration.getId(),
+        new CreateCreatorReviewRequest(rating, 4, true, "Review")))
+        .isInstanceOf(jakarta.validation.ConstraintViolationException.class);
+    verifyNoInteractions(collaborations, campaigns, relationships, reviews, outcomes, publisher);
   }
 
   @Test

@@ -113,12 +113,12 @@ AWARENESS, ENGAGEMENT, TRAFFIC, CONVERSION
           * 'budget lớn' / 'cao' -> budgetMin: 50000000, budgetMax: 200000000 (inferred)
           * Separate totalBudget for the entire campaign from creatorFeeMin/creatorFeeMax per Creator.
           * Only VND is supported.
-        - Follower count:
-          * If user specifies creator tiers or numbers, follow user exactly (extractedFields).
-          * 'micro influencer' / 'nano' -> followerMin: 10000, followerMax: 100000 (inferred)
-          * 'macro influencer' / 'KOL lớn' -> followerMin: 100000, followerMax: 1000000 (inferred)
-          * 'mega influencer' -> followerMin: 500000, followerMax: null (inferred)
-          * If omitted -> align with budget and product tier (inferredFields).
+        - Follower count (MUST use one of these 4 exact standard tiers):
+          * 'nano' (Nano influencer) -> followerMin: 10000, followerMax: 50000
+          * 'micro' (Micro influencer) -> followerMin: 50000, followerMax: 200000
+          * 'macro' (Macro influencer / KOL lớn) -> followerMin: 100000, followerMax: 1000000
+          * 'mega' (Mega influencer) -> followerMin: 500000, followerMax: null
+          * If omitted -> pick the most suitable of the 4 exact tiers above aligned with budget and product tier (inferredFields).
         - Platforms:
           * If user names platforms, use ONLY user platforms (extractedFields).
           * If omitted -> infer most suitable platforms for the product (e.g. beauty/fashion -> TIKTOK, INSTAGRAM) (inferredFields).
@@ -260,6 +260,8 @@ AWARENESS, ENGAGEMENT, TRAFFIC, CONVERSION
       extracted = List.of("productService");
     }
 
+    Long[] normalizedFollowers = normalizeFollowerRange(longVal(node, "followerMin"), longVal(node, "followerMax"));
+
     return new CampaignAutofillResponse(
         text(node, "name"),
         text(node, "productService"),
@@ -271,8 +273,8 @@ AWARENESS, ENGAGEMENT, TRAFFIC, CONVERSION
         platforms(node),
         strings(node, "niches"),
         strings(node, "locations"),
-        longVal(node, "followerMin"),
-        longVal(node, "followerMax"),
+        normalizedFollowers[0],
+        normalizedFollowers[1],
         decimal(node, "budgetMin"),
         decimal(node, "budgetMax"),
         extracted,
@@ -293,6 +295,22 @@ AWARENESS, ENGAGEMENT, TRAFFIC, CONVERSION
   // ───────────────────────────────────────────────────────────────────────────
   //  JSON helpers
   // ───────────────────────────────────────────────────────────────────────────
+
+  private Long[] normalizeFollowerRange(Long min, Long max) {
+    if (min == null && max == null) {
+      return new Long[] {null, null};
+    }
+    if (min != null) {
+      if (min >= 500_000L) return new Long[] {500_000L, null};
+      if (min >= 100_000L) return new Long[] {100_000L, 1_000_000L};
+      if (min >= 50_000L) return new Long[] {50_000L, 200_000L};
+      return new Long[] {10_000L, 50_000L};
+    }
+    if (max > 1_000_000L) return new Long[] {500_000L, null};
+    if (max > 200_000L) return new Long[] {100_000L, 1_000_000L};
+    if (max > 50_000L) return new Long[] {50_000L, 200_000L};
+    return new Long[] {10_000L, 50_000L};
+  }
 
   private com.influencermatch.backend.campaign.enums.CreatorMode mode(JsonNode n) {
     try {

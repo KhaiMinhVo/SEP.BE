@@ -78,7 +78,7 @@ public class ShortlistRefreshDispatch {
                   accepted
                       ? "Refresh request accepted; data is not yet confirmed updated"
                       : "Refresh request could not be dispatched; reload existing data")
-              .timestamp(LocalDateTime.ofInstant(clock.instant(), java.time.ZoneId.systemDefault()))
+              .timestamp(LocalDateTime.ofInstant(clock.instant(), java.time.ZoneOffset.UTC))
               .build());
     } catch (Exception ex) {
       log.warn(

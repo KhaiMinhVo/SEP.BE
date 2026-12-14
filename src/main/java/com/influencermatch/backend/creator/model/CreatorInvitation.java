@@ -35,8 +35,8 @@ public class CreatorInvitation extends BaseEntity {
   @JoinColumn(name = "brand_id")
   private BrandProfile brand;
 
-  @ManyToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(name = "invited_by", nullable = false)
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "invited_by")
   private User invitedBy;
 
   @Column(name = "invited_email", nullable = false, length = 255)

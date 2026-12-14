@@ -35,9 +35,13 @@ public class BrandProfile extends BaseEntity {
   @Column private Long coverImageSizeBytes;
   @Column private java.time.LocalDateTime coverImageUpdatedAt;
 
-  @OneToOne(fetch = FetchType.LAZY, optional = false)
-  @JoinColumn(nullable = false, unique = true)
+  @OneToOne(fetch = FetchType.LAZY)
+  @JoinColumn(unique = true)
   private User user;
+
+  public boolean isOwnedBy(UUID userId) {
+    return user != null && user.getId().equals(userId);
+  }
 
   @Column(nullable = false, length = 200)
   private String businessName;

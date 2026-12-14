@@ -10,6 +10,10 @@ creator-activity:
 server:
   port: 8080
   forward-headers-strategy: native
+  compression:
+    enabled: ${HTTP_COMPRESSION_ENABLED:true}
+    mime-types: application/json,application/problem+json,text/plain,text/html,text/css,application/javascript
+    min-response-size: 2KB
   tomcat:
     remote-ip-header: X-Forwarded-For
     protocol-header: X-Forwarded-Proto
@@ -24,8 +28,8 @@ server:
 spring:
   servlet:
     multipart:
-      max-file-size: 10MB
-      max-request-size: 11MB
+      max-file-size: 15MB
+      max-request-size: 16MB
   mail:
     host: ${SMTP_HOST:}
     port: ${SMTP_PORT:587}
@@ -67,15 +71,16 @@ spring:
   jpa:
     hibernate:
       ddl-auto: none
-    show-sql: true
+    show-sql: ${JPA_SHOW_SQL:false}
     properties:
       hibernate:
-        format_sql: true
+        format_sql: ${JPA_FORMAT_SQL:false}
         dialect: org.hibernate.dialect.PostgreSQLDialect
         globally_quoted_identifiers: true
         jdbc:
           time_zone: UTC
         default_schema: public
+        default_batch_fetch_size: 32
     open-in-view: false             # Disable OSIV to avoid lazy-loading pitfalls
 
   # ------------------------------------------------------------------------------------
@@ -111,6 +116,19 @@ application:
   google-login:
     enabled: ${GOOGLE_LOGIN_ENABLED:false}
     client-id: ${GOOGLE_LOGIN_CLIENT_ID:}
+  channel-metrics:
+    encryption-key: ${CHANNEL_METRICS_ENCRYPTION_KEY:}
+    worker-enabled: ${CHANNEL_METRICS_WORKER_ENABLED:true}
+    crawler-enabled: ${CHANNEL_METRICS_CRAWLER_ENABLED:true}
+    instagram-facebook-config-id: ${CHANNEL_METRICS_INSTAGRAM_FACEBOOK_CONFIG_ID:}
+    instagram-unified-config-id: ${CHANNEL_METRICS_INSTAGRAM_UNIFIED_CONFIG_ID:}
+    facebook: ${CHANNEL_METRICS_FACEBOOK_ENABLED:false}
+    facebook-insights: ${CHANNEL_METRICS_FACEBOOK_INSIGHTS_ENABLED:false}
+    facebook-config-id: ${CHANNEL_METRICS_FACEBOOK_CONFIG_ID:}
+    instagram: ${CHANNEL_METRICS_INSTAGRAM_ENABLED:false}
+    instagram-insights: ${CHANNEL_METRICS_INSTAGRAM_INSIGHTS_ENABLED:false}
+    tiktok: ${CHANNEL_METRICS_TIKTOK_ENABLED:false}
+    tiktok-video: ${CHANNEL_METRICS_TIKTOK_VIDEO_ENABLED:false}
   instagram:
     enabled: ${INSTAGRAM_OAUTH_ENABLED:true}
     app-id: ${INSTAGRAM_APP_ID:}
@@ -126,6 +144,14 @@ application:
     graph-api-version: ${INSTAGRAM_UNIFIED_GRAPH_API_VERSION:v26.0}
     redirect-uri: ${INSTAGRAM_UNIFIED_REDIRECT_URI:https://www.influencermatch.site/api/v1/integrations/instagram-unified/callback}
     encryption-key: ${INSTAGRAM_UNIFIED_OAUTH_ENCRYPTION_KEY:dqFO4bnR7xkLtujtbD9krtmC1s0FV748MwJLVCu3Q7c=}
+  tiktok-oauth:
+    mode: ${TIKTOK_OAUTH_MODE:SANDBOX}
+    production:
+      enabled: ${TIKTOK_PRODUCTION_LOGIN_ENABLED:false}
+      client-key: ${TIKTOK_PRODUCTION_CLIENT_KEY:}
+      client-secret: ${TIKTOK_PRODUCTION_CLIENT_SECRET:}
+      redirect-uri: ${TIKTOK_PRODUCTION_REDIRECT_URI:}
+      scope: ${TIKTOK_PRODUCTION_SCOPE:user.info.basic,user.info.profile}
   tiktok:
     enabled: ${TIKTOK_SANDBOX_LOGIN_ENABLED:false}
     client-key: ${TIKTOK_SANDBOX_CLIENT_KEY:}
@@ -232,8 +258,8 @@ springdoc:
 logging:
   level:
     root: INFO
-    com.influencermatch: DEBUG
-    org.hibernate.SQL: DEBUG
+    com.influencermatch: ${APP_LOG_LEVEL:INFO}
+    org.hibernate.SQL: ${SQL_LOG_LEVEL:WARN}
     org.hibernate.type.descriptor.sql.BasicBinder: INFO
 management:
   endpoint:
@@ -258,6 +284,8 @@ management:
 ai:
   service:
     url: ${AI_SERVICE_URL:http://localhost:8000/api/v1/ai/embed}
+    search-connect-timeout: ${AI_SEARCH_CONNECT_TIMEOUT:1s}
+    search-read-timeout: ${AI_SEARCH_READ_TIMEOUT:3s}
 
 # ------------------------------------------------------------------------------------
 #  Crawler Service (Python FastAPI)

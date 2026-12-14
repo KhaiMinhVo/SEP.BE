@@ -2,6 +2,7 @@ package com.influencermatch.backend.creator;
 
 import static org.assertj.core.api.Assertions.*;
 import com.influencermatch.backend.creator.client.OAuthProofClient;
+import com.influencermatch.backend.creator.tiktok.TikTokOAuthSettings;
 import com.influencermatch.backend.exception.*;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -22,4 +23,14 @@ class OAuthProofClientConfigurationTest {
         .isInstanceOf(BusinessException.class);
     assertThat(new OAuthProofClient(env,true).exchangeAndVerify("TIKTOK","sim:id:name","id","name").getProviderUserId()).isEqualTo("id");
   }
+  @org.junit.jupiter.api.Test
+  void productionBlocksLegacyTikTokSimulationEvenWithDevProfile() {
+    var env = new org.springframework.mock.env.MockEnvironment();
+    env.setActiveProfiles("dev");
+    var client = new OAuthProofClient(env, true, null, null, null, null,
+        new TikTokOAuthSettings(TikTokOAuthSettings.Mode.PRODUCTION, null));
+    assertThatThrownBy(() -> client.buildAuthorizationUrl("TIKTOK", "fixture"))
+        .isInstanceOf(com.influencermatch.backend.exception.BusinessException.class);
+  }
+
 }

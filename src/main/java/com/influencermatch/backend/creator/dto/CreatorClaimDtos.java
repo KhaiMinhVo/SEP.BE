@@ -7,7 +7,7 @@ import java.util.*;
 public final class CreatorClaimDtos {
   private CreatorClaimDtos() {}
   public record ClaimRequest(
-      @NotEmpty @Size(max=5) List<@NotBlank @Size(max=1000) @URL(regexp="(?i)^https?://.+") String> evidenceUrls,
+      @NotNull @Size(max=5) List<@NotBlank @Size(max=1000) @URL(regexp="(?i)^https?://.+") String> evidenceUrls,
       @NotBlank @Size(max=2000) String note,
       @Pattern(regexp="[a-f0-9]{64}") String cooperationInvitationToken) {
     public ClaimRequest { if(evidenceUrls!=null) evidenceUrls=evidenceUrls.stream().map(v->v==null?null:v.trim()).toList(); note=trim(note); }
@@ -29,7 +29,9 @@ public final class CreatorClaimDtos {
       String creatorHandle,String creatorName,String creatorPlatform,String creatorAvatar,
       String claimantName,String claimantEmail,boolean linkedToClaimant,
       com.influencermatch.backend.creator.portal.PortalDtos.Verification verification,
-      UUID cooperationInvitationId, ReviewEvidenceType reviewEvidenceType, String reviewVerificationNote) {}
+      UUID cooperationInvitationId, ReviewEvidenceType reviewEvidenceType, String reviewVerificationNote,
+      List<ClaimImage> evidenceImages) {}
+  public record ClaimImage(UUID id) {}
   public record ClaimChannel(UUID id, String platform, String externalId, String userName,
       String displayName, String profileUrl) {}
   public record PublicCreator(UUID id,String platform,String externalId,String userName,String displayName,

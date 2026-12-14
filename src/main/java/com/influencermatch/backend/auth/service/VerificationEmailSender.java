@@ -5,6 +5,9 @@ public interface VerificationEmailSender {
 
   void send(String email, String otp);
 
+  default void sendContractCode(String email, String code) { throw new IllegalStateException("Contract email unavailable"); }
+  default void sendContractLink(String email, String link) { throw new IllegalStateException("Contract email unavailable"); }
+
   void sendCreatorInvitation(String email, String link);
 
   default void sendCooperationAccountAccess(String email, String link, boolean creatorAccount) {

@@ -14,7 +14,6 @@ import com.influencermatch.backend.campaign.repository.CampaignRepository;
 import com.influencermatch.backend.security.permission.Permission;
 import com.influencermatch.backend.security.permission.Permissions;
 import com.influencermatch.backend.user.repository.UserRepository;
-import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,23 +32,31 @@ public class AdminAnalyticsService {
 
   public SubscriptionSummary subscriptionSummary() {
     Permissions.require(Permission.MANAGE_SUBSCRIPTION);
+    var counts = statusCounts(subscriptionRepository.countGroupedByStatus());
     return new SubscriptionSummary(
-        subscriptionRepository.count(),
-        subscriptionRepository.countByStatus(SubscriptionStatus.PENDING),
-        subscriptionRepository.countByStatus(SubscriptionStatus.ACTIVE),
-        subscriptionRepository.countByStatus(SubscriptionStatus.EXPIRED),
-        subscriptionRepository.countByStatus(SubscriptionStatus.CANCELLED));
+        counts.values().stream().mapToLong(Long::longValue).sum(),
+        counts.getOrDefault(SubscriptionStatus.PENDING, 0L),
+        counts.getOrDefault(SubscriptionStatus.ACTIVE, 0L),
+        counts.getOrDefault(SubscriptionStatus.EXPIRED, 0L),
+        counts.getOrDefault(SubscriptionStatus.CANCELLED, 0L));
   }
 
   public CampaignSummary campaignSummary() {
     Permissions.require(Permission.VIEW_DATA_MONITORING);
+    var counts = statusCounts(campaignRepository.countGroupedByStatus());
     return new CampaignSummary(
-        campaignRepository.count(),
-        campaignRepository.countByStatus(CampaignStatus.DRAFT),
-        campaignRepository.countByStatus(CampaignStatus.READY_FOR_DISCOVERY),
-        campaignRepository.countByStatus(CampaignStatus.ACTIVE),
-        campaignRepository.countByStatus(CampaignStatus.COMPLETED),
-        campaignRepository.countByStatus(CampaignStatus.ARCHIVED));
+        counts.values().stream().mapToLong(Long::longValue).sum(),
+        counts.getOrDefault(CampaignStatus.DRAFT, 0L),
+        counts.getOrDefault(CampaignStatus.READY_FOR_DISCOVERY, 0L),
+        counts.getOrDefault(CampaignStatus.ACTIVE, 0L),
+        counts.getOrDefault(CampaignStatus.COMPLETED, 0L),
+        counts.getOrDefault(CampaignStatus.ARCHIVED, 0L));
+  }
+
+  private java.util.Map<Object, Long> statusCounts(List<Object[]> rows) {
+    var counts = new java.util.HashMap<Object, Long>();
+    rows.forEach(row -> counts.put(row[0], ((Number) row[1]).longValue()));
+    return counts;
   }
 
   public UserGrowth userGrowth(int months) {
@@ -57,15 +64,17 @@ public class AdminAnalyticsService {
     YearMonth currentMonth = YearMonth.now();
     YearMonth firstMonth = currentMonth.minusMonths(months - 1L);
     List<MonthlyUserGrowth> data = new ArrayList<>(months);
+    var counts = new java.util.HashMap<String, Long>();
+    userRepository.countMonthlyGrowth(firstMonth.atDay(1).atStartOfDay(),
+        currentMonth.plusMonths(1).atDay(1).atStartOfDay())
+        .forEach(row -> counts.put(row.getMonth(), row.getTotal()));
 
     for (int i = 0; i < months; i++) {
       YearMonth month = firstMonth.plusMonths(i);
-      LocalDateTime from = month.atDay(1).atStartOfDay();
-      LocalDateTime to = month.plusMonths(1).atDay(1).atStartOfDay();
       data.add(
           new MonthlyUserGrowth(
               month.toString(),
-              userRepository.countByCreatedAtGreaterThanEqualAndCreatedAtLessThan(from, to)));
+              counts.getOrDefault(month.toString(), 0L)));
     }
 
     return new UserGrowth(months, List.copyOf(data));

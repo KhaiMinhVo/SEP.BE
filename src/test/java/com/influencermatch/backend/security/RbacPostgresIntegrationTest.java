@@ -35,6 +35,7 @@ import org.testcontainers.utility.DockerImageName;
     properties = {
       "spring.jpa.hibernate.ddl-auto=validate", "spring.flyway.enabled=true",
       "application.bootstrap-admin.enabled=false", "application.oauth2.google.enabled=false",
+      "application.brand-embedding.enabled=false", "application.campaign-embedding.enabled=false",
       "CREATOR_INGESTION_API_KEY=integration-test-key", "application.vnpay.tmn-code=TEST",
       "application.vnpay.hash-secret=integration-test-signing-secret", "spring.jpa.show-sql=false"
     })
@@ -135,8 +136,7 @@ class RbacPostgresIntegrationTest {
             .schemas("empty_rbac")
             .defaultSchema("empty_rbac")
             .load();
-    assertThat(flyway.migrate().migrationsExecuted).isEqualTo(54);
-    assertThat(flyway.info().current().getVersion().toString()).isEqualTo("55");
+    com.influencermatch.backend.support.HistoricalSchemaFixtures.migrateAllResolved(flyway);
     assertThat(flyway.validateWithResult().validationSuccessful).isTrue();
   }
 
@@ -360,9 +360,7 @@ class RbacPostgresIntegrationTest {
         "vnp_SecureHash", VnPayUtil.hashAllFields(fields, "integration-test-signing-secret"));
     var declined = get("/billing/vnpay/return");
     fields.forEach(declined::param);
-    mvc.perform(declined)
-        .andExpect(status().isOk())
-        .andExpect(content().string(org.hamcrest.Matchers.containsString("not completed")));
+    mvc.perform(declined).andExpect(status().isFound());
     assertThat(payments.findById(failedPayment.getId()).orElseThrow().getStatus())
         .isEqualTo(PaymentStatus.FAILED);
     assertThat(

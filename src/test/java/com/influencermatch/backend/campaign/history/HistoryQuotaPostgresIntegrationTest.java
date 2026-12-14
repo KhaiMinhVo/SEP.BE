@@ -33,6 +33,8 @@ import org.testcontainers.utility.DockerImageName;
       "spring.flyway.enabled=true",
       "application.bootstrap-admin.enabled=false",
       "application.claim-email.dispatch-enabled=false",
+      "application.brand-embedding.enabled=false",
+      "application.campaign-embedding.enabled=false",
       "application.meta.cleanup-enabled=false",
       "application.tiktok.cleanup-enabled=false",
       "spring.jpa.show-sql=false"
@@ -237,15 +239,23 @@ class HistoryQuotaPostgresIntegrationTest {
     try {
       // Copy real V29 fixtures and immutable execution evidence, in FK order, without creating
       // origins.
-      for (String table : List.of("user", "brand_profile", "campaign"))
+      for (String table : List.of("user", "brand_profile", "campaign")) {
+        // Current tables have acquired columns since V29. Copy only shared columns by name.
+        var columns = jdbc.queryForList(
+            "select old.column_name from information_schema.columns old join information_schema.columns current"
+                + " on current.table_schema='public' and current.table_name=old.table_name"
+                + " and current.column_name=old.column_name where old.table_schema=? and old.table_name=?"
+                + " order by old.ordinal_position", String.class, schema, table);
+        String names = columns.stream().map(c -> "\"" + c + "\"").collect(java.util.stream.Collectors.joining(","));
         jdbc.execute(
             "insert into "
                 + schema
                 + ".\""
                 + table
-                + "\" select * from public.\""
+                + "\" (" + names + ") select " + names + " from public.\""
                 + table
                 + "\" on conflict do nothing");
+      }
       UUID channel = UUID.randomUUID(),
           relationship = UUID.randomUUID(),
           collaboration = UUID.randomUUID();

@@ -488,6 +488,8 @@ class BackendApplicationTests extends com.influencermatch.backend.support.Postgr
             "Brand",
             "phoneNumber",
             "0912345678",
+            "contractProfile",
+            com.influencermatch.backend.support.TestAuthHttp.brandContractProfile(),
             "policyAcceptance",
             com.influencermatch.backend.support.TestAuthHttp.acceptance()));
   }

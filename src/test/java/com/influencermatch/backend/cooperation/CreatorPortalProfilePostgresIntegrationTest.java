@@ -419,9 +419,7 @@ class CreatorPortalProfilePostgresIntegrationTest extends ExecutionScenarioSuppo
         .load()
         .migrate();
     try {
-      jdbc.update(
-          "insert into " + schema + ".\"user\" select * from public.\"user\" where id=?",
-          owner.getId());
+      com.influencermatch.backend.support.HistoricalSchemaFixtures.copyUsers(jdbc, schema, "id=?", owner.getId());
       jdbc.update(
           "insert into "
               + schema

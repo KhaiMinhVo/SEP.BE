@@ -91,7 +91,7 @@ public class ClaimEmailOutboxService {
     Permissions.require(Permission.MANAGE_OWN_SHORTLIST);
     var actor=Permissions.actor();
     if(actor.getRole()!=Role.BRAND)throw new ForbiddenException("Only Brands may manage claim email");
-    return invitations.findById(id).filter(i->i.getBrand()!=null && i.getBrand().getUser().getId().equals(actor.getId()))
+    return invitations.findById(id).filter(i->i.getBrand()!=null && i.getBrand().isOwnedBy(actor.getId()))
         .orElseThrow(()->new NotFoundException("Invitation not found"));
   }
   private boolean retryAllowed(ClaimEmailJob job,CreatorInvitation invitation) {

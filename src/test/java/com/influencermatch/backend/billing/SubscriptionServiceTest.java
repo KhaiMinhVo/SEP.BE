@@ -48,12 +48,36 @@ class SubscriptionServiceTest {
     assertThatThrownBy(()->service.subscribeBrandToPlan(request())).isInstanceOfSatisfying(BusinessException.class,
         e->assertThat(e.code()).isEqualTo(ErrorCode.PAID_PLAN_REQUIRES_PAYMENT));verifyNoInteractions(subscriptions,audit);
   }
+
+  @Test void subscribingForForeignBrandFailsBeforePlanLookupOrWrites() {
+    brand.setUser(TestActors.user(Role.BRAND));
+    when(brands.lockForBilling(brand.getId())).thenReturn(Optional.of(brand));
+    assertThatThrownBy(() -> service.subscribeBrandToPlan(request())).isInstanceOf(ForbiddenException.class);
+    verifyNoInteractions(plans, subscriptions, audit);
+  }
+
+  @Test void adminCanActivatePaidPlanAndAuditsPurchasedTerms() {
+    TestActors.authenticate(TestActors.user(Role.ADMIN));
+    lookup(); plan.setPrice(new BigDecimal("200000")); plan.setPlanName("Standard");
+    when(plans.toResponse(plan)).thenAnswer(i -> new PlanService(planRepository, audit).toResponse(plan));
+    when(subscriptions.save(any())).thenAnswer(i -> i.getArgument(0));
+    var response = service.subscribeBrandToPlan(request());
+    assertThat(response.getStatus()).isEqualTo(SubscriptionStatus.ACTIVE);
+    assertThat(response.getPlan().getPrice()).isEqualByComparingTo("200000");
+    assertThat(response.getExpirationDate()).isEqualTo(response.getStartDate().plusDays(30));
+    verify(audit).record(eq("CREATE_SUBSCRIPTION"), eq("Subscription"), any(), isNull(), any(), anyString());
+    verify(subscriptions).save(any());
+  }
   @Test void inactivePlanAndExistingActiveSubscriptionAreConflicts(){
     lookup();plan.setStatus(PlanStatus.INACTIVE);
     assertThatThrownBy(()->service.subscribeBrandToPlan(request())).isInstanceOf(BusinessException.class);
     verify(subscriptions,never()).save(any());plan.setStatus(PlanStatus.ACTIVE);
-    when(subscriptions.existsByBrandProfileIdAndStatusAndExpirationDateGreaterThanEqual(eq(brand.getId()),eq(SubscriptionStatus.ACTIVE),any())).thenReturn(true);
-    assertThatThrownBy(()->service.subscribeBrandToPlan(request())).isInstanceOf(BusinessException.class);verify(subscriptions,never()).save(any());verifyNoInteractions(audit);
+    when(subscriptions.existsByBrandProfileIdAndStatusAndExpirationDateGreaterThanEqual(eq(brand.getId()),eq(SubscriptionStatus.ACTIVE),eq(LocalDate.now()))).thenReturn(true);
+    assertThatThrownBy(()->service.subscribeBrandToPlan(request()))
+        .isInstanceOfSatisfying(ConflictException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.SUBSCRIPTION_CONFLICT));
+    verify(subscriptions).existsByBrandProfileIdAndStatusAndExpirationDateGreaterThanEqual(
+        brand.getId(), SubscriptionStatus.ACTIVE, LocalDate.now());
+    verify(subscriptions,never()).save(any());verifyNoInteractions(audit);
   }
   @Test void foreignBrandCannotReadSubscriptions(){
     brand.setUser(TestActors.user(Role.BRAND));when(brands.findById(brand.getId())).thenReturn(Optional.of(brand));

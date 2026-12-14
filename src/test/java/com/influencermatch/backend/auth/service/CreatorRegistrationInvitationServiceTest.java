@@ -160,7 +160,8 @@ class CreatorRegistrationInvitationServiceTest {
             "token",
             "Password123!",
             "  Creator  ",
-            com.influencermatch.backend.support.TestAuthHttp.acceptance()));
+            com.influencermatch.backend.support.TestAuthHttp.acceptance(),
+            com.influencermatch.backend.support.TestAuthHttp.creatorContractProfile()));
     var actor = ArgumentCaptor.forClass(User.class);
     verify(users).saveAndFlush(actor.capture());
     assertThat(actor.getValue().getEmail()).isEqualTo(i.getEmail());

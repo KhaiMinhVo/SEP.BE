@@ -78,8 +78,19 @@ public class BrandService {
         com.influencermatch.backend.security.permission.Permission.VIEW_OWN_BRAND_DATA,
         com.influencermatch.backend.security.permission.Permission.VIEW_BRAND_SUPPORT_DATA);
     User actor = actor(authentication);
-    if (actor.getRole() == Role.ADMIN)
-      return PageResponse.from(profiles.findAll(pageable).map(this::loadResponse));
+    if (actor.getRole() == Role.ADMIN) {
+      var page = profiles.findAll(pageable);
+      var ids = page.getContent().stream().map(BrandProfile::getId).toList();
+      var latest = ids.isEmpty() ? Map.<UUID, BrandContext>of()
+          : contexts.findLatestForProfiles(ids).stream().collect(java.util.stream.Collectors.toMap(
+              ctx -> ctx.getBrandProfile().getId(), ctx -> ctx));
+      var views = embeddings.views(latest.values().stream().map(BrandContext::getId).toList());
+      return PageResponse.from(page.map(p -> {
+        var ctx = latest.get(p.getId());
+        if (ctx == null) throw notFound("Brand context not found");
+        return response(p, ctx, views.get(ctx.getId()));
+      }));
+    }
     if (pageable.getPageNumber() > 0)
       return new PageResponse<>(
           List.of(),
@@ -370,7 +381,7 @@ public class BrandService {
     if (!(actor.getRole() == Role.ADMIN
             && RolePermissions.forRole(actor.getRole())
                 .contains(Permission.VIEW_BRAND_SUPPORT_DATA))
-        && !(actor.getRole() == Role.BRAND && profile.getUser().getId().equals(actor.getId())))
+        && !(actor.getRole() == Role.BRAND && profile.isOwnedBy(actor.getId())))
       throw new ForbiddenException("You cannot access another user's brand profile");
   }
 
@@ -411,9 +422,14 @@ public class BrandService {
 
   private BrandResponse response(BrandProfile p, BrandContext c) {
     var view = embeddings.view(c.getId());
+    return response(p, c, view);
+  }
+
+  private BrandResponse response(BrandProfile p, BrandContext c,
+      com.influencermatch.backend.brand.embedding.BrandEmbeddingStore.View view) {
     return new BrandResponse(
         p.getId(),
-        p.getUser().getId(),
+        p.getUser() == null ? null : p.getUser().getId(),
         p.getBusinessName(),
         p.getIndustry(),
         p.getProductCategories(),

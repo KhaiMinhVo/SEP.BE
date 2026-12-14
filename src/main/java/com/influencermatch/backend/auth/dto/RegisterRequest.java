@@ -49,4 +49,6 @@ public class RegisterRequest {
   @NotBlank(message = "Full name is required.")
   @Size(max = 150, message = "Full name must not exceed 150 characters.")
   private String fullName;
+
+  private java.util.Map<String,String> contractProfile;
 }

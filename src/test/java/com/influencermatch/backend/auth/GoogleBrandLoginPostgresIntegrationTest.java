@@ -96,6 +96,7 @@ class GoogleBrandLoginPostgresIntegrationTest extends PostgresApiTestSupport {
         "fullName", "Brand Owner",
         "password", NEW_PASSWORD,
         "phoneNumber", "0912345678",
+        "contractProfile", com.influencermatch.backend.support.TestAuthHttp.brandContractProfile(),
         "policyAcceptance", TestAuthHttp.acceptance()));
   }
 
@@ -173,6 +174,24 @@ class GoogleBrandLoginPostgresIntegrationTest extends PostgresApiTestSupport {
             jdbc.queryForObject(
                 "select google_email from google_login_session where id=?", String.class, a.id))
         .isNull();
+  }
+
+  @Test
+  void googleRegistrationAllowsOmittedContractProfileAndRejectsPartialProfile() throws Exception {
+    Attempt a = start();
+    String email = email(), subject = UUID.randomUUID().toString(), raw = proof(a, email, subject);
+    login(a, raw, 200);
+    var partial = registrationBody(a);
+    partial.put("contractProfile", Map.of("client_name", "Brand"));
+    complete(a, partial, 400);
+
+    var omitted = registrationBody(a);
+    omitted.remove("contractProfile");
+    var done = complete(a, omitted, 200).getResponse();
+    var data = json.readTree(done.getContentAsString()).path("data");
+    assertThat(data.path("status").asText()).isEqualTo("AUTHENTICATED");
+    assertThat(data.path("user").path("onboardingStatus").asText()).isEqualTo("PENDING");
+    assertThat(users.findByEmail(email).orElseThrow().getContractProfile()).isNull();
   }
 
   @Test

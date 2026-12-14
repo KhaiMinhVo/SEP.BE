@@ -35,6 +35,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc(addFilters = false) // Bypass Spring Security filter chain for pure controller test
 class AdminUserControllerTest {
 
+    @MockBean
+    private com.influencermatch.backend.user.service.AccountDeletionService deletion;
+
     @org.springframework.boot.test.mock.mockito.MockBean
     private com.influencermatch.backend.security.permission.service.EffectivePermissionService effectivePermissions;
 

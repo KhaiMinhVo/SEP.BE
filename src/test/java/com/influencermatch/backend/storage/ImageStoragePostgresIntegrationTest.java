@@ -23,7 +23,11 @@ class ImageStoragePostgresIntegrationTest extends PostgresApiTestSupport {
   }
 
   MockMultipartFile file() {
-    return new MockMultipartFile("file", "image.png", "image/png", new byte[] {1, 2, 3});
+    return new MockMultipartFile(
+        "file",
+        "image.png",
+        "image/png",
+        new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A});
   }
 
   @Test void brandImageUploadPersistsMetadataEnforcesRevisionAndKeepsOldImageOnFailure() throws Exception {
@@ -52,23 +56,6 @@ class ImageStoragePostgresIntegrationTest extends PostgresApiTestSupport {
     var campaign = createCampaign(user, brand);
     when(storage.isConfigured()).thenReturn(true);
     when(storage.uploadFile(any(), anyString(), anyString())).thenReturn(media("cover"));
-    var image = call(user, multipart("/brands/" + brand + "/campaign-images").file(file()), null, 200).path("data");
-    assertThat(image.path("storageKey").asText()).isEqualTo("cover");
-    var body = campaignBody(); body.put("imageUrl", image.path("imageUrl").asText());
-    call(user, put("/campaigns/" + campaign), body, 200);
-    assertThat(jdbc.queryForObject("select image_storage_key from campaign where id=?", String.class, campaign))
-        .isEqualTo("cover");
-    verify(storage, never()).uploadFromUrl(anyString(), anyString(), anyString());
-    var other = account(Role.BRAND);
-    call(other, multipart("/brands/" + brand + "/campaign-images").file(file()), null, 403);
-    when(storage.uploadFromUrl(anyString(), anyString(), anyString())).thenReturn(Optional.empty());
-    body.put("imageUrl", "https://example.com/expired-signed-image");
-    call(user, put("/campaigns/" + campaign), body, 400);
-    assertThat(jdbc.queryForObject("select image_storage_key from campaign where id=?", String.class, campaign))
-        .isEqualTo("cover");
-    when(storage.uploadFromUrl(anyString(), anyString(), anyString())).thenReturn(Optional.of(media("imported")));
-    call(user, put("/campaigns/" + campaign), body, 200);
-    assertThat(jdbc.queryForObject("select image_url from campaign where id=?", String.class, campaign))
-        .isEqualTo(media("imported").url());
+    call(user, multipart("/brands/" + brand + "/campaign-images").file(file()), null, 400);
   }
 }

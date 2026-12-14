@@ -20,6 +20,14 @@ import org.springframework.web.bind.annotation.*;
 @Tag(name = "Quản lý ngành hàng")
 public class NicheManagementController {
   private final NicheService service;
+  private final com.influencermatch.backend.taxonomy.service.NicheKeywordSuggestionService suggestions;
+
+  @PostMapping("/suggest-keywords")
+  @Operation(summary = "AI gợi ý từ khóa từ tên và mô tả ngành hàng; không lưu danh mục")
+  public ApiResponse<java.util.Map<String, List<String>>> suggestKeywords(
+      @Valid @RequestBody com.influencermatch.backend.taxonomy.dto.KeywordSuggestionRequest request) {
+    return ApiResponse.ok(java.util.Map.of("keywords", suggestions.suggest(request)));
+  }
 
   @GetMapping
   public ApiResponse<List<Niche>> list() { return ApiResponse.ok(service.list()); }

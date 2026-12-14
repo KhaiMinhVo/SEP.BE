@@ -23,7 +23,14 @@ public final class CreatorRegistrationDtos {
       @NotBlank @Size(max = 200) String invitationToken,
       @NotBlank @Size(min = 8) String password,
       @NotBlank @Size(max = 150) String fullName,
-      @jakarta.validation.Valid @NotNull PolicyAcceptance policyAcceptance) {
+      @jakarta.validation.Valid @NotNull PolicyAcceptance policyAcceptance,
+      java.util.Map<String,String> contractProfile) {
+    public RegisterCreatorRequest(String invitationToken, String password, String fullName, PolicyAcceptance policyAcceptance) {
+      this(invitationToken,password,fullName,policyAcceptance,null);
+    }
+    @Override
+    public String toString() { return "RegisterCreatorRequest"; }
+
     @JsonAnySetter
     public void rejectUnknown(String name, Object value) {
       throw new ValidationException("Creator email and role are determined by the invitation");

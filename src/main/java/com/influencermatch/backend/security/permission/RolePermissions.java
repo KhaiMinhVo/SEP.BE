@@ -73,6 +73,7 @@ public final class RolePermissions {
           EnumSet.of(
               Permission.VIEW_USER,
               Permission.CHANGE_USER_STATUS,
+              Permission.DELETE_USER,
               Permission.ASSIGN_USER_ROLE,
               Permission.MANAGE_PROVIDER_CONFIG,
               Permission.MANAGE_PLAN,

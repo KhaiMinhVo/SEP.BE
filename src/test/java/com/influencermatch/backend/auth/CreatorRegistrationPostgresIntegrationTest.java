@@ -72,6 +72,7 @@ class CreatorRegistrationPostgresIntegrationTest extends PostgresApiTestSupport 
         "Password123!",
         "fullName",
         "  Creator  ",
+        "contractProfile", com.influencermatch.backend.support.TestAuthHttp.creatorContractProfile(),
         "policyAcceptance",
         com.influencermatch.backend.support.TestAuthHttp.acceptance());
   }
@@ -278,6 +279,7 @@ class CreatorRegistrationPostgresIntegrationTest extends PostgresApiTestSupport 
             "Brand",
             "phoneNumber",
             "0912345678",
+            "contractProfile", com.influencermatch.backend.support.TestAuthHttp.brandContractProfile(),
             "policyAcceptance",
             com.influencermatch.backend.support.TestAuthHttp.acceptance()),
         201);
@@ -363,6 +365,7 @@ class CreatorRegistrationPostgresIntegrationTest extends PostgresApiTestSupport 
         null,
         post("/auth/register"),
         Map.of(
+            "contractProfile", com.influencermatch.backend.support.TestAuthHttp.brandContractProfile(),
             "email",
             email,
             "password",

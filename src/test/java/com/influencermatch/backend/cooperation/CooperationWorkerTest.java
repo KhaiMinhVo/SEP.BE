@@ -10,6 +10,42 @@ import org.junit.jupiter.api.Test;
 
 class CooperationWorkerTest {
   @Test
+  void successfulDeliveryUsesCurrentLinkBeforeMarkingWorkSent() {
+    var delivery = mock(CooperationDelivery.class);
+    var cipher = mock(ClaimEmailCipher.class);
+    var sender = mock(VerificationEmailSender.class);
+    var id = UUID.randomUUID();
+    var work = new CooperationDelivery.Work(id, UUID.randomUUID(), "encrypted");
+    when(delivery.prepare(id)).thenReturn(work);
+    when(cipher.decrypt("encrypted")).thenReturn(new ClaimEmailCipher.Payload(
+        "booking@example.test", "https://old.example/cooperation-invitations?token=private"));
+    when(delivery.currentInvitationLink("https://old.example/cooperation-invitations?token=private"))
+        .thenReturn("https://current.example/cooperation-invitations?token=private");
+    new CooperationWorker(delivery, cipher, sender).process(id);
+    var order = inOrder(delivery, cipher, sender);
+    order.verify(delivery).prepare(id);
+    order.verify(cipher).decrypt("encrypted");
+    order.verify(delivery).currentInvitationLink("https://old.example/cooperation-invitations?token=private");
+    order.verify(sender).sendCooperationInvitation("booking@example.test",
+        "https://current.example/cooperation-invitations?token=private");
+    order.verify(delivery).finish(work, true);
+    verifyNoMoreInteractions(sender);
+  }
+
+  @Test
+  void corruptEncryptedPayloadMarksWorkFailedWithoutCallingSmtp() {
+    var delivery = mock(CooperationDelivery.class);
+    var cipher = mock(ClaimEmailCipher.class);
+    var sender = mock(VerificationEmailSender.class);
+    var id = UUID.randomUUID();
+    var work = new CooperationDelivery.Work(id, UUID.randomUUID(), "corrupt");
+    when(delivery.prepare(id)).thenReturn(work);
+    when(cipher.decrypt("corrupt")).thenThrow(new IllegalArgumentException("Invalid ciphertext"));
+    new CooperationWorker(delivery, cipher, sender).process(id);
+    verify(delivery).finish(work, false);
+    verifyNoInteractions(sender);
+  }
+  @Test
   void smtpTimeoutFinishesAsFailureWithoutPropagatingProviderDetails() {
     var delivery = mock(CooperationDelivery.class);
     var cipher = mock(ClaimEmailCipher.class);

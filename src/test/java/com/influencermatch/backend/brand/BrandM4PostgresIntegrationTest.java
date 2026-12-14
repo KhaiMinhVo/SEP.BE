@@ -19,6 +19,7 @@ import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+@org.springframework.test.context.TestPropertySource(properties = "spring.task.scheduling.enabled=false")
 class BrandM4PostgresIntegrationTest extends PostgresApiTestSupport {
   @MockBean com.influencermatch.backend.creator.client.AiServiceClient ai;
   @MockBean Clock clock;
@@ -42,9 +43,10 @@ class BrandM4PostgresIntegrationTest extends PostgresApiTestSupport {
 
   @BeforeEach
   void init() throws Exception {
-    now = Instant.now().plusSeconds(60);
-    when(clock.instant()).thenAnswer(i -> now);
-    when(clock.getZone()).thenReturn(ZoneOffset.UTC);
+    now = Instant.now().plusSeconds(60).truncatedTo(java.time.temporal.ChronoUnit.MICROS);
+    reset(clock);
+    doAnswer(i -> now).when(clock).instant();
+    doReturn(ZoneOffset.UTC).when(clock).getZone();
     owner = account(Role.BRAND);
     var r =
         request(
@@ -282,7 +284,7 @@ class BrandM4PostgresIntegrationTest extends PostgresApiTestSupport {
                 200)
             .data;
     UUID run = UUID.fromString(first.path("recommendationRunId").asText());
-    assertThat(jdbc.queryForObject("select scoring_policy_version from recommendation_run where id=?",String.class,run)).isEqualTo("develop-topsis");
+    assertThat(jdbc.queryForObject("select scoring_policy_version from recommendation_run where id=?",String.class,run)).isEqualTo("sp01-evidence-v2");
     String snapshot =
         jdbc.queryForObject(
             "select scoring_snapshot::text from recommendation_run where id=?", String.class, run);

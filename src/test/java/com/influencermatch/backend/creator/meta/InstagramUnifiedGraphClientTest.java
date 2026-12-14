@@ -81,6 +81,7 @@ class InstagramUnifiedGraphClientTest {
     assertThat(proof.assets().getFirst().username()).isEqualTo("creator_one");
     assertThat(proof.scopes()).containsExactly("instagram_basic");
     assertThat(proof.tokenExpiresAt()).isEqualTo(NOW.plusSeconds(600));
+    assertThat(proof.credentialExpiresAt()).isNull();
     assertThat(proof.toString()).doesNotContain(TOKEN, SECRET);
     server.verify();
   }

@@ -153,6 +153,33 @@ docker compose logs --tail 200 postgres
 docker compose logs --tail 200 api
 ```
 
+## Admin account deletion (API only)
+
+Use `GET /api/v1/admin/users?q=<email>` to find the exact account ID, then call
+`DELETE /api/v1/admin/users/{id}` with an administrator Bearer token:
+
+```json
+{
+  "email": "account@example.com",
+  "reason": "Release email for a new registration"
+}
+```
+
+This requires `DELETE_USER`, confirms the target email, and returns HTTP 200 with
+the standard empty API response. It permanently deletes the User, login sessions,
+refresh tokens, OTPs, external login identities and private account notifications.
+The email and Google identity can then be registered again with a new User ID.
+The new account does not inherit the old profile, campaigns or history.
+
+Business history (including payments, agreements and immutable evidence) is retained
+with nullable account references. Creator channels remain in the catalog but ownership
+and stored credentials are revoked. This endpoint does not purge all personal data from
+historical snapshots or contract documents. No account-deletion UI is provided.
+
+Deletion and audit logging run in one transaction. A failed deletion rolls back all
+cleanup. Self-deletion and removal of the last active administrator are rejected.
+Apply Flyway migration V73 with the backend release before using this endpoint.
+
 ## Auth endpoints
 
 - `POST /api/v1/auth/register`
@@ -1147,3 +1174,15 @@ the list and visibility endpoints to render warnings and action buttons.
 
 The managed niche catalogue migration is V35__managed_niche_catalog.sql. Develop owns V33 (collaboration confirmation source) and V34 (creator fee/discovery keywords); their SQL is unchanged. Fresh databases apply each version once. If a database has already applied this branch's former V33__managed_niche_catalog.sql, reconcile its Flyway history with the deployment owner before upgrading; this source rename does not rewrite any existing database history.
 V36 adds the three nullable follower-growth columns already mapped by PublicCreatorMetric. Historical growth remains NULL; existing metric values are preserved.
+
+
+### Data Manager batch crawl jobs
+
+`POST /api/v1/data/crawler/batch-crawl` now queues work through the crawler's
+`/batch-crawl/jobs` endpoint and returns HTTP 202 with `task_id` and `status_url`.
+Clients must poll `GET /api/v1/data/crawler/batch-crawl/jobs/{taskId}` until the
+crawler reports a terminal state; acceptance does not mean data was collected or
+saved. The status response preserves the crawler result, including per-channel
+`database_synced`, `sync_error`, and discovery shortfall. A crawler transport
+failure returns HTTP 503. Keyword discovery also returns 503 on unavailable or
+rejected requests and does not update `lastCrawledAt` on enqueue acknowledgement.

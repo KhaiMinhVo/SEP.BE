@@ -73,6 +73,24 @@ public class CampaignEmbeddingStore {
     return rows.isEmpty() ? new View("PENDING", model, version, null) : rows.getFirst();
   }
 
+  /** Load status metadata for a page without loading the embedding vectors. */
+  public Map<UUID, View> views(Collection<UUID> contexts) {
+    if (contexts.isEmpty()) return Map.of();
+    var result = new HashMap<UUID, View>();
+    contexts.forEach(id -> result.put(id, new View("PENDING", model, version, null)));
+    var args = new ArrayList<Object>(contexts);
+    args.add(model);
+    args.add(version);
+    jdbc.query("select context_id,status,ready_at from campaign_embedding_job where context_id in ("
+        + String.join(",", Collections.nCopies(contexts.size(), "?"))
+        + ") and model_id=? and model_version=?",
+        (org.springframework.jdbc.core.RowCallbackHandler) rs -> result.put(
+            rs.getObject(1, UUID.class), new View(rs.getString(2), model, version,
+                rs.getTimestamp(3) == null ? null : rs.getTimestamp(3).toInstant())),
+        args.toArray());
+    return result;
+  }
+
   @Transactional
   public void ensureCurrentJobs() {
     jdbc.update(

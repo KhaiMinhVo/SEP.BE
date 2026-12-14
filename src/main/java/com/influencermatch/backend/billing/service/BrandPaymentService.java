@@ -32,7 +32,7 @@ public class BrandPaymentService {
   public BrandPaymentResponse status(String reference) {
     Permissions.require(Permission.MANAGE_OWN_SUBSCRIPTION);
     var payment = payments.findByTransactionCode(reference)
-        .filter(p -> p.getBrandProfile().getUser().getId().equals(Permissions.actor().getId()))
+        .filter(p -> p.getBrandProfile().isOwnedBy(Permissions.actor().getId()))
         .orElseThrow(() -> new ResourceNotFoundException("Payment not found"));
     if (payment.getStatus() == com.influencermatch.backend.billing.enums.PaymentStatus.PENDING
         && "PAYOS".equals(payment.getPaymentGateway())) {

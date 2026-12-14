@@ -12,7 +12,9 @@ import com.influencermatch.backend.creator.enums.*;
 import com.influencermatch.backend.creator.model.*;
 import com.influencermatch.backend.creator.repository.*;
 import com.influencermatch.backend.creator.service.CreatorClaimService;
+import com.influencermatch.backend.creator.service.ClaimEvidenceImages;
 import com.influencermatch.backend.exception.*;
+import com.influencermatch.backend.exception.ValidationException;
 import com.influencermatch.backend.user.enums.*;
 import com.influencermatch.backend.user.model.User;
 import com.influencermatch.backend.user.repository.UserRepository;
@@ -35,6 +37,7 @@ class CreatorClaimServiceTest {
   @Mock UserRepository users;
   @Mock AuditService audit;
   @Mock EntityManager em;
+  @Mock ClaimEvidenceImages evidenceImages;
   CreatorClaimService service;
   ValidatorFactory factory;
   User owner;
@@ -42,7 +45,8 @@ class CreatorClaimServiceTest {
 
   @BeforeEach void setup() {
     factory = Validation.buildDefaultValidatorFactory();
-    service = com.influencermatch.backend.support.CreatorServiceFixtures.wire(new CreatorClaimService(creators, masters, claims, identities, users, audit, em, factory.getValidator(), Optional.empty()));
+    service = com.influencermatch.backend.support.CreatorServiceFixtures.wire(new CreatorClaimService(
+        creators, masters, claims, identities, users, audit, em, factory.getValidator(), evidenceImages, Optional.empty()));
     owner = User.builder().id(UUID.randomUUID()).role(Role.CREATOR).status(UserStatus.ACTIVE).build();
     creator = Creator.builder().id(UUID.randomUUID()).build();
     lenient().when(masters.save(any())).thenAnswer(i->{CreatorMaster m=i.getArgument(0);m.setId(UUID.randomUUID());return m;});
@@ -58,6 +62,98 @@ class CreatorClaimServiceTest {
   }
   void locked() { when(creators.findLockedById(creator.getId())).thenReturn(Optional.of(creator)); }
   ClaimRequest request() { return new ClaimRequest(List.of("https://example.test/proof"), "My channel", null); }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(ints = {0, 6})
+  void claimCreatorProfile_UTCID06_07_rejectsEvidenceCountOutsideOneToFive(int count) {
+    var links = java.util.stream.IntStream.range(0, count)
+        .mapToObj(i -> "https://example.test/proof/" + i).toList();
+    assertThatThrownBy(() -> service.claim(creator.getId(), new ClaimRequest(links, "My channel", null)))
+        .isInstanceOf(count == 0 ? ValidationException.class : ConstraintViolationException.class);
+    verifyNoInteractions(creators, masters, claims, audit, evidenceImages);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"master", "authorized"})
+  void reviewManualOwnershipClaim_UTCID07_08_alreadyOwnedChannelCannotBeApproved(String ownership) {
+    login(com.influencermatch.backend.support.TestActors.user(Role.DATA_MANAGER));
+    locked();
+    if (ownership.equals("master")) creator.setMaster(CreatorMaster.builder().id(UUID.randomUUID()).build());
+    else creator.setSourceType(CreatorSourceType.AUTHORIZED);
+    var claim = CreatorClaim.builder().id(UUID.randomUUID()).creator(creator).claimant(owner)
+        .status(CreatorClaimStatus.PENDING).build();
+    when(claims.findById(claim.getId())).thenReturn(Optional.of(claim));
+    assertThatThrownBy(() -> service.review(claim.getId(), new ReviewRequest(
+        Decision.APPROVED, "Verified", ReviewEvidenceType.SCREEN_SHARE, "Channel matched")))
+        .isInstanceOfSatisfying(BusinessException.class,
+            e -> assertThat(e.code()).isEqualTo(ErrorCode.CREATOR_ALREADY_LINKED));
+    assertThat(creator.getAuthorizedAt()).isNull();
+    verifyNoInteractions(masters);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"UTCID10_13", "UTCID11", "UTCID12"})
+  void reviewManualOwnershipClaim_approvalPersistsOwnershipAndPreservesOtherDecisions(String caseId) {
+    var reviewer = com.influencermatch.backend.support.TestActors.user(Role.DATA_MANAGER);
+    login(reviewer);
+    verified(); locked();
+    var claim = CreatorClaim.builder().id(UUID.randomUUID()).creator(creator).claimant(owner)
+        .status(CreatorClaimStatus.PENDING).build();
+    when(claims.findById(claim.getId())).thenReturn(Optional.of(claim));
+    var previous = CreatorClaim.builder().id(UUID.randomUUID()).creator(creator).claimant(owner)
+        .status(CreatorClaimStatus.REJECTED).reason("Earlier rejection").build();
+    when(masters.findByUserId(owner.getId())).thenReturn(Optional.of(CreatorMaster.builder()
+        .id(UUID.randomUUID()).user(owner).status("ACTIVE").build()));
+    when(claims.findByCreatorIdAndStatus(creator.getId(), CreatorClaimStatus.PENDING))
+        .thenReturn(caseId.equals("UTCID12") ? List.of(previous) : List.of());
+    CreatorInvitation invitation = CreatorInvitation.builder().id(UUID.randomUUID())
+        .targetCreator(creator).status("PENDING").build();
+    if (caseId.equals("UTCID11")) {
+      var guard = (com.influencermatch.backend.creator.service.ManualClaimGuard)
+          org.springframework.test.util.ReflectionTestUtils.getField(service, "guard");
+      when(guard.invitations(creator, owner, claim)).thenReturn(List.of(invitation));
+    }
+    var result = service.review(claim.getId(), new ReviewRequest(
+        Decision.APPROVED, "Verified control", ReviewEvidenceType.ACCOUNT_SETTINGS, "Channel matched"));
+    assertThat(result.status()).as(caseId).isEqualTo(CreatorClaimStatus.APPROVED);
+    assertThat(creator.getMaster()).isNotNull();
+    assertThat(creator.getMaster().getUser()).isSameAs(owner);
+    assertThat(creator.getMaster().getStatus()).isEqualTo("ACTIVE");
+    assertThat(creator.getSourceType()).isEqualTo(CreatorSourceType.AUTHORIZED);
+    assertThat(creator.getAuthorizedAt()).isNotNull();
+    assertThat(claim.getReviewer()).isSameAs(reviewer);
+    assertThat(claim.getReviewedAt()).isNotNull();
+    if (caseId.equals("UTCID11")) assertThat(invitation.getStatus()).isEqualTo("ACCEPTED");
+    assertThat(previous.getStatus()).isEqualTo(CreatorClaimStatus.REJECTED);
+    assertThat(previous.getReason()).isEqualTo("Earlier rejection");
+    verify(audit).record(eq("REVIEW_CREATOR_CLAIM"), eq("CreatorClaim"), eq(claim.getId()),
+        eq(Map.of("status", "PENDING")),
+        argThat(data -> data instanceof Map<?, ?> values && "APPROVED".equals(values.get("status"))
+            && creator.getMaster().getId().equals(values.get("masterId"))), eq("Verified control"));
+    verify(claims).flush();
+  }
+
+  @Test void reviewManualOwnershipClaim_UTCID14_expiredLinkedInvitationDoesNotAuthorize() {
+    login(com.influencermatch.backend.support.TestActors.user(Role.DATA_MANAGER));
+    locked();
+    var invitation = CreatorInvitation.builder().id(UUID.randomUUID()).targetCreator(creator)
+        .status("PENDING").expiresAt(java.time.LocalDateTime.of(2026, 1, 1, 0, 0)).build();
+    var claim = CreatorClaim.builder().id(UUID.randomUUID()).creator(creator).claimant(owner)
+        .invitation(invitation).status(CreatorClaimStatus.PENDING).build();
+    when(claims.findById(claim.getId())).thenReturn(Optional.of(claim));
+    var guard = (com.influencermatch.backend.creator.service.ManualClaimGuard)
+        org.springframework.test.util.ReflectionTestUtils.getField(service, "guard");
+    when(guard.invitations(creator, owner, claim))
+        .thenThrow(new ConflictException(ErrorCode.INVITATION_EXPIRED, "Invitation expired"));
+    assertThatThrownBy(() -> service.review(claim.getId(), new ReviewRequest(
+        Decision.APPROVED, "Verified", ReviewEvidenceType.SCREEN_SHARE, "Matched")))
+        .isInstanceOfSatisfying(ConflictException.class,
+            e -> assertThat(e.code()).isEqualTo(ErrorCode.INVITATION_EXPIRED));
+    assertThat(creator.getMaster()).isNull();
+    assertThat(creator.getAuthorizedAt()).isNull();
+    assertThat(claim.getStatus()).isEqualTo(CreatorClaimStatus.PENDING);
+    verifyNoInteractions(masters, audit);
+  }
 
   @Test
   @DisplayName("claimCreatorProfile UTCID01 [N]: Valid claim remains pending and records audit")
@@ -198,6 +294,75 @@ class CreatorClaimServiceTest {
             ConflictException.class,
             ex -> assertThat(ex.code()).isEqualTo(ErrorCode.CREATOR_CLAIM_CONFLICT));
     verify(claims, never()).saveAndFlush(any());
+  }
+
+  @Test void approvalWithoutValidEvidenceFailsBeforeReadingClaim() {
+    login(com.influencermatch.backend.support.TestActors.user(Role.DATA_MANAGER));
+    assertThatThrownBy(() -> service.review(UUID.randomUUID(), new ReviewRequest(
+        Decision.APPROVED, "Approved", ReviewEvidenceType.NO_VALID_EVIDENCE, "No evidence")))
+        .isInstanceOf(com.influencermatch.backend.exception.ValidationException.class).hasMessageContaining("valid evidence");
+    verifyNoInteractions(claims, creators, audit);
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.EnumSource(value = CreatorClaimStatus.class, names = {"APPROVED", "REJECTED", "REVOKED"})
+  void reviewProcessedClaimPreservesDecisionAndOwnership(CreatorClaimStatus status) {
+    login(com.influencermatch.backend.support.TestActors.user(Role.DATA_MANAGER));
+    locked();
+    var claim = CreatorClaim.builder().id(UUID.randomUUID()).creator(creator).claimant(owner).status(status).build();
+    when(claims.findById(claim.getId())).thenReturn(Optional.of(claim));
+    assertThatThrownBy(() -> service.review(claim.getId(), new ReviewRequest(
+        Decision.REJECTED, "Reviewed", ReviewEvidenceType.NO_VALID_EVIDENCE, "No valid proof")))
+        .isInstanceOfSatisfying(ConflictException.class,
+            e -> assertThat(e.code()).isEqualTo(ErrorCode.CREATOR_CLAIM_CONFLICT));
+    assertThat(claim.getStatus()).isEqualTo(status);
+    assertThat(creator.getMaster()).isNull();
+    verifyNoInteractions(audit);
+    verify(claims, never()).save(any());
+  }
+
+  @Test void approvalWithInactiveMasterDoesNotAuthorizeOrAudit() {
+    login(com.influencermatch.backend.support.TestActors.user(Role.DATA_MANAGER));
+    verified(); locked();
+    var claim = CreatorClaim.builder().id(UUID.randomUUID()).creator(creator).claimant(owner)
+        .status(CreatorClaimStatus.PENDING).build();
+    when(claims.findById(claim.getId())).thenReturn(Optional.of(claim));
+    when(masters.findByUserId(owner.getId())).thenReturn(Optional.of(
+        CreatorMaster.builder().id(UUID.randomUUID()).user(owner).status("INACTIVE").build()));
+    assertThatThrownBy(() -> service.review(claim.getId(), new ReviewRequest(
+        Decision.APPROVED, "Verified", ReviewEvidenceType.SCREEN_SHARE, "Channel matched")))
+        .isInstanceOf(ForbiddenException.class).hasMessageContaining("Master is not active");
+    assertThat(claim.getStatus()).isEqualTo(CreatorClaimStatus.PENDING);
+    assertThat(creator.getMaster()).isNull();
+    assertThat(creator.getAuthorizedAt()).isNull();
+    verifyNoInteractions(audit);
+  }
+
+  @Test void rejectionStoresReviewerEvidenceReasonAndDecisionTime() {
+    var reviewer = com.influencermatch.backend.support.TestActors.user(Role.DATA_MANAGER);
+    login(reviewer); locked();
+    var claim = CreatorClaim.builder().id(UUID.randomUUID()).creator(creator).claimant(owner)
+        .status(CreatorClaimStatus.PENDING).build();
+    when(claims.findById(claim.getId())).thenReturn(Optional.of(claim));
+    var response = service.review(claim.getId(), new ReviewRequest(
+        Decision.REJECTED, "Insufficient proof", ReviewEvidenceType.NO_VALID_EVIDENCE, "Channel ID differs"));
+    assertThat(response.status()).isEqualTo(CreatorClaimStatus.REJECTED);
+    assertThat(claim.getReviewer()).isSameAs(reviewer);
+    assertThat(claim.getReviewedAt()).isNotNull();
+    assertThat(claim.getReason()).isEqualTo("Insufficient proof");
+    assertThat(claim.getReviewEvidenceType()).isEqualTo(ReviewEvidenceType.NO_VALID_EVIDENCE);
+    assertThat(claim.getReviewVerificationNote()).isEqualTo("Channel ID differs");
+    verify(audit).record(eq("REVIEW_CREATOR_CLAIM"), eq("CreatorClaim"), eq(claim.getId()),
+        any(), any(), eq("Insufficient proof"));
+    verifyNoInteractions(masters);
+  }
+
+  @Test void brandCannotReviewManualClaim() {
+    login(com.influencermatch.backend.support.TestActors.user(Role.BRAND));
+    assertThatThrownBy(() -> service.review(UUID.randomUUID(), new ReviewRequest(
+        Decision.REJECTED, "Rejected", ReviewEvidenceType.NO_VALID_EVIDENCE, "No evidence")))
+        .isInstanceOf(ForbiddenException.class);
+    verifyNoInteractions(claims, creators, audit);
   }
 
 }

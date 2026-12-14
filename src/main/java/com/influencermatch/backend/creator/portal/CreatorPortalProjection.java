@@ -53,6 +53,7 @@ public class CreatorPortalProjection {
     return Comparator.comparing(Evidence::at)
         .thenComparing(e -> !"ACTIVE".equals(e.status()))
         .thenComparing(Evidence::source)
+        .thenComparing(e -> "TIKTOK_OAUTH_PRODUCTION".equals(e.method()))
         .thenComparing(e -> Objects.toString(e.method(), ""));
   }
 
@@ -104,7 +105,8 @@ public class CreatorPortalProjection {
             && Set.of("FACEBOOK", "INSTAGRAM").contains(c.get("platform")))
         || ("INSTAGRAM_OAUTH".equals(e.method) && "INSTAGRAM".equals(c.get("platform")))
         || ("INSTAGRAM_UNIFIED_OAUTH".equals(e.method) && "INSTAGRAM".equals(c.get("platform")))
-        || ("TIKTOK_OAUTH_SANDBOX".equals(e.method) && "TIKTOK".equals(c.get("platform")));
+        || (("TIKTOK_OAUTH_SANDBOX".equals(e.method) || "TIKTOK_OAUTH_PRODUCTION".equals(e.method))
+            && "TIKTOK".equals(c.get("platform")));
   }
 
   @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)

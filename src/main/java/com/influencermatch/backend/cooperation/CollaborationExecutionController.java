@@ -56,6 +56,28 @@ public class CollaborationExecutionController {
         .body(ApiResponse.ok(execution.videoPlayback(id, deliverableId, submissionId)));
   }
 
+  @GetMapping("/deliverables/{deliverableId}/submissions/{submissionId}/comments")
+  @PreAuthorize("(hasRole('BRAND') and hasAuthority('MANAGE_OWN_COLLABORATION')) or (hasRole('CREATOR') and hasAuthority('RESPOND_OWN_COOPERATION'))")
+  @Operation(summary = "List timestamp-based feedback comments on a draft submission")
+  public ResponseEntity<ApiResponse<java.util.List<ExecutionDtos.SubmissionComment>>> submissionComments(
+      @PathVariable UUID id, @PathVariable UUID deliverableId, @PathVariable UUID submissionId) {
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+        .body(ApiResponse.ok(execution.submissionComments(id, deliverableId, submissionId)));
+  }
+
+  @PostMapping("/deliverables/{deliverableId}/submissions/{submissionId}/comments")
+  @PreAuthorize("(hasRole('BRAND') and hasAuthority('MANAGE_OWN_COLLABORATION')) or (hasRole('CREATOR') and hasAuthority('RESPOND_OWN_COOPERATION'))")
+  @Operation(summary = "Add a timestamp-based feedback comment on a draft submission")
+  public ResponseEntity<ApiResponse<ExecutionDtos.SubmissionComment>> addSubmissionComment(
+      @PathVariable UUID id,
+      @PathVariable UUID deliverableId,
+      @PathVariable UUID submissionId,
+      @Valid @RequestBody ExecutionDtos.CreateSubmissionComment body,
+      @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+        .body(ApiResponse.ok(execution.addSubmissionComment(id, deliverableId, submissionId, body, key)));
+  }
+
   @GetMapping("/deliverables")
   @PreAuthorize("(hasRole('BRAND') and hasAuthority('MANAGE_OWN_COLLABORATION')) or (hasRole('CREATOR') and hasAuthority('RESPOND_OWN_COOPERATION'))")
   public ApiResponse<JsonNode> read(@PathVariable UUID id) {

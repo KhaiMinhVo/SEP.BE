@@ -71,7 +71,7 @@ public class CreatorController {
     @Transactional(readOnly = true)
     @Operation(summary = "List all creators", description = "Get a list of all ingested creators in the system.")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> getAllCreators() {
-        List<PublicCreatorMetric> metrics = metricRepository.findAll();
+        List<PublicCreatorMetric> metrics = metricRepository.findVisibleForListing();
         
         List<Map<String, Object>> result = metrics.stream()
             .filter(m -> m.getCreator() != null && !m.getCreator().isDiscoveryHidden()).map(m -> {
@@ -86,6 +86,9 @@ public class CreatorController {
             map.put("category", m.getCategory());
             map.put("engagementRate", m.getEngagementRate());
             map.put("contentSummary", m.getContentSummary());
+            map.put("freshnessStatus", m.getFreshnessStatus());
+            map.put("collectedAt", m.getCollectedAt());
+            map.put("observedAt", m.getObservedAt());
             
             if (m.getCreator() != null) {
                 map.put("creatorId", m.getCreator().getId());

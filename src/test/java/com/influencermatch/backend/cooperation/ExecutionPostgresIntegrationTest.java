@@ -280,7 +280,7 @@ class ExecutionPostgresIntegrationTest extends ExecutionScenarioSupport {
         .isEqualTo(1000);
     jdbc.update("update cooperation_idempotency set response=?::jsonb where actor_id=? and key=?",
         full.toString(), owner.getId(), "private-kpi");
-    assertThat(request(owner, root + "/outcome", kpi, 200, "private-kpi")).isEqualTo(response);
+    request(owner, root + "/outcome", kpi, 409, "private-kpi");
     accept();
     request(brand, root + "/review", review(), 200);
     var creator = call(owner, get(root + "/deliverables"), null, 200).path("data");

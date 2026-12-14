@@ -4,6 +4,7 @@ import com.influencermatch.backend.creator.client.provider.GoogleYouTubeTestingP
 import com.influencermatch.backend.creator.client.provider.OAuthSandboxProperties;
 import com.influencermatch.backend.creator.client.provider.SimulatedFallbackProofProvider;
 import com.influencermatch.backend.creator.client.provider.TikTokSandboxProofProvider;
+import com.influencermatch.backend.creator.tiktok.TikTokOAuthSettings;
 import com.influencermatch.backend.exception.BusinessException;
 import com.influencermatch.backend.exception.ErrorCode;
 import java.time.LocalDateTime;
@@ -25,6 +26,7 @@ public class OAuthProofClient {
 
   private final Environment environment;
   private final boolean mockEnabled;
+  private final boolean tiktokProduction;
   private final OAuthSandboxProperties properties;
   private final TikTokSandboxProofProvider tikTokProvider;
   private final GoogleYouTubeTestingProofProvider googleProvider;
@@ -37,7 +39,9 @@ public class OAuthProofClient {
       OAuthSandboxProperties properties,
       TikTokSandboxProofProvider tikTokProvider,
       GoogleYouTubeTestingProofProvider googleProvider,
-      SimulatedFallbackProofProvider fallbackProvider) {
+      SimulatedFallbackProofProvider fallbackProvider,
+      TikTokOAuthSettings tiktokSettings) {
+    this.tiktokProduction = !tiktokSettings.sandbox();
     this.environment = environment;
     this.mockEnabled = mockEnabled;
     this.properties = properties != null ? properties : new OAuthSandboxProperties();
@@ -45,6 +49,17 @@ public class OAuthProofClient {
     this.googleProvider = googleProvider;
     this.fallbackProvider =
         fallbackProvider != null ? fallbackProvider : new SimulatedFallbackProofProvider();
+  }
+
+  public OAuthProofClient(
+      Environment environment,
+      boolean mockEnabled,
+      OAuthSandboxProperties properties,
+      TikTokSandboxProofProvider tikTokProvider,
+      GoogleYouTubeTestingProofProvider googleProvider,
+      SimulatedFallbackProofProvider fallbackProvider) {
+    this(environment, mockEnabled, properties, tikTokProvider, googleProvider, fallbackProvider,
+        new TikTokOAuthSettings(TikTokOAuthSettings.Mode.SANDBOX, null));
   }
 
   /** Backwards-compatible constructor for existing tests and non-injected environments. */
@@ -138,7 +153,7 @@ public class OAuthProofClient {
   }
 
   private void requireLegacyTikTok(String platform) {
-    if ("TIKTOK".equalsIgnoreCase(platform) && isOfficialSandboxMode()) {
+    if ("TIKTOK".equalsIgnoreCase(platform) && (tiktokProduction || isOfficialSandboxMode())) {
       throw new BusinessException(ErrorCode.SOCIAL_PROOF_UNAVAILABLE,
           "Use TikTok proof-only session endpoints; legacy ownership verification is disabled");
     }

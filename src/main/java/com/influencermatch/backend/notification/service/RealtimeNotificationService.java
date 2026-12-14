@@ -2,15 +2,22 @@ package com.influencermatch.backend.notification.service;
 
 import com.influencermatch.backend.notification.dto.NotificationDto;
 import java.io.IOException;
+import java.util.Collection;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 /**
@@ -72,6 +79,65 @@ public class RealtimeNotificationService {
         log.warn("Failed to push SSE notification to user {}: {}", userId, e.getMessage());
         removeEmitter(userId, emitter);
       }
+    }
+  }
+
+  /**
+   * Push a lightweight post-commit ENTITY_SYNC SSE frame so active Brand/Creator collaboration
+   * screens refresh immediately without creating persisted notification spam.
+   */
+  public void sendEntitySyncAfterCommit(
+      Supplier<Collection<UUID>> userIdsSupplier, String entityType, UUID entityId) {
+    if (userIdsSupplier == null) return;
+
+    Runnable dispatch =
+        () -> {
+          if (userEmitters.isEmpty()) return;
+          Collection<UUID> userIds;
+          try {
+            userIds = userIdsSupplier.get();
+          } catch (Exception e) {
+            log.debug("Skipping ENTITY_SYNC recipient lookup: {}", e.getMessage());
+            return;
+          }
+          if (userIds == null || userIds.isEmpty()) return;
+          Set<UUID> targets = new LinkedHashSet<>();
+          for (UUID uid : userIds) {
+            if (Objects.nonNull(uid)) targets.add(uid);
+          }
+          if (targets.isEmpty()) return;
+
+          Map<String, Object> payload =
+              Map.of(
+                  "entityType", entityType != null ? entityType : "COLLABORATION",
+                  "entityId", entityId != null ? entityId.toString() : "");
+          for (UUID userId : targets) {
+            List<SseEmitter> emitters = userEmitters.get(userId);
+            if (emitters == null || emitters.isEmpty()) continue;
+            for (SseEmitter emitter : emitters) {
+              try {
+                emitter.send(
+                    SseEmitter.event()
+                        .name("ENTITY_SYNC")
+                        .data(payload, MediaType.APPLICATION_JSON));
+              } catch (IOException e) {
+                log.debug("Removing closed emitter during ENTITY_SYNC for user {}", userId);
+                removeEmitter(userId, emitter);
+              }
+            }
+          }
+        };
+
+    if (TransactionSynchronizationManager.isSynchronizationActive()) {
+      TransactionSynchronizationManager.registerSynchronization(
+          new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+              dispatch.run();
+            }
+          });
+    } else {
+      dispatch.run();
     }
   }
 

@@ -25,6 +25,8 @@ public class CollaborationExecution {
   final CollaborationVideo videos;
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   com.influencermatch.backend.notification.service.NotificationService notificationService;
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  com.influencermatch.backend.notification.service.RealtimeNotificationService realtimeNotificationService;
 
   UUID actor() {
     return Permissions.actor().getId();
@@ -111,6 +113,33 @@ public class CollaborationExecution {
     changed(id, action, Map.of());
   }
 
+  void dispatchCollaborationSync(UUID id) {
+    if (realtimeNotificationService == null || id == null) return;
+    realtimeNotificationService.sendEntitySyncAfterCommit(
+        () ->
+            s.db.queryForList(
+                "select b.user_id from collaboration c"
+                    + " join campaign ca on ca.id=c.campaign_id"
+                    + " join brand_profile b on b.id=ca.brand_profile_id"
+                    + " where c.id=? and b.user_id is not null"
+                    + " union"
+                    + " select m.user_id from collaboration_channel cc"
+                    + " join creator cr on cr.id=cc.creator_id"
+                    + " join creator_master m on m.id=cr.master_id"
+                    + " where cc.collaboration_id=? and m.user_id is not null"
+                    + " union"
+                    + " select m.user_id from collaboration c"
+                    + " join creator cr on cr.id=c.creator_id"
+                    + " join creator_master m on m.id=cr.master_id"
+                    + " where c.id=? and m.user_id is not null",
+                UUID.class,
+                id,
+                id,
+                id),
+        "COLLABORATION",
+        id);
+  }
+
   void changed(UUID id, String action, Map<String, Object> details) {
     s.db.update(
         "update collaboration set execution_revision=execution_revision+1,updated_at=? where id=?",
@@ -120,6 +149,7 @@ public class CollaborationExecution {
     metadata.put("actorId", actor());
     metadata.putAll(details);
     audit.record(action, "COLLABORATION", id, null, metadata, null);
+    dispatchCollaborationSync(id);
   }
 
   Map<String, Object> deliverable(UUID id, UUID d) {
@@ -414,6 +444,7 @@ public class CollaborationExecution {
             "commentId", commentId,
             "timestampSeconds", timestampSeconds),
         null);
+    dispatchCollaborationSync(id);
     var created =
         querySubmissionComments(submissionId).stream()
             .filter(item -> commentId.equals(item.id()))

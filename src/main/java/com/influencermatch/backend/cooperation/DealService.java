@@ -32,6 +32,8 @@ public class DealService {
   @org.springframework.beans.factory.annotation.Autowired RecommendationContactPolicy contactPolicy;
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   com.influencermatch.backend.notification.service.NotificationService notificationService;
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  com.influencermatch.backend.notification.service.RealtimeNotificationService realtimeNotificationService;
   @org.springframework.beans.factory.annotation.Autowired DealContractDocuments handContracts;
   @org.springframework.beans.factory.annotation.Autowired EContractClient eContract;
   @jakarta.persistence.PersistenceContext jakarta.persistence.EntityManager em;
@@ -158,6 +160,30 @@ public class DealService {
         revision,
         store.encode(metadata),
         store.time());
+    if (realtimeNotificationService != null && id != null) {
+      realtimeNotificationService.sendEntitySyncAfterCommit(
+          () ->
+              store.db.queryForList(
+                  "select b.user_id from cooperation_deal d"
+                      + " join campaign ca on ca.id=d.campaign_id"
+                      + " join brand_profile b on b.id=ca.brand_profile_id"
+                      + " where d.id=? and b.user_id is not null"
+                      + " union"
+                      + " select m.user_id from cooperation_member cm"
+                      + " join creator cr on cr.id=cm.creator_id"
+                      + " join creator_master m on m.id=cr.master_id"
+                      + " where cm.deal_id=? and m.user_id is not null"
+                      + " union"
+                      + " select m.user_id from cooperation_deal d"
+                      + " join creator_master m on m.id=d.master_id"
+                      + " where d.id=? and m.user_id is not null",
+                  UUID.class,
+                  id,
+                  id,
+                  id),
+          "COOPERATION_DEAL",
+          id);
+    }
   }
 
   void stages(UUID id, String status) {

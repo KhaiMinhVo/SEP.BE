@@ -120,7 +120,8 @@ public class CooperationDelivery {
     UUID invitation = UUID.randomUUID(), job = UUID.randomUUID();
     String link = invitationLink(token);
     store.db.update(
-        "insert into cooperation_invitation values(?,?,?,?,'PENDING',?,?)",
+        "insert into cooperation_invitation(id,deal_id,proposal_revision,token_hash,status,expires_at,created_at)"
+            + " values(?,?,?,?,'PENDING',?,?)",
         invitation,
         id,
         revision,
@@ -253,6 +254,7 @@ public class CooperationDelivery {
     var i =
         store.one(
             "select * from cooperation_invitation where token_hash=?", DealService.hash(token));
+    requireNotBudgetExpired(i);
     // An unowned channel may have been claimed since delivery. Minimal public preview
     // remains available; authenticated continuation separately verifies its current owner.
     var d = store.deal(uuid(i.get("deal_id")));
@@ -282,6 +284,7 @@ public class CooperationDelivery {
   @Transactional(readOnly = true)
   public Object manualLink(UUID invitation) {
     var i = owned(invitation);
+    requireNotBudgetExpired(i);
     if (!valid(i)) throw conflict("Invitation is no longer valid");
     var j = store.one("select * from cooperation_email_job where invitation_id=?", invitation);
     if (!"MANUAL_REQUIRED".equals(j.get("status")) || j.get("payload") == null)
@@ -306,6 +309,7 @@ public class CooperationDelivery {
     var result = new LinkedHashMap<String, Object>();
     result.put("invitationId", i.get("id"));
     result.put("invitationStatus", i.get("status"));
+    result.put("expirationReason", i.get("expiration_reason"));
     result.put("expiresAt", i.get("expires_at"));
     result.put("active", valid(i));
     result.put("emailStatus", j.get("status"));
@@ -335,6 +339,12 @@ public class CooperationDelivery {
       }
     }
     return result;
+  }
+
+  static void requireNotBudgetExpired(Map<String, Object> invitation) {
+    if ("BUDGET_EXCEEDED".equals(invitation.get("expiration_reason")))
+      throw new BusinessException(ErrorCode.INVITATION_BUDGET_EXPIRED,
+          "Lời mời hết hạn do ngân sách chiến dịch không còn đủ.");
   }
 
   List<Instant> retries(Map<String, Object> j) {
@@ -373,10 +383,11 @@ public class CooperationDelivery {
 
   private Object requeueEmail(UUID invitation, String expectedStatus) {
     var i = owned(invitation);
-    store.one("select id from \"user\" where id=? for update", Permissions.actor().getId());
+    store.one("select id from \"user\" where id=? for no key update", Permissions.actor().getId());
     var d = store.deal(uuid(i.get("deal_id")));
     store.one("select id from campaign where id=? for update", d.get("campaign_id"));
     i = store.one("select * from cooperation_invitation where id=? for update", invitation);
+    requireNotBudgetExpired(i);
     var j =
         store.one(
             "select * from cooperation_email_job where invitation_id=? for update", invitation);

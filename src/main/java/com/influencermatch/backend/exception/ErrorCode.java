@@ -13,6 +13,7 @@ public enum ErrorCode {
   COLLABORATION_VIDEO_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE, "Video storage unavailable"),
   DEAL_BUDGET_EXCEEDED(HttpStatus.CONFLICT, "Campaign budget exceeded"),
   DEAL_BUDGET_UNAVAILABLE(HttpStatus.CONFLICT, "Campaign commitment cannot be assessed"),
+  INVITATION_BUDGET_EXPIRED(HttpStatus.CONFLICT, "Lời mời hết hạn do ngân sách chiến dịch không còn đủ."),
   DEAL_SINGLE_LIMIT(HttpStatus.CONFLICT, "Single Creator limit reached"),
   IDEMPOTENCY_CONFLICT(HttpStatus.CONFLICT, "Idempotency key already used for different content"),
   POLICY_VERSION_CHANGED(HttpStatus.CONFLICT, "Policy version changed"),

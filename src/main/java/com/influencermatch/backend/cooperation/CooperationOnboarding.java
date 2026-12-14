@@ -33,6 +33,7 @@ public class CooperationOnboarding {
   }
 
   void check(Map<String, Object> i) {
+    CooperationDelivery.requireNotBudgetExpired(i);
     var d = store.deal(uuid(i.get("deal_id")));
     var c = store.one("select status from campaign where id=?", d.get("campaign_id"));
     if (!"PENDING".equals(i.get("status")) || !CooperationDelivery.instant(i.get("expires_at")).isAfter(store.now())

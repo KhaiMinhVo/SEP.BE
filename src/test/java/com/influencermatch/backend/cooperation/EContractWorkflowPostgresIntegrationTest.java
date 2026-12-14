@@ -9,9 +9,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.influencermatch.backend.contract.ContractStorageService;
+import com.influencermatch.backend.creator.enums.CreatorSourceType;
+import com.influencermatch.backend.creator.model.Creator;
+import com.influencermatch.backend.creator.model.CreatorMaster;
 import com.influencermatch.backend.user.enums.Role;
+import com.influencermatch.backend.user.model.User;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
 import java.util.*;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 import org.junit.jupiter.api.*;
@@ -35,14 +43,27 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     when(storage.storeContractPdf(any())).thenReturn(UUID.randomUUID(), signedKey);
     String dealPath="/campaigns/"+campaign+"/deals/"+deal;
     String creatorPath="/creators/portal/cooperation-deals/"+deal;
+    jdbc.update("update campaign set total_budget=16000,creator_mode='MULTI',target_creator_count=4 where id=?",campaign);
+    var high = invitation(8000, "MANUAL_LINK", true);
+    var firstLow = invitation(4000, "PORTAL_ONLY", false);
+    var secondLow = invitation(4000, "PORTAL_ONLY", false);
+    var link = call(brand,get("/cooperation-invitations/"+high.invitationId()+"/manual-link"),null,200)
+        .path("data").path("link").asText();
+    var token = link.substring(link.lastIndexOf("token=") + "token=".length());
+    call(null,get("/cooperation-invitations/preview").param("token",token),null,200);
     request(brand,dealPath+"/invitations",Map.of("expectedRevision",2,"deliveryMethod","PORTAL_ONLY"),200);
+    assertThat(budget().path("availableToInvite").asInt()).isEqualTo(16000);
     jdbc.update("update campaign set total_budget=9999 where id=?",campaign);
     request(owner,creatorPath+"/accept",Map.of("expectedRevision",2),409);
-    jdbc.update("update campaign set total_budget=10000 where id=?",campaign);
+    jdbc.update("update campaign set total_budget=16000 where id=?",campaign);
     var accepted=request(owner,creatorPath+"/accept",Map.of("expectedRevision",2),200);
     UUID id=UUID.fromString(accepted.path("collaborationId").asText());
     assertThat(request(owner,creatorPath+"/accept",Map.of("expectedRevision",2),200).path("collaborationId")).isEqualTo(accepted.path("collaborationId"));
     assertThat(jdbc.queryForObject("select count(*) from collaboration where campaign_id=?",Integer.class,campaign)).isEqualTo(1);
+    assertThat(budget().path("availableToInvite").asInt()).isEqualTo(16000);
+    assertThat(budget().path("pendingSignatureBudget").asInt()).isEqualTo(10000);
+    request(high.creator(),high.creatorPath()+"/accept",Map.of("expectedRevision",high.revision()),409);
+    assertThat(invitationState(high)).isEqualTo("PENDING");
     request(brand,dealPath+"/start",Map.of("expectedRevision",3),409);
 
     String path="/collaborations/"+id+"/econtract";
@@ -89,6 +110,7 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     var released = request(brand,path+"/refresh",null,200);
     assertThat(released.path("brandSigned").asBoolean()).isTrue();
     assertThat(released.path("released").asBoolean()).isTrue();
+    assertThat(invitationState(high)).isEqualTo("PENDING");
     request(brand,path+"/refresh",null,200);
     assertThat(jdbc.queryForObject("select count(*) from notification where entity_id=? and type='COOPERATION_CONTRACT_READY'",
         Integer.class,deal)).isEqualTo(1);
@@ -120,10 +142,34 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
         .header("X-Econtract-Signature","invalid")).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
     mvc.perform(post("/webhooks/econtract").contentType("application/json").content(event)
         .header("X-Econtract-Signature",signature(event))).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isServiceUnavailable());
+    assertThat(invitationState(high)).isEqualTo("PENDING");
+    assertThat(budget().path("availableToInvite").asInt()).isEqualTo(16000);
     request(brand,dealPath+"/start",Map.of("expectedRevision",3),409);
-    for(int i=0;i<2;i++) mvc.perform(post("/webhooks/econtract").contentType("application/json").content(event)
-        .header("X-Econtract-Signature",signature(event))).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isNoContent());
+    try (var pool = Executors.newFixedThreadPool(3)) {
+      var work = List.<Callable<Void>>of(
+          () -> { submitCompletionEvent(event); return null; },
+          () -> { request(brand,path+"/refresh",null,200); return null; },
+          () -> {
+            request(high.creator(),high.creatorPath()+"/accept",Map.of("expectedRevision",high.revision()),409);
+            return null;
+          });
+      for (var result : pool.invokeAll(work,30,TimeUnit.SECONDS)) result.get();
+    }
+    submitCompletionEvent(event);
     assertThat(jdbc.queryForObject("select count(*) from collaboration_contract where collaboration_id=?",Integer.class,id)).isEqualTo(1);
+    assertThat(budget().path("availableToInvite").asInt()).isEqualTo(6000);
+    assertThat(budget().path("signedOrRecordedBudget").asInt()).isEqualTo(10000);
+    assertThat(invitationState(high)).isEqualTo("EXPIRED");
+    assertThat(invitationState(firstLow)).isEqualTo("PENDING");
+    assertThat(invitationState(secondLow)).isEqualTo("PENDING");
+    assertThat(jdbc.queryForObject("select status from cooperation_email_job where invitation_id=?",String.class,
+        high.invitationId())).isEqualTo("CANCELLED");
+    assertThat(call(null,get("/cooperation-invitations/preview").param("token",token),null,409).path("code").asText())
+        .isEqualTo("INVITATION_BUDGET_EXPIRED");
+    assertThat(call(high.creator(),get(high.creatorPath()),null,200).path("data").path("invitationExpirationReason").asText())
+        .isEqualTo("BUDGET_EXCEEDED");
+    assertThat(call(high.creator(),post(high.creatorPath()+"/decline"),Map.of("expectedRevision",high.revision()),409)
+        .path("code").asText()).isEqualTo("INVITATION_BUDGET_EXPIRED");
     for (var signer : List.of(brand, owner)) {
       mvc.perform(get(path + "/document").header("Authorization", "Bearer " + jwt.generateToken(signer)))
           .andExpect(status().isOk())
@@ -165,6 +211,47 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
   private void preview(String path,String attempt) throws Exception {
     mvc.perform(get(path+"/draft/"+attempt+"/file").header("Authorization","Bearer "+jwt.generateToken(brand)))
         .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isOk());
+  }
+
+  private void submitCompletionEvent(String event) throws Exception {
+    mvc.perform(post("/webhooks/econtract").contentType("application/json").content(event)
+        .header("X-Econtract-Signature",signature(event))).andExpect(status().isNoContent());
+  }
+
+  private record Invite(User creator, String creatorPath, UUID invitationId, int revision) {}
+
+  private JsonNode budget() throws Exception {
+    return call(brand,get("/campaigns/"+campaign+"/cooperation-budget"),null,200).path("data");
+  }
+
+  private String invitationState(Invite invite) {
+    return jdbc.queryForObject("select status from cooperation_invitation where id=?",String.class,invite.invitationId());
+  }
+
+  private Invite invitation(int fee, String deliveryMethod, boolean checkBudgetBoundary) throws Exception {
+    var creator = account(Role.CREATOR);
+    var master = masters.saveAndFlush(CreatorMaster.builder().user(creator).canonicalName("Creator").build());
+    var channel = creators.saveAndFlush(Creator.builder().platform("TIKTOK").externalId(UUID.randomUUID().toString())
+        .userName("test"+UUID.randomUUID().toString().replace("-", "")).master(master)
+        .sourceType(CreatorSourceType.AUTHORIZED).authorizedAt(LocalDateTime.now()).build()).getId();
+    verifyChannel(channel,creator.getId(),"TIKTOK_OAUTH_SANDBOX");
+    evaluatedShortlist(brand,campaign,List.of(channel));
+    var campaignPath = "/campaigns/"+campaign;
+    var relationship = call(brand,post(campaignPath+"/relationships"),Map.of("creatorId",channel),200).path("data").path("id").asText();
+    var id = request(brand,campaignPath+"/deals",Map.of("relationshipIds",List.of(relationship)),200).path("id").asText();
+    var path = campaignPath+"/deals/"+id;
+    var units = List.of(Map.of("creatorId",channel,"contentType","Video","quantity",1,"dueAt","2027-01-01T00:00:00Z",
+        "acceptanceChecklist",List.of("Brand safe"),"maxRevisionRounds",1));
+    int revision = 1;
+    if (checkBudgetBoundary) {
+      request(brand,path+"/proposals",Map.of("expectedRevision",revision,"fee",16001,"currency","VND","terms","Terms","deliverables",units),200);
+      request(brand,path+"/invitations",Map.of("expectedRevision",++revision,"deliveryMethod",deliveryMethod),409);
+      request(brand,path+"/proposals",Map.of("expectedRevision",revision,"fee",16000,"currency","VND","terms","Terms","deliverables",units),200);
+      request(brand,path+"/invitations",Map.of("expectedRevision",++revision,"deliveryMethod",deliveryMethod),200);
+    }
+    request(brand,path+"/proposals",Map.of("expectedRevision",revision,"fee",fee,"currency","VND","terms","Terms","deliverables",units),200);
+    var response = request(brand,path+"/invitations",Map.of("expectedRevision",++revision,"deliveryMethod",deliveryMethod),200);
+    return new Invite(creator,"/creators/portal/cooperation-deals/"+id,UUID.fromString(response.path("invitationId").asText()),revision);
   }
 
   private JsonNode remote(String status,String brandStatus,String creatorStatus) {

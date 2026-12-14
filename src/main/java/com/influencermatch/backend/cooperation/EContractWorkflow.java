@@ -265,8 +265,13 @@ class EContractWorkflow {
 
   private String provider(Map<String,Object> a) { return Objects.toString(a.get("provider_id"), ""); }
 
+  private void lockCampaign(Object campaign) {
+    store.one("select id from campaign where id=? for update", campaign);
+  }
+
   @Transactional
   public Status refresh(UUID id) {
+    lockCampaign(access(id,false,false).deal().get("campaign_id"));
     var context = access(id,true,false);
     var a = context.attempt();
     if (!a.isEmpty()) {
@@ -389,6 +394,8 @@ class EContractWorkflow {
     move(attempt,"COMPLETED",data);
     store.db.update("update cooperation_econtract_attempt set audit_trail=?::jsonb where id=?",
         store.encode(audit),attempt.get("id"));
+    var deal = store.one("select id,campaign_id from cooperation_deal where collaboration_id=?", id);
+    deals.contractFinalized(uuid(deal.get("campaign_id")), uuid(deal.get("id")));
   }
 
   @Transactional
@@ -404,14 +411,15 @@ class EContractWorkflow {
 
   @Transactional
   public void begin(UUID id,long revision, UUID attemptId) {
+    var deal = access(id,false,true).deal();
+    store.db.queryForList("select id from \"user\" where id in (?,?) order by id for share",
+        deal.get("brand_user_id"), deal.get("accepted_by"));
     var c = access(id,true,true);
     var a = c.attempt();
     if (!attemptId.equals(a.get("id")) || status(c).revision()!=revision) throw conflict("Hợp đồng đã thay đổi. Vui lòng xem lại.");
     if (Set.of("SIGNING","SUBMITTING").contains(a.get("state"))) return;
     if (!"DRAFT".equals(a.get("state")) || a.get("preview_sha256")==null)
       throw conflict("Brand cần xem bản PDF hiện tại trước khi gửi ký.");
-    store.db.queryForList("select id from \"user\" where id in (?,?) order by id for share",
-        c.deal().get("brand_user_id"),c.deal().get("accepted_by"));
     if (!currentDraft(c,id)) throw conflict("Thông tin hợp đồng đã thay đổi. Hãy cập nhật bản xem trước.");
     byte[] pdf = client.pdf(provider(a),false);
     if (pdf == null || !ContractStorageService.hash(pdf).equals(a.get("preview_sha256")))
@@ -456,6 +464,7 @@ class EContractWorkflow {
   public Status decline(UUID id) {
     var c = access(id,false,false);
     if (c.brand()) throw new ForbiddenException("Chỉ Creator được từ chối hợp đồng.");
+    lockCampaign(c.deal().get("campaign_id"));
     store.one("select id from cooperation_deal where collaboration_id=? for update", id);
     c = access(id,false,false);
     if ("DECLINED".equals(c.attempt().get("state"))) return status(c);
@@ -544,6 +553,7 @@ class EContractWorkflow {
     var target=store.optional("select collaboration_id from cooperation_econtract_attempt where provider_id=?",remote);
     if (target.isEmpty()) return;
     UUID id=uuid(target.get().get("collaboration_id"));
+    lockCampaign(store.one("select campaign_id from cooperation_deal where collaboration_id=?", id).get("campaign_id"));
     if (!"CONFIRMED".equals(store.one("select status from cooperation_deal where collaboration_id=? for update",id).get("status"))) return;
     var a=attempt(row(id,true));
     if (!remote.equals(provider(a))) return;

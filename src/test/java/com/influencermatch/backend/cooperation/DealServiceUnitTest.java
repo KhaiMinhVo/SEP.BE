@@ -208,7 +208,7 @@ class DealServiceUnitTest {
         c.put("currency", "VND");
         return List.of(c);
       }
-      if (sql.contains("select agreed_fee,currency from collaboration")) {
+      if (sql.contains("as awaiting_signature")) {
         return existingCollabs;
       }
       if (sql.contains("select distinct case when")) {

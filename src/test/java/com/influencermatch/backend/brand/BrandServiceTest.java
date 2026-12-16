@@ -320,4 +320,17 @@ class BrandServiceTest {
     assertThat(res.profileRevision()).isEqualTo(2L);
     verify(profiles, never()).save(any());
   }
+
+  @Test
+  @DisplayName("TC-018: me() recovers missing BrandContext instead of failing with 404")
+  void me_recoversMissingBrandContext() {
+    var p = completeReadyProfile("PENDING");
+    when(profiles.findByUserId(owner.getId())).thenReturn(Optional.of(p));
+    when(contexts.findByBrandProfileId(p.getId())).thenReturn(Optional.empty());
+
+    var res = service.me(auth);
+
+    assertThat(res.id()).isEqualTo(p.getId());
+    verify(contexts).saveAndFlush(any());
+  }
 }

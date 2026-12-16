@@ -58,7 +58,7 @@ public class BrandService {
     return response(profile, context);
   }
 
-  @Transactional(readOnly = true)
+  @Transactional
   @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('VIEW_OWN_BRAND_DATA')")
   public BrandResponse me(Authentication authentication) {
     com.influencermatch.backend.security.permission.Permissions.require(
@@ -417,7 +417,10 @@ public class BrandService {
   }
 
   private BrandResponse loadResponse(BrandProfile profile) {
-    return response(profile, requireContext(profile.getId()));
+    BrandContext context = contexts
+        .findByBrandProfileId(profile.getId())
+        .orElseGet(() -> lifecycle.initial(profile));
+    return response(profile, context);
   }
 
   private BrandResponse response(BrandProfile p, BrandContext c) {

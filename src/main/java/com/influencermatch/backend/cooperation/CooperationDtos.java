@@ -90,4 +90,18 @@ public final class CooperationDtos {
 
   public record Batch(
       @NotEmpty @Size(max = 100) List<@NotNull UUID> creatorIds, @Size(max = 2000) String notes) {}
+
+  public record ConnectRequest(
+      @Min(1) long expectedRevision,
+      @Pattern(regexp = "PORTAL_EMAIL|PORTAL_ONLY|EMAIL_ONLY|MANUAL_LINK") String deliveryMethod,
+      @Size(max = 1000) String message) {}
+
+  public record ConnectResponse(
+      @Min(1) long expectedRevision,
+      @NotBlank @Pattern(regexp = "INTERESTED|DECLINED") String response,
+      @Size(max = 1000) String note) {}
+
+  public record ProposeAndSend(
+      @Valid @NotNull Proposal proposal,
+      @Pattern(regexp = "PORTAL_EMAIL|PORTAL_ONLY|EMAIL_ONLY|MANUAL_LINK") String deliveryMethod) {}
 }

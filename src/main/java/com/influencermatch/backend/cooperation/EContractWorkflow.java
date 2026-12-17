@@ -148,18 +148,15 @@ class EContractWorkflow {
 
   @Transactional(readOnly=true)
   public Optional<Status> detail(UUID id) {
-    if (store.optional("select collaboration_id from cooperation_econtract where collaboration_id=?", id).isEmpty()) return Optional.empty();
-    return Optional.of(status(access(id,false,false)));
+    var c = access(id,false,false);
+    if (c.contract().isEmpty()) return Optional.empty();
+    return Optional.of(status(c));
   }
 
   @Transactional
   public Status update(UUID id, long revision, Map<String,String> input) {
     var c = access(id,true,false);
     var current = status(c);
-    if (!c.brand() && "SIGNING".equals(current.state()) && current.released() && !current.creatorSigned()) {
-      saveOwnProfile(input);
-      return status(access(id,false,false));
-    }
     if (!current.editable() || current.revision()!=revision) throw conflict("Hợp đồng đã thay đổi. Vui lòng tải lại.");
     var keys = c.brand() ? BRAND : CREATOR;
     if (!keys.containsAll(input.keySet()) || input.values().stream().anyMatch(v -> v == null || v.length()>500))
@@ -212,8 +209,16 @@ class EContractWorkflow {
 
   private boolean currentDraft(Context c, UUID id) {
     var proposal = store.one("select * from cooperation_proposal where id=?",c.contract().get("proposal_id"));
-    var current = store.json.valueToTree(templateValues(c,proposal,id));
-    return current.equals(store.decode(c.attempt().get("provider_data")).path("payload").path("templateValues"));
+    var values = templateValues(c, proposal, id);
+    UUID brand = uuid(c.deal().get("brand_user_id")), creator = uuid(c.deal().get("accepted_by"));
+    var payload = store.decode(c.attempt().get("provider_data")).path("payload");
+    return client.template().equals(payload.path("templateId").asText())
+        && "vi".equals(payload.path("templateLang").asText())
+        && store.json.valueToTree(values).equals(payload.path("templateValues"))
+        && store.json.valueToTree(List.of(
+            signer(brand, values.get("client_rep"), 1),
+            signer(creator, values.get("contractor_name"), 2)))
+            .equals(payload.path("signers"));
   }
 
   private Map<String,Object> signer(UUID id, String name, int order) {
@@ -221,41 +226,129 @@ class EContractWorkflow {
   }
 
   Map<String,String> templateValues(Context c, Map<String,Object> proposal, UUID id) {
+    ZoneId vn = ZoneId.of("Asia/Ho_Chi_Minh");
+    var vnDate = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy").withZone(vn);
+    var vnDateTime = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(vn);
     var values = fields(c.contract(), true);
     values.putAll(fields(c.contract(), false));
+    if (values.containsKey("contractor_birth_date") && !values.get("contractor_birth_date").isBlank()) {
+      try { values.put("contractor_birth_date", LocalDate.parse(values.get("contractor_birth_date")).format(vnDate)); }
+      catch (RuntimeException ignored) {}
+    }
     values.put("contract_no", id.toString());
-    values.put("sign_date", LocalDate.now(store.clock.withZone(ZoneId.of("Asia/Ho_Chi_Minh"))).toString());
+    LocalDate todayVn = LocalDate.now(store.clock.withZone(vn));
+    values.put("sign_date", todayVn.format(vnDate));
     values.put("client_phone", email(uuid(c.deal().get("brand_user_id"))));
     values.put("contractor_phone", email(uuid(c.deal().get("accepted_by"))));
-    var campaign = store.one("select name,start_date from campaign where id=?", c.deal().get("campaign_id"));
+    var campaign = store.one("select name,start_date,end_date from campaign where id=?", c.deal().get("campaign_id"));
     values.put("services", campaign.get("name") + "\n" + Objects.toString(proposal.get("terms"), "")
-        + (proposal.get("kpi_type")==null ? "" : "\nKPI: " + proposal.get("kpi_type") + " " + proposal.get("kpi_target")));
+        + (proposal.get("kpi_type")==null ? "" : "\nChỉ tiêu KPI mục tiêu (kỳ vọng tham khảo để theo dõi hiệu suất, không mặc định bảo đảm kết quả): " + kpiLabel(String.valueOf(proposal.get("kpi_type"))) + " >= " + formatVndNumber(proposal.get("kpi_target"))));
     var units = store.decode(proposal.get("deliverables"));
     var delivery = new StringJoiner("\n");
     Instant latest = Instant.MIN;
-    int rounds = 0;
+    int minRounds = Integer.MAX_VALUE;
+    int maxRounds = 0;
     for (var unit : units) {
       var channel = store.one("select platform,user_name from creator where id=?", UUID.fromString(unit.path("creatorId").asText()));
       Instant due = Instant.parse(unit.path("dueAt").asText());
       if (due.isAfter(latest)) latest = due;
-      rounds = Math.max(rounds, unit.path("maxRevisionRounds").asInt());
+      int unitRounds = unit.path("maxRevisionRounds").asInt();
+      minRounds = Math.min(minRounds, unitRounds);
+      maxRounds = Math.max(maxRounds, unitRounds);
       delivery.add(channel.get("platform") + " @" + channel.get("user_name") + " · " + unit.path("quantity").asInt()
-          + " × " + unit.path("contentType").asText() + " · Hạn " + unit.path("dueAt").asText()
-          + " · Số vòng sửa: " + unit.path("maxRevisionRounds").asInt()
+          + " × " + unit.path("contentType").asText() + " · Hạn " + vnDateTime.format(due) + " (giờ VN)"
+          + " · Số vòng sửa: " + unitRounds
           + " · Nghiệm thu: " + String.join(", ", store.json.convertValue(unit.path("acceptanceChecklist"), String[].class)));
     }
     values.put("deliverables", delivery.toString());
-    values.put("start_date", Objects.toString(campaign.get("start_date"), ""));
-    values.put("end_date", latest.equals(Instant.MIN) ? "" : latest.atZone(ZoneId.of("Asia/Ho_Chi_Minh")).toLocalDate().toString());
-    values.put("revision_rounds", String.valueOf(rounds));
-    values.put("fee_amount", proposal.get("fee").toString());
-    values.put("fee_in_words", "");
+    LocalDate startLocal = parseLocalDate(campaign.get("start_date"));
+    LocalDate campaignEnd = parseLocalDate(campaign.get("end_date"));
+    LocalDate deliverableEnd = latest.equals(Instant.MIN) ? null : latest.atZone(vn).toLocalDate();
+    LocalDate effectiveEnd = campaignEnd != null ? campaignEnd : deliverableEnd;
+    if (startLocal != null && effectiveEnd != null && effectiveEnd.isBefore(startLocal)) {
+      throw new ValidationException("Ngày kết thúc chiến dịch không được trước ngày bắt đầu.");
+    }
+    values.put("start_date", startLocal != null ? startLocal.format(vnDate) : "");
+    values.put("end_date", effectiveEnd != null ? effectiveEnd.format(vnDate) : "");
+    values.put("revision_rounds", (units.size() > 1 && minRounds != maxRounds)
+        ? "Theo số vòng chỉnh sửa được quy định riêng tại từng hạng mục bàn giao."
+        : String.valueOf(maxRounds));
+    java.math.BigDecimal fee = new java.math.BigDecimal(proposal.get("fee").toString()).stripTrailingZeros();
+    if (fee.scale() > 0) {
+      throw new ValidationException("Phí hợp tác phải là số nguyên VNĐ.");
+    }
+    long feeWhole = fee.longValueExact();
+    values.put("fee_amount", formatVndNumber(feeWhole) + " VNĐ");
+    values.put("fee_in_words", vietnameseAmountInWords(feeWhole));
     values.put("fee_basis", "trọn gói cho toàn bộ công việc");
-    values.put("payment_terms", "Theo điều khoản đã chốt tại Điều 1.");
-    values.put("ip_terms", "Theo điều khoản đã chốt tại Điều 1.");
-    values.put("dispute_forum", "");
+    values.put("payment_terms", "Bên A thanh toán trực tiếp cho Bên B bằng chuyển khoản vào tài khoản ngân hàng nêu tại hợp đồng trong vòng 07 ngày làm việc kể từ khi nghiệm thu và nhận đủ chứng từ hợp lệ theo thỏa thuận và quy định pháp luật áp dụng. InfluencerMatch không thu hộ, giữ hộ hay bảo lãnh khoản thanh toán này.");
+    values.put("ip_terms", "Bên B giữ quyền sở hữu trí tuệ đối với nội dung do mình tạo ra (trong phạm vi quyền hợp pháp của Bên B). Bên A được cấp quyền sử dụng phi độc quyền trên các kênh truyền thông tự nhiên (organic) trong thời hạn 12 tháng kể từ khi thanh toán đầy đủ; không mặc định bao gồm quảng cáo trả phí, whitelisting, Spark Ads, chuyển nhượng hoặc cấp phép lại (trừ khi hai bên có thỏa thuận bổ sung bằng văn bản hoặc trong nội dung công việc đã chốt).");
+    values.put("dispute_forum", "Tòa án nhân dân có thẩm quyền tại Việt Nam");
     values.put("copies", "02");
     return values;
+  }
+
+  private static LocalDate parseLocalDate(Object value) {
+    if (value == null) return null;
+    if (value instanceof java.sql.Date sqlDate) return sqlDate.toLocalDate();
+    if (value instanceof LocalDate ld) return ld;
+    String raw = value.toString().trim();
+    return raw.isEmpty() ? null : LocalDate.parse(raw);
+  }
+
+  private static String kpiLabel(String type) {
+    return switch (type) {
+      case "VIEWS" -> "Lượt xem";
+      case "CLICKS" -> "Lượt nhấp";
+      case "LIKES" -> "Lượt thích";
+      case "COMMENTS" -> "Bình luận";
+      case "SHARES" -> "Lượt chia sẻ";
+      default -> type;
+    };
+  }
+
+  private static String formatVndNumber(Object value) {
+    if (value == null) return "0";
+    long amount = new java.math.BigDecimal(value.toString()).longValue();
+    var symbols = new java.text.DecimalFormatSymbols(Locale.GERMAN);
+    return new java.text.DecimalFormat("#,##0", symbols).format(amount);
+  }
+
+  private static String vietnameseAmountInWords(long amount) {
+    if (amount <= 0) return "Không đồng";
+    String[] digits = {"không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"};
+    String[] scales = {"", " nghìn", " triệu", " tỷ", " nghìn tỷ"};
+    var parts = new ArrayList<String>();
+    int scaleIdx = 0;
+    long n = amount;
+    while (n > 0 && scaleIdx < scales.length) {
+      int block = (int) (n % 1000);
+      n /= 1000;
+      if (block > 0) {
+        StringBuilder sb = new StringBuilder();
+        int h = block / 100, t = (block % 100) / 10, u = block % 10;
+        if (h > 0 || n > 0) {
+          sb.append(digits[h]).append(" trăm");
+          if (t == 0 && u > 0) sb.append(" linh");
+        }
+        if (t > 1) {
+          sb.append(sb.length() > 0 ? " " : "").append(digits[t]).append(" mươi");
+          if (u == 1) sb.append(" mốt");
+          else if (u == 5) sb.append(" lăm");
+          else if (u > 0) sb.append(" ").append(digits[u]);
+        } else if (t == 1) {
+          sb.append(sb.length() > 0 ? " " : "").append("mười");
+          if (u == 5) sb.append(" lăm");
+          else if (u > 0) sb.append(" ").append(digits[u]);
+        } else if (u > 0) {
+          sb.append(sb.length() > 0 ? " " : "").append(digits[u]);
+        }
+        parts.add(0, sb.toString().trim() + scales[scaleIdx]);
+      }
+      scaleIdx++;
+    }
+    String result = String.join(" ", parts).trim() + " đồng";
+    return Character.toUpperCase(result.charAt(0)) + result.substring(1);
   }
 
   private JsonNode response(JsonNode node) {

@@ -36,11 +36,12 @@ public class CooperationOnboarding {
     CooperationDelivery.requireNotBudgetExpired(i);
     var d = store.deal(uuid(i.get("deal_id")));
     var c = store.one("select status from campaign where id=?", d.get("campaign_id"));
+    boolean isConnect = "CONNECT_REQUEST".equals(i.get("kind"));
     if (d.get("brand_user_id") == null
         || !"PENDING".equals(i.get("status")) || !CooperationDelivery.instant(i.get("expires_at")).isAfter(store.now())
-        || !Set.of("CONTACTED", "NEGOTIATING").contains(d.get("status"))
+        || !(isConnect ? "CONTACTED".equals(d.get("status")) : Set.of("CONTACTED", "NEGOTIATING").contains(d.get("status")))
         || Set.of("COMPLETED", "ARCHIVED", "CLOSED").contains(c.get("status"))
-        || !store.latest(uuid(d.get("id"))).get("revision").equals(i.get("proposal_revision")))
+        || (!isConnect && !store.latest(uuid(d.get("id"))).get("revision").equals(i.get("proposal_revision"))))
       throw conflict("Invitation expired, replaced or no longer open");
   }
 

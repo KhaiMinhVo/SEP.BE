@@ -158,4 +158,16 @@ public final class ExecutionDtos {
           Boolean wouldCollaborateAgain,
       @Size(max = 2000) String note,
       @NotNull @Size(max = 20) List<@NotBlank @Size(max = 100) String> reviewTags) {}
+
+  public record PaymentReport(
+      @Size(max = 200) String reference,
+      @Size(max = 500) String note) {}
+
+  public record PaymentConfirmation(
+      @NotNull
+          @com.fasterxml.jackson.databind.annotation.JsonDeserialize(
+              using =
+                  com.influencermatch.backend.collaboration.dto.StrictNumbers.BooleanValue.class)
+          Boolean received,
+      @Size(max = 500) String note) {}
 }

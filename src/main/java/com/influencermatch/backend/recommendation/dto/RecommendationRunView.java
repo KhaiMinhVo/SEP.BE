@@ -171,6 +171,7 @@ public record RecommendationRunView(
                     "eligibleEvaluatedCollaborations",
                     "distinctBrandCount",
                     "maxBrandShare",
+                    "m1EvidenceWarnings",
                     "m4LearnedScore",
                     "m4ExplicitScore",
                     "m4EffectiveScore",

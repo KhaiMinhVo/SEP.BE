@@ -74,6 +74,18 @@ import org.springframework.security.core.context.SecurityContextHolder;
 class PostCampaignLearningIntegrationTest {
 
   private final ObjectMapper objectMapper = new ObjectMapper();
+  @Test
+  void componentScoresKeepCamelCaseJsonNames() {
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    var dto = ScoreBreakdownDto.builder().rScore(91.0).tScore(100.0).kScore(93.77)
+        .rAvailability("AVAILABLE").tAvailability("AVAILABLE").kAvailability("AVAILABLE").build();
+    com.fasterxml.jackson.databind.JsonNode json = mapper.valueToTree(dto);
+    for (String key : List.of("rScore", "tScore", "kScore", "rAvailability", "tAvailability", "kAvailability")) {
+      assertThat(json.hasNonNull(key)).as(key).isTrue();
+    }
+    assertThat(json.has("rscore")).isFalse();
+  }
+
   private final M1HistoricalScorer m1Scorer = new M1HistoricalScorer();
   private final LearnedM4Evaluator m4Evaluator = new LearnedM4Evaluator();
 
@@ -695,18 +707,18 @@ class PostCampaignLearningIntegrationTest {
       List<HistoricalCampaign> withMissingT = new ArrayList<>(baselinePast);
       withMissingT.add(buildObservation(brandB, missingTPayload, "VERIFIED", asOf.minusMonths(1)));
       M1HistoricalScorer.M1Result missingTResult = m1Scorer.evaluate(withMissingT, "AWARENESS", asOf);
-      assertThat(missingTResult.tAvailability()).isEqualTo("UNAVAILABLE");
-      assertThat(missingTResult.m1Availability()).isEqualTo("UNAVAILABLE");
-      assertThat(missingTResult.m1LearnedScore()).isNull();
+      assertThat(missingTResult.tAvailability()).isEqualTo("AVAILABLE");
+      assertThat(missingTResult.m1Availability()).isEqualTo("AVAILABLE");
+      assertThat(missingTResult.m1LearnedScore()).isNotNull();
 
       ObjectNode missingKPayload = buildCompletionPayload(brandB, 5.0, true, 1.0, "VERIFIED", asOf.minusMonths(1));
       missingKPayload.put("kpiStatus", "UNAVAILABLE"); // missing K
       List<HistoricalCampaign> withMissingK = new ArrayList<>(baselinePast);
       withMissingK.add(buildObservation(brandB, missingKPayload, "VERIFIED", asOf.minusMonths(1)));
       M1HistoricalScorer.M1Result missingKResult = m1Scorer.evaluate(withMissingK, "AWARENESS", asOf);
-      assertThat(missingKResult.kAvailability()).isEqualTo("UNAVAILABLE");
-      assertThat(missingKResult.m1Availability()).isEqualTo("UNAVAILABLE");
-      assertThat(missingKResult.m1LearnedScore()).isNull();
+      assertThat(missingKResult.kAvailability()).isEqualTo("AVAILABLE");
+      assertThat(missingKResult.m1Availability()).isEqualTo("AVAILABLE");
+      assertThat(missingKResult.m1LearnedScore()).isNotNull();
 
       ObjectNode missingRPayload = buildCompletionPayload(brandB, 5.0, true, 1.0, "VERIFIED", asOf.minusMonths(1));
       missingRPayload.remove("overallRating"); // missing R
@@ -782,11 +794,37 @@ class PostCampaignLearningIntegrationTest {
       // Observed production behavior (differs from TC-217 expected exclusion):
       assertThat(resMissingR.eligibleCollaborations()).isEqualTo(4);
       assertThat(resMissingT.eligibleCollaborations()).isEqualTo(4);
-      assertThat(resMissingT.m1Availability()).isEqualTo("UNAVAILABLE");
-      assertThat(resMissingT.m1LearnedScore()).isNull();
+      assertThat(resMissingT.m1Availability()).isEqualTo("AVAILABLE");
+      assertThat(resMissingT.m1LearnedScore()).isNotNull();
       assertThat(resMissingK.eligibleCollaborations()).isEqualTo(4);
-      assertThat(resMissingK.m1Availability()).isEqualTo("UNAVAILABLE");
-      assertThat(resMissingK.m1LearnedScore()).isNull();
+      assertThat(resMissingK.m1Availability()).isEqualTo("AVAILABLE");
+      assertThat(resMissingK.m1LearnedScore()).isNotNull();
+    }
+
+    @Test
+    void coveragePolicyHandlesPartialEvidenceAndBoundaries() {
+      UUID brandA = UUID.randomUUID(), brandB = UUID.randomUUID();
+      LocalDateTime now = LocalDateTime.now();
+      int[][] cases = {{7,6,1}, {10,9,1}, {10,1,0}, {5,3,1}, {7,4,0}, {3,2,0}};
+      for (int[] scenario : cases) {
+        List<HistoricalCampaign> history = new ArrayList<>();
+        for (int i = 0; i < scenario[0]; i++) {
+          UUID brand = i % 2 == 0 ? brandA : brandB;
+          ObjectNode payload = buildCompletionPayload(brand, 5.0, true, 1.0, "VERIFIED", now.minusDays(1));
+          if (i >= scenario[1]) {
+            payload.putArray("deliverables");
+            payload.put("kpiStatus", "UNAVAILABLE");
+          }
+          history.add(buildObservation(brand, payload, "VERIFIED", now.minusDays(1)));
+        }
+        var result = m1Scorer.evaluate(history, "AWARENESS", now);
+        assertThat(result.isAvailable()).as("coverage %s/%s", scenario[1], scenario[0]).isEqualTo(scenario[2] == 1);
+        if (result.isAvailable()) {
+          assertThat(result.tScore()).isEqualTo(1.0);
+          assertThat(result.kScore()).isEqualTo(1.0);
+        }
+        assertThat(result.warnings()).anyMatch(w -> w.startsWith("T_COVERAGE: " + scenario[1] + "/" + scenario[0]));
+      }
     }
 
     private ObjectNode buildCompletionPayload(
@@ -1131,7 +1169,7 @@ class PostCampaignLearningIntegrationTest {
       verify(recommendationRunRepository).save(runCaptor.capture());
       RecommendationRun savedRun = runCaptor.getValue();
 
-      assertThat(savedRun.getScoringPolicyVersion()).isEqualTo("sp01-evidence-v2");
+      assertThat(savedRun.getScoringPolicyVersion()).isEqualTo("sp01-evidence-v3-coverage");
       assertThat(savedRun.getStatus()).isEqualTo("COMPLETED");
 
       JsonNode snapshot = savedRun.getScoringSnapshot();

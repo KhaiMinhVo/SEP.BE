@@ -10,7 +10,7 @@ import java.util.*;
  *
  * Components:
  * - R: Historical Review Reputation (Bayesian smoothing on verified reviews).
- * - T: Timeliness (STRICT_ALL_REQUIRED_DELIVERABLES_ON_TIME).
+ * - T: Timeliness (all required deliverables per observed collaboration).
  * - K: Raw attainment against the KPI committed in the accepted proposal.
  *
  * Target Weights: R = 0.50, T = 0.30, K = 0.20.
@@ -22,6 +22,9 @@ public class M1HistoricalScorer {
 
   public static final double DEFAULT_PRIOR_MEAN = 0.50;
   public static final double DEFAULT_PRIOR_STRENGTH = 3.0;
+
+  public static final int MIN_COMPONENT_SAMPLES = 3;
+  public static final int MIN_COMPONENT_COVERAGE_PERCENT = 60;
 
   public static final double WEIGHT_R = 0.50;
   public static final double WEIGHT_T = 0.30;
@@ -175,18 +178,18 @@ public class M1HistoricalScorer {
     }
     String rAvailability = rScore == null ? "UNAVAILABLE" : "AVAILABLE";
 
-    // 5. T is available only when every eligible collaboration has portal timestamp evidence.
+    // 5. Evaluate T on observed collaborations; missing evidence is not an on-time result.
     double tSum = 0.0;
-    boolean allTimelinessAvailable = !eligible.isEmpty();
+    int tSamples = 0;
 
     for (HistoricalCampaign h : eligible) {
       JsonNode ev = h.getEvidenceValue();
       boolean allDeliverablesOnTime = true;
+      boolean hasTimelinessEvidence = true;
       JsonNode deliverables = ev.path("deliverables");
       if ("BRAND_MANAGED".equals(ev.path("managementMode").asText())
           || !deliverables.isArray()
           || deliverables.isEmpty()) {
-        allTimelinessAvailable = false;
         continue;
       }
       for (JsonNode deliverable : deliverables) {
@@ -195,21 +198,25 @@ public class M1HistoricalScorer {
         if (!"CREATOR_PORTAL".equals(deliverable.path("submissionSource").asText())
             || submittedAt == null
             || dueAt == null) {
-          allTimelinessAvailable = false;
+          hasTimelinessEvidence = false;
           break;
         }
         if (submittedAt.isAfter(dueAt)) allDeliverablesOnTime = false;
       }
-      if (allTimelinessAvailable) tSum += allDeliverablesOnTime ? 1.0 : 0.0;
+      if (hasTimelinessEvidence) {
+        tSamples++;
+        tSum += allDeliverablesOnTime ? 1.0 : 0.0;
+      }
     }
 
-    Double tScore = allTimelinessAvailable ? tSum / eligibleCount : null;
+    Double tScore = componentSupported(tSamples, eligibleCount) ? tSum / tSamples : null;
+    warnings.add("T_COVERAGE: " + tSamples + "/" + eligibleCount + " hợp tác có bằng chứng đúng hạn; cần ít nhất 3 mẫu và 60% lịch sử.");
     String tAvailability = tScore == null ? "UNAVAILABLE" : "AVAILABLE";
     if (tScore == null) warnings.add("T_UNAVAILABLE: Thiếu timestamp nộp Portal hoặc hạn bàn giao; dữ liệu Brand-managed không dùng để suy ra T.");
 
     // 6. K uses raw attainment; quality is retained as a warning, not blended with the prior.
     double rawKSum = 0.0;
-    boolean allKAvailable = !eligible.isEmpty();
+    int kSamples = 0;
     boolean kNotApplicable = false;
 
     for (HistoricalCampaign h : eligible) {
@@ -217,28 +224,28 @@ public class M1HistoricalScorer {
       String status = ev.path("kpiStatus").asText();
       if ("NOT_APPLICABLE".equals(status)) {
         kNotApplicable = true;
-        allKAvailable = false;
         continue;
       }
       if (!"AVAILABLE".equals(status)
           || !ev.path("kpiActual").isNumber()
           || !ev.path("kpiTarget").isNumber()
           || ev.path("kpiTarget").asDouble() <= 0) {
-        allKAvailable = false;
         continue;
       }
+      kSamples++;
       rawKSum += Math.max(0.0, Math.min(1.0,
           ev.path("kpiActual").asDouble() / ev.path("kpiTarget").asDouble()));
       if (!"VERIFIED".equalsIgnoreCase(ev.path("kpiEvidenceQuality").asText()))
         warnings.add("K_SELF_REPORTED: KPI đạt được dùng giá trị raw; nguồn tự báo cáo không được xem là đã xác minh.");
     }
 
-    Double kScore = allKAvailable ? rawKSum / eligibleCount : null;
-    String kAvailability = kScore != null ? "AVAILABLE" : kNotApplicable ? "NOT_APPLICABLE" : "UNAVAILABLE";
+    Double kScore = componentSupported(kSamples, eligibleCount) ? rawKSum / kSamples : null;
+    warnings.add("K_COVERAGE: " + kSamples + "/" + eligibleCount + " hợp tác có KPI hợp lệ; cần ít nhất 3 mẫu và 60% lịch sử.");
+    String kAvailability = kScore != null ? "AVAILABLE" : (kNotApplicable && kSamples == 0) ? "NOT_APPLICABLE" : "UNAVAILABLE";
     if (kScore == null && !kNotApplicable) warnings.add("K_UNAVAILABLE: KPI đã cam kết nhưng thiếu actual hợp lệ.");
-    if (kNotApplicable) warnings.add("K_NOT_APPLICABLE: Có hợp tác không cam kết KPI; composite M1 không được tái chuẩn hóa.");
+    if (kNotApplicable) warnings.add("K_NOT_APPLICABLE: Hợp tác không cam kết KPI không được dùng làm mẫu tính K; vẫn tính vào độ bao phủ lịch sử.");
 
-    // 7. Strict complete case: never renormalize missing components.
+    // 7. All three supported components remain mandatory; weights are never renormalized.
     if (!gatePassed || rScore == null || tScore == null || kScore == null) {
       if (rScore == null) warnings.add("R_UNAVAILABLE: Chưa có Final Review hợp lệ.");
       return new M1Result(
@@ -271,6 +278,11 @@ public class M1HistoricalScorer {
         maxBrandShare,
         warnings
     );
+  }
+
+  private boolean componentSupported(int samples, int total) {
+    return total > 0 && samples >= MIN_COMPONENT_SAMPLES
+        && (long) samples * 100 >= (long) total * MIN_COMPONENT_COVERAGE_PERCENT;
   }
 
   private LocalDateTime parseTimestamp(JsonNode node, String field) {

@@ -284,7 +284,7 @@ class BrandM4PostgresIntegrationTest extends PostgresApiTestSupport {
                 200)
             .data;
     UUID run = UUID.fromString(first.path("recommendationRunId").asText());
-    assertThat(jdbc.queryForObject("select scoring_policy_version from recommendation_run where id=?",String.class,run)).isEqualTo("sp01-evidence-v2");
+    assertThat(jdbc.queryForObject("select scoring_policy_version from recommendation_run where id=?",String.class,run)).isEqualTo("sp01-evidence-v3-coverage");
     String snapshot =
         jdbc.queryForObject(
             "select scoring_snapshot::text from recommendation_run where id=?", String.class, run);

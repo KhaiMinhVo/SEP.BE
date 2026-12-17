@@ -255,7 +255,7 @@ public class DealService {
   public JsonNode create(UUID campaign, CooperationDtos.Create request, String key) {
     owned(campaign);
     String scope = "create:" + campaign;
-    var cached = replay(scope, key, request);
+    var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
     var ids = request.relationshipIds();
     if (ids == null
@@ -339,7 +339,9 @@ public class DealService {
           r.get("creator_id"));
     stages(id, "CONTACTED");
     record(id, "DEAL_CREATED", 1, Map.of("channelCount", channels.size(), "recommendationRunId", evaluatedRun));
-    return remembered(scope, key, request, view(store.deal(id)));
+    return key == null
+        ? store.json.valueToTree(view(store.deal(id)))
+        : remembered(scope, key, request, view(store.deal(id)));
   }
 
   @Transactional(readOnly = true)
@@ -369,9 +371,10 @@ public class DealService {
 
   Map<String, Object> view(Map<String, Object> d) {
     var v = new LinkedHashMap<String, Object>();
-    var info = store.one("select c.name,c.status,b.business_name from campaign c join brand_profile b on b.id=c.brand_profile_id where c.id=?", d.get("campaign_id"));
+    var info = store.one("select c.name,c.status,c.image_url,b.business_name from campaign c join brand_profile b on b.id=c.brand_profile_id where c.id=?", d.get("campaign_id"));
     v.put("campaignName", info.get("name"));
     v.put("campaignStatus", info.get("status"));
+    v.put("campaignImageUrl", info.get("image_url"));
     v.put("brandName", info.get("business_name"));
     v.put("plannedContactChannel", delivery.plannedContactChannel(d));
     v.put("availableDeliveryMethods", delivery.availableDeliveryMethods(d));
@@ -382,6 +385,7 @@ public class DealService {
     v.put("econtractInvitation", Boolean.TRUE.equals(d.get("econtract_invitation")));
     v.put("econtractAvailable", Boolean.TRUE.equals(d.get("econtract_invitation"))
         || (!hasHandContract && eContract != null && eContract.enabled()));
+    v.put("connectRequest", connectRequestView(uuid(d.get("id"))));
     for (String k :
         List.of(
             "id",
@@ -517,8 +521,8 @@ public class DealService {
   void validateProposal(UUID id, CooperationDtos.Proposal p) {
     if (p.fee() == null
         || p.fee().signum() <= 0
-        || p.fee().scale() > 2
-        || p.fee().precision() - p.fee().scale() > 17
+        || p.fee().stripTrailingZeros().scale() > 0
+        || p.fee().compareTo(new java.math.BigDecimal("999999999999999")) > 0
         || !"VND".equals(p.currency())
         || p.terms() == null
         || p.terms().isBlank()
@@ -565,17 +569,196 @@ public class DealService {
       throw new ValidationException("Every channel needs a deliverable");
   }
 
+  private Map<String, Object> connectRequestView(UUID dealId) {
+    var row = store.optional(
+        "select id,status,message,response_note,expires_at,created_at,responded_at"
+            + " from cooperation_invitation where deal_id=? and kind='CONNECT_REQUEST'"
+            + " order by created_at desc limit 1",
+        dealId);
+    if (row.isEmpty()) return Map.of("status", "NONE");
+    var i = row.get();
+    String rawStatus = Objects.toString(i.get("status"), "PENDING");
+    String status = "PENDING".equals(rawStatus)
+        ? (CooperationDelivery.instant(i.get("expires_at")).isAfter(store.now()) ? "SENT" : "EXPIRED")
+        : rawStatus;
+    var out = new LinkedHashMap<String, Object>();
+    out.put("status", status);
+    out.put("invitationId", i.get("id"));
+    out.put("message", i.get("message"));
+    out.put("responseNote", i.get("response_note"));
+    out.put("sentAt", i.get("created_at"));
+    out.put("respondedAt", i.get("responded_at"));
+    out.put("expiresAt", i.get("expires_at"));
+    return out;
+  }
+
+  @Transactional
+  public JsonNode sendConnectRequest(
+      UUID campaign, UUID id, CooperationDtos.ConnectRequest request, String key) {
+    var d = locked(campaign, id);
+    String scope = "connect-request:" + id;
+    var cached = key == null ? null : replay(scope, key, request);
+    if (cached != null) return cached;
+    rev(d, request.expectedRevision());
+    if (!"CONTACTED".equals(d.get("status"))) {
+      throw conflict("Chỉ có thể gửi lời mời kết nối khi hồ sơ đang ở trạng thái Liên hệ (CONTACTED).");
+    }
+    currentOwnership(d);
+    if (store.optional("select id from cooperation_proposal where deal_id=? limit 1", id).isPresent()) {
+      throw conflict("Hồ sơ đã có đề xuất hợp tác; không thể gửi lời mời kết nối.");
+    }
+    contactPolicy.requirePreviouslyEvaluated(
+        campaign, store.members(id).stream().map(row -> uuid(row.get("creator_id"))).toList());
+    var result = delivery.enqueueConnect(d, request.message(), request.deliveryMethod());
+    store.db.update(
+        "update cooperation_deal set revision=revision+1,updated_at=? where id=?",
+        store.time(),
+        id);
+    record(
+        id,
+        "CONNECT_REQUEST_SENT",
+        store.revision(d) + 1,
+        Map.of("invitationId", result.get("invitationId")));
+    var out = new LinkedHashMap<String, Object>(result);
+    out.put("deal", view(store.deal(id)));
+    return remembered(scope, key, request, out);
+  }
+
+  @Transactional
+  public JsonNode withdrawConnectRequest(
+      UUID campaign, UUID id, CooperationDtos.Revision request, String key) {
+    var d = locked(campaign, id);
+    String scope = "connect-withdraw:" + id;
+    var cached = key == null ? null : replay(scope, key, request);
+    if (cached != null) return cached;
+    rev(d, request.expectedRevision());
+    if (!"CONTACTED".equals(d.get("status"))) {
+      throw conflict("Chỉ có thể thu hồi lời mời kết nối khi đang ở trạng thái CONTACTED.");
+    }
+    var pending = store.optional(
+        "select id from cooperation_invitation where deal_id=? and kind='CONNECT_REQUEST'"
+            + " and status='PENDING' order by created_at desc limit 1",
+        id);
+    if (pending.isEmpty()) {
+      throw conflict("Không có lời mời kết nối đang chờ để thu hồi.");
+    }
+    UUID invitationId = uuid(pending.get().get("id"));
+    store.db.update(
+        "update cooperation_invitation set status='WITHDRAWN',responded_at=? where id=?",
+        store.time(),
+        invitationId);
+    store.db.update(
+        "update cooperation_email_job set status='CANCELLED',lease_until=null,processing_token=null"
+            + " where invitation_id=? and status in ('QUEUED','PROCESSING','MANUAL_REQUIRED','NOT_REQUESTED')",
+        invitationId);
+    store.db.update(
+        "update cooperation_deal set revision=revision+1,updated_at=? where id=?",
+        store.time(),
+        id);
+    record(id, "CONNECT_REQUEST_WITHDRAWN", store.revision(d) + 1, Map.of("invitationId", invitationId));
+    return key == null
+        ? store.json.valueToTree(view(store.deal(id)))
+        : remembered(scope, key, request, view(store.deal(id)));
+  }
+
+  @Transactional
+  public Object respondConnectRequest(UUID id, CooperationDtos.ConnectResponse request) {
+    var d = portalLocked(id);
+    rev(d, request.expectedRevision());
+    if (!"CONTACTED".equals(d.get("status"))) {
+      throw conflict("Lời mời kết nối không còn ở trạng thái chờ phản hồi.");
+    }
+    if (store.optional("select id from cooperation_proposal where deal_id=? limit 1", id).isPresent()) {
+      throw conflict("Thương hiệu đã phát hành đề xuất hợp tác chính thức; hãy phản hồi đề xuất.");
+    }
+    var inviteRow = store.optional(
+        "select * from cooperation_invitation where deal_id=? and kind='CONNECT_REQUEST'"
+            + " order by created_at desc limit 1 for update",
+        id);
+    if (inviteRow.isEmpty()) {
+      throw conflict("Không tìm thấy lời mời kết nối.");
+    }
+    var invite = inviteRow.get();
+    if (!"PENDING".equals(invite.get("status"))) {
+      throw conflict("Lời mời kết nối đã được phản hồi, thu hồi hoặc thay thế.");
+    }
+    if (!CooperationDelivery.instant(invite.get("expires_at")).isAfter(store.now())) {
+      store.db.update("update cooperation_invitation set status='EXPIRED' where id=?", invite.get("id"));
+      throw conflict("Lời mời kết nối đã hết hạn.");
+    }
+    boolean interested = "INTERESTED".equals(request.response());
+    String note = request.note() == null || request.note().isBlank() ? null : request.note().trim();
+    store.db.update(
+        "update cooperation_invitation set status=?,response_note=?,responded_at=? where id=?",
+        interested ? "INTERESTED" : "DECLINED",
+        note,
+        store.time(),
+        invite.get("id"));
+    if (interested) {
+      store.db.update(
+          "update cooperation_deal set revision=revision+1,updated_at=? where id=?",
+          store.time(),
+          id);
+    } else {
+      store.db.update(
+          "update cooperation_deal set status='DECLINED',revision=revision+1,updated_at=? where id=?",
+          store.time(),
+          id);
+      stages(id, "DECLINED");
+    }
+    record(
+        id,
+        interested ? "CONNECT_INTERESTED" : "CONNECT_DECLINED",
+        store.revision(d) + 1,
+        Map.of("invitationId", invite.get("id")));
+    if (notificationService != null && d.get("brand_user_id") != null) {
+      UUID brandUserId = uuid(d.get("brand_user_id"));
+      notificationService.createAndDispatch(
+          brandUserId,
+          interested
+              ? com.influencermatch.backend.notification.enums.NotificationType.COOPERATION_INVITATION
+              : com.influencermatch.backend.notification.enums.NotificationType.COLLABORATION_REJECTED,
+          interested ? "Nhà sáng tạo quan tâm lời mời kết nối" : "Nhà sáng tạo từ chối lời mời kết nối",
+          interested
+              ? "Nhà sáng tạo đã đồng ý kết nối. Hãy mở hồ sơ để soạn đề xuất hợp tác chính thức."
+              : "Nhà sáng tạo đã từ chối lời mời kết nối.",
+          "DEAL",
+          id);
+    }
+    return view(store.deal(id));
+  }
+
   @Transactional
   public JsonNode propose(UUID campaign, UUID id, CooperationDtos.Proposal request, String key) {
     var d = locked(campaign, id);
     return proposeLocked(d, request, key, "OFFER");
   }
 
+  @Transactional
+  public JsonNode proposeAndSend(
+      UUID campaign, UUID id, CooperationDtos.ProposeAndSend request, String key) {
+    var d = locked(campaign, id);
+    String scope = "propose-send:" + id;
+    var cached = key == null ? null : replay(scope, key, request);
+    if (cached != null) return cached;
+    proposeLocked(d, request.proposal(), null, "OFFER");
+    var updated = store.deal(id);
+    long newRev = store.revision(updated);
+    var deliveryResult = sendLocked(
+        campaign,
+        updated,
+        new CooperationDtos.Send(newRev, request.deliveryMethod(), null));
+    var out = new LinkedHashMap<String, Object>();
+    out.put("deal", view(store.deal(id)));
+    out.put("delivery", deliveryResult);
+    return remembered(scope, key, request, out);
+  }
+
   JsonNode proposeLocked(
       Map<String, Object> d, CooperationDtos.Proposal request, String key, String kind) {
     UUID id = uuid(d.get("id"));
     String scope = "proposal:" + id;
-    var cached = replay(scope, key, request);
+    var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
     rev(d, request.expectedRevision());
     mutable(d);
@@ -608,15 +791,23 @@ public class DealService {
         id);
     stages(id, "NEGOTIATING");
     record(id, kind, revision, Map.of("proposalRevision", revision));
-    return remembered(scope, key, request, view(store.deal(id)));
+    return key == null
+        ? store.json.valueToTree(view(store.deal(id)))
+        : remembered(scope, key, request, view(store.deal(id)));
   }
 
   @Transactional
   public JsonNode send(UUID campaign, UUID id, CooperationDtos.Send request, String key) {
     var d = locked(campaign, id);
     String scope = "send:" + id;
-    var cached = replay(scope, key, request);
+    var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
+    var result = sendLocked(campaign, d, request);
+    return remembered(scope, key, request, result);
+  }
+
+  private Map<String, Object> sendLocked(UUID campaign, Map<String, Object> d, CooperationDtos.Send request) {
+    UUID id = uuid(d.get("id"));
     rev(d, request.expectedRevision());
     mutable(d);
     currentOwnership(d);
@@ -649,7 +840,7 @@ public class DealService {
         "INVITATION_CREATED",
         store.revision(d),
         Map.of("invitationId", result.get("invitationId")));
-    return remembered(scope, key, request, result);
+    return result;
   }
 
   private Optional<Map<String, Object>> currentInvitation(Object dealId, Map<String, Object> proposal) {
@@ -840,7 +1031,7 @@ public class DealService {
     var d = locked(campaign, id);
     fresh(Permission.MANAGE_OWN_COLLABORATION);
     String scope = "confirm:" + id;
-    var cached = replay(scope, key, request);
+    var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
     rev(d, request.expectedRevision());
     mutable(d);
@@ -849,7 +1040,83 @@ public class DealService {
     if (Boolean.TRUE.equals(d.get("econtract_invitation")))
       throw conflict("Creator cần xác nhận hợp tác trong Creator Portal.");
     if (hasHandContract(id)) throw conflict("Creator cần nộp bản ký hai bên và xác nhận hợp tác.");
+    if ("DOCUMENT_REQUIRED".equals(request.contractPolicy())) {
+      throw new ValidationException("Vui lòng sử dụng quy trình hợp đồng điện tử hoặc tải lên hợp đồng ký tay.");
+    }
     return finalizeDeal(campaign, id, request, key, scope, d, p, null, request);
+  }
+
+  @Transactional
+  public JsonNode acceptCounteroffer(
+      UUID campaign, UUID id, CooperationDtos.Revision request, String key) {
+    Permissions.require(Permission.MANAGE_OWN_COLLABORATION);
+    var d = locked(campaign, id);
+    fresh(Permission.MANAGE_OWN_COLLABORATION);
+    String scope = "accept-counteroffer:" + id;
+    var cached = key == null ? null : replay(scope, key, request);
+    if (cached != null) return cached;
+    rev(d, request.expectedRevision());
+    mutable(d);
+    currentOwnership(d);
+    var p = store.latest(id);
+    if (!"COUNTEROFFER".equals(p.get("kind"))) {
+      throw conflict("Chỉ có thể chấp nhận khi bản mới nhất là đề xuất thay đổi của Creator.");
+    }
+    requireInvitationNotBudgetExpired(id, p);
+    if (hasHandContract(id)) {
+      throw conflict("Hồ sơ ký tay cần bản hợp đồng ký hai bên cho đề xuất hiện tại.");
+    }
+    UUID creatorUserId = uuid(p.get("author_id"));
+    if (creatorUserId == null) {
+      throw conflict("Không xác định được tác giả đề xuất thay đổi.");
+    }
+    store.db.update(
+        "update cooperation_deal set accepted_revision=?,accepted_by=?,accepted_at=?,updated_at=?"
+            + " where id=?",
+        p.get("revision"),
+        creatorUserId,
+        store.time(),
+        store.time(),
+        id);
+    boolean electronic = Boolean.TRUE.equals(d.get("econtract_invitation"))
+        || (eContract != null && eContract.enabled());
+    if (electronic) {
+      store.db.update("update cooperation_deal set econtract_invitation=true where id=?", id);
+    }
+    var result = finalizeDeal(
+        campaign,
+        id,
+        new CooperationDtos.Confirm(
+            request.expectedRevision(),
+            "PORTAL",
+            null,
+            null,
+            null,
+            null,
+            electronic ? "VERIFIED_SIGNATURE_REQUIRED" : "NONE"),
+        key,
+        scope,
+        store.deal(id),
+        p,
+        null,
+        request);
+    if (electronic) {
+      store.db.update(
+          "insert into cooperation_econtract(collaboration_id,proposal_id) values(?,?)",
+          UUID.fromString(result.path("collaborationId").asText()),
+          p.get("id"));
+    }
+    if (notificationService != null) {
+      notificationService.createAndDispatch(
+          creatorUserId,
+          com.influencermatch.backend.notification.enums.NotificationType.COOPERATION_PROPOSAL_ACCEPTED,
+          "Thương hiệu đã chấp nhận đề xuất thay đổi",
+          "Thương hiệu đã đồng ý bản đề xuất số " + p.get("revision")
+              + (electronic ? ". Chờ Thương hiệu chuẩn bị hợp đồng điện tử." : ". Hợp tác đã được xác nhận."),
+          "DEAL",
+          id);
+    }
+    return result;
   }
 
   private JsonNode finalizeDeal(UUID campaign, UUID id, CooperationDtos.Confirm request, String key,
@@ -1280,12 +1547,16 @@ public class DealService {
       if (!"PLANNED".equals(c.get("status")))
         throw conflict("Only PLANNED collaboration may start");
       if (!"NONE".equals(c.get("contract_policy"))) {
+        UUID collabId = uuid(d.get("collaboration_id"));
         var effective = store.db.queryForList(
-            "select status,verification_level from effective_collaboration_contract where collaboration_id=? for update",
-            d.get("collaboration_id"));
+            "select collaboration_id,status,verification_level,draft_key,draft_sha256,final_key,final_sha256 from effective_collaboration_contract where collaboration_id=? for update",
+            collabId);
         boolean satisfied = effective.stream().anyMatch(contract ->
             ("SIGNED".equals(contract.get("status")) &&
-                ("OTP_CONFIRMED".equals(contract.get("verification_level")) || "PROVIDER_VERIFIED".equals(contract.get("verification_level"))))
+                ("OTP_CONFIRMED".equals(contract.get("verification_level"))
+                    || "PROVIDER_VERIFIED".equals(contract.get("verification_level"))
+                    || ("HAND_SIGNED_UPLOAD".equals(contract.get("verification_level"))
+                        && handContracts.verifyFinalEvidence(collabId, contract))))
             || ("DOCUMENT_REQUIRED".equals(c.get("contract_policy")) && "EXTERNAL_UPLOADED".equals(contract.get("status"))));
         if (!satisfied) throw conflict("Collaboration contract requirement is not satisfied");
       }
@@ -1372,7 +1643,7 @@ public class DealService {
     locked(campaign, request.dealId());
     fresh(Permission.MANAGE_OWN_COLLABORATION);
     String scope = "legacy-confirm:" + request.dealId();
-    var cached = replay(scope, key, request);
+    var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
     store.one(
         "select id from relationship where id=? and campaign_id=?",

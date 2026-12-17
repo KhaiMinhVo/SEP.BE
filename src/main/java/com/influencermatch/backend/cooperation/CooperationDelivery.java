@@ -78,6 +78,19 @@ public class CooperationDelivery {
   }
 
   @Transactional(propagation = Propagation.MANDATORY)
+  public Map<String, Object> enqueueConnect(Map<String, Object> d, String message, String requestedMethod) {
+    UUID id = uuid(d.get("id"));
+    if (store
+        .optional(
+            "select id from cooperation_invitation where deal_id=? and kind='CONNECT_REQUEST' and"
+                + " status='PENDING' and expires_at>?",
+            id,
+            store.time())
+        .isPresent()) throw conflict("Đã có lời mời kết nối đang chờ phản hồi");
+    return enqueueInternal(d, null, "CONNECT_REQUEST", message == null ? null : message.trim(), requestedMethod);
+  }
+
+  @Transactional(propagation = Propagation.MANDATORY)
   public Map<String, Object> enqueue(Map<String, Object> d, Map<String, Object> p, String requestedMethod) {
     UUID id = uuid(d.get("id"));
     long revision = ((Number) p.get("revision")).longValue();
@@ -89,6 +102,13 @@ public class CooperationDelivery {
             revision,
             store.time())
         .isPresent()) throw conflict("Current proposal already has a live invitation");
+    return enqueueInternal(d, revision, "COLLABORATION_OFFER", null, requestedMethod);
+  }
+
+  private Map<String, Object> enqueueInternal(
+      Map<String, Object> d, Long revision, String kind, String message, String requestedMethod) {
+    UUID id = uuid(d.get("id"));
+    boolean isConnect = "CONNECT_REQUEST".equals(kind);
     String email = null;
     UUID owner = null;
     if (d.get("master_id") != null) {
@@ -119,15 +139,27 @@ public class CooperationDelivery {
     String token = HexFormat.of().formatHex(bytes);
     UUID invitation = UUID.randomUUID(), job = UUID.randomUUID();
     String link = invitationLink(token);
-    store.db.update(
-        "insert into cooperation_invitation(id,deal_id,proposal_revision,token_hash,status,expires_at,created_at)"
-            + " values(?,?,?,?,'PENDING',?,?)",
-        invitation,
-        id,
-        revision,
-        DealService.hash(token),
-        java.sql.Timestamp.from(store.now().plus(Duration.ofDays(7))),
-        store.time());
+    if (isConnect) {
+      store.db.update(
+          "insert into cooperation_invitation(id,deal_id,proposal_revision,kind,message,token_hash,status,expires_at,created_at)"
+              + " values(?,null,'CONNECT_REQUEST',?,?,?,'PENDING',?,?)",
+          invitation,
+          id,
+          message,
+          DealService.hash(token),
+          java.sql.Timestamp.from(store.now().plus(Duration.ofDays(7))),
+          store.time());
+    } else {
+      store.db.update(
+          "insert into cooperation_invitation(id,deal_id,proposal_revision,token_hash,status,expires_at,created_at)"
+              + " values(?,?,?,?,'PENDING',?,?)",
+          invitation,
+          id,
+          revision,
+          DealService.hash(token),
+          java.sql.Timestamp.from(store.now().plus(Duration.ofDays(7))),
+          store.time());
+    }
     store.db.update(
         "insert into cooperation_email_job(id,invitation_id,status,next_attempt_at,payload,delivery_method)"
             + " values(?,?,?,?,?,?)",
@@ -137,38 +169,41 @@ public class CooperationDelivery {
         sendEmail ? store.time() : null,
         cipher.encrypt(sendEmail ? email : "", link), method);
     if (notifyPortal) {
+      String notifTitle = isConnect ? "Lời mời kết nối từ nhãn hàng" : "Lời mời hợp tác từ nhãn hàng";
+      String notifBody = isConnect
+          ? "Nhãn hàng muốn kết nối trao đổi hợp tác chiến dịch với bạn."
+          : "Nhãn hàng đã gửi cho bạn một đề xuất hợp tác chiến dịch.";
       if (notificationService != null) {
         notificationService.createAndDispatch(
             owner,
             com.influencermatch.backend.notification.enums.NotificationType.COOPERATION_INVITATION,
-            "Lời mời hợp tác từ nhãn hàng",
-            "Nhãn hàng đã gửi cho bạn một đề xuất hợp tác chiến dịch.",
+            notifTitle,
+            notifBody,
             "COOPERATION_DEAL",
             id);
       } else {
         store.db.update(
             "insert into"
                 + " notification(id,user_id,type,title,message,entity_type,entity_id,is_read,created_at)"
-                + " values(?,?,'COOPERATION_INVITATION','Lời mời hợp tác từ nhãn hàng','Nhãn hàng đã gửi cho bạn một đề xuất hợp tác chiến dịch.','COOPERATION_DEAL',?,false,?)",
+                + " values(?,?,'COOPERATION_INVITATION',?,?,'COOPERATION_DEAL',?,false,?)",
             UUID.randomUUID(),
             owner,
+            notifTitle,
+            notifBody,
             id,
             store.time());
       }
     }
     if (sendEmail) events.publishEvent(new Queued(job));
-    return Map.of(
-        "invitationId",
-        invitation,
-        "dealId",
-        id,
-        "proposalRevision",
-        revision,
-        "emailStatus",
-        emailStatus,
-        "portalNotificationCreated",
-        notifyPortal,
-        "deliveryMethod", method);
+    var out = new LinkedHashMap<String, Object>();
+    out.put("invitationId", invitation);
+    out.put("dealId", id);
+    if (revision != null) out.put("proposalRevision", revision);
+    out.put("kind", kind);
+    out.put("emailStatus", emailStatus);
+    out.put("portalNotificationCreated", notifyPortal);
+    out.put("deliveryMethod", method);
+    return out;
   }
 
   static void validateDeliveryMethod(String method, boolean portal, boolean email) {
@@ -191,9 +226,13 @@ public class CooperationDelivery {
     if (!"PENDING".equals(i.get("status")) || !instant(i.get("expires_at")).isAfter(store.now()))
       return false;
     var d = store.deal(uuid(i.get("deal_id")));
-    if (!Set.of("CONTACTED", "NEGOTIATING").contains(d.get("status"))) return false;
-    var p = store.latest(uuid(i.get("deal_id")));
-    if (!p.get("revision").equals(i.get("proposal_revision"))) return false;
+    if ("CONNECT_REQUEST".equals(i.get("kind"))) {
+      if (!"CONTACTED".equals(d.get("status"))) return false;
+    } else {
+      if (!Set.of("CONTACTED", "NEGOTIATING").contains(d.get("status"))) return false;
+      var p = store.latest(uuid(i.get("deal_id")));
+      if (!p.get("revision").equals(i.get("proposal_revision"))) return false;
+    }
     for (var m : store.members(uuid(d.get("id"))))
       if (!Objects.equals(m.get("master_id"), d.get("master_id"))) return false;
     return true;
@@ -258,11 +297,11 @@ public class CooperationDelivery {
     // An unowned channel may have been claimed since delivery. Minimal public preview
     // remains available; authenticated continuation separately verifies its current owner.
     var d = store.deal(uuid(i.get("deal_id")));
-    var p = store.latest(uuid(i.get("deal_id")));
+    boolean isConnect = "CONNECT_REQUEST".equals(i.get("kind"));
     if (!"PENDING".equals(i.get("status")) || !instant(i.get("expires_at")).isAfter(store.now())
-        || !Set.of("CONTACTED", "NEGOTIATING").contains(d.get("status"))
-        || !p.get("revision").equals(i.get("proposal_revision"))
-        || d.get("master_id") != null && !valid(i))
+        || !(isConnect ? "CONTACTED".equals(d.get("status")) : Set.of("CONTACTED", "NEGOTIATING").contains(d.get("status")))
+        || (!isConnect && !store.latest(uuid(i.get("deal_id"))).get("revision").equals(i.get("proposal_revision")))
+        || (d.get("master_id") != null && !valid(i)))
       throw conflict("Invitation is expired or replaced");
     var data =
         store.one(
@@ -270,13 +309,18 @@ public class CooperationDelivery {
                 + " c.id=d.campaign_id join brand_profile b on b.id=c.brand_profile_id where"
                 + " d.id=?",
             i.get("deal_id"));
+    String previewMsg = isConnect && i.get("message") != null && !i.get("message").toString().isBlank()
+        ? i.get("message").toString()
+        : (isConnect ? "Sign in to respond to the Brand's connection request" : "Sign in to view your cooperation proposal");
     return Map.of(
+        "kind",
+        isConnect ? "CONNECT_REQUEST" : "COLLABORATION_OFFER",
         "brandName",
         data.get("business_name"),
         "campaignName",
         data.get("name"),
         "message",
-        "Sign in to view your cooperation proposal",
+        previewMsg,
         "expiresAt",
         i.get("expires_at"));
   }

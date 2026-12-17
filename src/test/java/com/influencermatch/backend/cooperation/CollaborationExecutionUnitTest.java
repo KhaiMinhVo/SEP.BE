@@ -141,4 +141,55 @@ class CollaborationExecutionUnitTest {
         .isInstanceOf(ForbiddenException.class);
     noWrites();
   }
+
+  @Test
+  void brandReportsOffPlatformPaymentAfterAcceptance() {
+    collaboration.put("status", "COMPLETED");
+    collaboration.put("payment_status", "PENDING");
+    when(history.snapshot(id)).thenAnswer(inv -> Map.of(
+        "id", id, "status", collaboration.get("status"), "paymentStatus", "BRAND_REPORTED"));
+    when(deals.remembered(anyString(), anyString(), any(), any())).thenAnswer(inv -> inv.getArgument(3));
+
+    var res = service.reportPayment(id, new ExecutionDtos.PaymentReport("FT123", "Transferred"), "pay-rep-1");
+
+    assertThat(res.path("paymentStatus").asText()).isEqualTo("BRAND_REPORTED");
+    verify(db).update(startsWith("update collaboration set payment_status='BRAND_REPORTED'"), any(), eq(id));
+    verify(audit).record(eq("PAYMENT_BRAND_REPORTED"), eq("COLLABORATION"), eq(id), isNull(), any(), isNull());
+  }
+
+  @Test
+  void brandCannotReportPaymentWhileInProgress() {
+    collaboration.put("status", "IN_PROGRESS");
+    collaboration.put("payment_status", "PENDING");
+
+    assertThatThrownBy(() -> service.reportPayment(id, new ExecutionDtos.PaymentReport("FT123", null), "pay-rep-2"))
+        .isInstanceOf(BusinessException.class);
+    noWrites();
+  }
+
+  @Test
+  void creatorConfirmsOrDisputesReportedPayment() {
+    var creator = TestActors.user(Role.CREATOR);
+    TestActors.authenticate(creator);
+    UUID masterId = UUID.randomUUID();
+    collaboration.put("status", "COMPLETED");
+    collaboration.put("payment_status", "BRAND_REPORTED");
+    collaboration.put("master_id", masterId);
+    when(deals.canAccessCollaboration(creator.getId(), id)).thenReturn(true);
+    when(deals.remembered(anyString(), anyString(), any(), any())).thenAnswer(inv -> inv.getArgument(3));
+    when(history.snapshot(id)).thenAnswer(inv -> Map.of(
+        "id", id, "status", "COMPLETED", "paymentStatus", collaboration.get("payment_status")));
+
+    assertThatThrownBy(() -> service.confirmPayment(id, new ExecutionDtos.PaymentConfirmation(false, " "), "pay-cfm-0"))
+        .isInstanceOf(ValidationException.class);
+
+    when(db.update(startsWith("update collaboration set payment_status=?"), any(Object[].class)))
+        .thenAnswer(inv -> {
+          collaboration.put("payment_status", inv.getArgument(1));
+          return 1;
+        });
+
+    var paid = service.confirmPayment(id, new ExecutionDtos.PaymentConfirmation(true, "OK"), "pay-cfm-1");
+    assertThat(paid.path("paymentStatus").asText()).isEqualTo("PAID");
+  }
 }

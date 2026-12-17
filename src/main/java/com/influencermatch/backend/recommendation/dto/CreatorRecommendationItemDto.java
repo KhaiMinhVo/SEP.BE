@@ -37,5 +37,6 @@ public class CreatorRecommendationItemDto {
   private Boolean isScoreReady;
   private Boolean isProvisional;
   private String recommendationTier; // HISTORY_SUPPORTED | LIMITED_HISTORY
+  private FeeEstimateDto feeEstimate;
 }
 

@@ -37,4 +37,14 @@ public interface CollaborationRepository extends JpaRepository<Collaboration, UU
           + " :masterId) and c.status = :status order by c.updatedAt desc")
   List<Collaboration> findByMasterIdAndStatus(
       @Param("masterId") UUID masterId, @Param("status") CollaborationStatus status);
+
+  @Query(
+      "select distinct c from Collaboration c join fetch c.campaign join fetch c.creator left join"
+          + " fetch c.master where c.status = :status and c.agreedFee is not null and c.agreedFee >"
+          + " 0 and (c.creator.id in :creatorIds or c.master.id in :masterIds or"
+          + " c.creator.master.id in :masterIds)")
+  List<Collaboration> findCompletedWithFeeForCreators(
+      @Param("status") CollaborationStatus status,
+      @Param("creatorIds") java.util.Collection<UUID> creatorIds,
+      @Param("masterIds") java.util.Collection<UUID> masterIds);
 }

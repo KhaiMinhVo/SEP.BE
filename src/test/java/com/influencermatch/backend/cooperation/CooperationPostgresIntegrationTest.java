@@ -566,10 +566,49 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
     assertThat(count("collaboration")).isOne();
   }
 
+  // Simulate a legacy invitation whose delivery row is no longer available.
+  void published(UUID id, int revision) {
+    jdbc.update("""
+        insert into cooperation_history(id,deal_id,actor_id,action,revision,metadata,created_at)
+        select ?,deal_id,author_id,'INVITATION_CREATED',revision,'{}'::jsonb,created_at
+        from cooperation_proposal where deal_id=? and revision=?
+        """, UUID.randomUUID(), id, revision);
+  }
+
+  @Test
+  void onlyChangedPublishedOffersCount() throws Exception {
+    var c = channel(true);
+    UUID id = prepared(List.of(c), 100000);
+    String url = "/creators/portal/cooperation-deals/" + id;
+    call(creator, get(url), null, 404);
+    call(creator, post(url + "/accept"), Map.of("expectedRevision", 2), 409);
+    published(id, 2);
+    var body = proposal(2, List.of(c), 150000);
+    for (int i=0; i<2; i++)
+      call(creator, post(url + "/counteroffers").header("Idempotency-Key", "retry"), body, 200);
+    call(brand, post(root()+"/"+id+"/proposals").header("Idempotency-Key","draft"),
+        proposal(3,List.of(c),180000),200);
+    var result = call(creator, get(url), null, 200).path("data");
+    assertThat(result.path("proposal").path("fee").asInt()).isEqualTo(150000);
+    assertThat(result.path("creatorResponseCount").asInt()).isOne();
+    assertThat(result.path("brandResponseCount").asInt()).isZero();
+    published(id, 4);
+    jdbc.update("""
+        insert into cooperation_proposal(id,deal_id,revision,author_id,kind,fee,currency,deliverables,terms,created_at,kpi_type,kpi_target)
+        select ?,deal_id,5,author_id,kind,fee,currency,deliverables,terms,created_at,kpi_type,kpi_target
+        from cooperation_proposal where deal_id=? and revision=4
+        """, UUID.randomUUID(), id);
+    published(id, 5);
+    result = call(creator, get(url), null, 200).path("data");
+    assertThat(result.path("brandResponseCount").asInt()).isOne();
+    assertThat(result.path("creatorResponseCount").asInt()).isOne();
+  }
+
   @Test
   void portalAcceptanceIsRevisionBoundAndCounterofferCannotSelfApprove() throws Exception {
     var c = channel(true);
     UUID id = prepared(List.of(c), 100000);
+    published(id, 2);
     call(
         creator,
         post("/creators/portal/cooperation-deals/" + id + "/accept"),
@@ -585,6 +624,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         post(root() + "/" + id + "/confirm").header("Idempotency-Key", "stale-accept"),
         Map.of("expectedRevision", 3, "agreementSource", "PORTAL"),
         409);
+    published(id, 3);
     call(
         creator,
         post("/creators/portal/cooperation-deals/" + id + "/counteroffers")
@@ -603,6 +643,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
   void acceptedPortalTermsCanBeConfirmed() throws Exception {
     var c = channel(true);
     UUID id = prepared(List.of(c), 100000);
+    published(id, 2);
     call(
         creator,
         post("/creators/portal/cooperation-deals/" + id + "/accept"),
@@ -633,6 +674,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         200).path("data");
     assertThat(proposed.path("proposal").path("kpiType").asText()).isEqualTo("VIEWS");
     assertThat(proposed.path("proposal").path("kpiTarget").asLong()).isEqualTo(5000L);
+    published(id, 2);
     call(creator, post("/creators/portal/cooperation-deals/" + id + "/accept"),
         Map.of("expectedRevision", 2), 200);
     var confirmed = call(brand, post(root() + "/" + id + "/confirm")
@@ -972,6 +1014,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
     assertThat(call(brand, get("/cooperation-invitations/" + invitation + "/email-delivery"), null, 200).path("data").path("active").asBoolean()).isFalse();
     call(creator, post("/creators/portal/cooperation-deals/" + id + "/accept"), Map.of("expectedRevision", 2), 409);
     UUID other = prepared(List.of(channel(true)), 100000);
+    published(other, 2);
     var declined = call(creator, post("/creators/portal/cooperation-deals/" + other + "/decline"), Map.of("expectedRevision", 2), 200).path("data");
     assertThat(declined.path("status").asText()).isEqualTo("DECLINED");
     assertThat(count("collaboration")).isZero();

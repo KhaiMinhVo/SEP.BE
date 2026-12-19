@@ -29,6 +29,10 @@ public interface CopilotDomainAdapter {
     return CopilotIntent.GENERAL_INQUIRY;
   }
 
+  default boolean canAnswerDeterministically(CopilotEvidence evidence, String sanitizedQuestion) {
+    return false;
+  }
+
   CopilotEvidence collectEvidence(AuthorizedCopilotContext context, CopilotIntent intent);
 
   CopilotPromptContext buildPromptContext(

@@ -23,8 +23,8 @@ import org.springframework.stereotype.Component;
 @Slf4j
 public class GeminiAiProviderGateway implements AiProviderGateway {
 
-  private static final int MAX_PROMPT_CHARS = 12_000;
-  private static final int MAX_OUTPUT_TOKENS = 1024;
+  private static final int MAX_PROMPT_CHARS = 8_000;
+  private static final int MAX_OUTPUT_TOKENS = 500;
 
   private final GeminiProperties geminiProperties;
   private final ObjectMapper objectMapper;

@@ -6,6 +6,7 @@ public enum ErrorCode {
   CHANNEL_PLATFORM_ALREADY_LINKED(HttpStatus.CONFLICT, "A channel is already linked for this platform"),
   CHANNEL_UNLINK_BLOCKED(HttpStatus.CONFLICT, "This channel has a live invitation or collaboration"),
   CREATOR_PROFILE_REVISION_CONFLICT(HttpStatus.CONFLICT, "Creator profile revision changed"),
+  DEAL_DRAFT_NOT_ALLOWED(HttpStatus.CONFLICT, "Đề xuất đã được gửi trước đó. Bạn có thể chỉnh sửa và gửi đề xuất mới để tiếp tục thương lượng."),
   DEAL_REVISION_CONFLICT(HttpStatus.CONFLICT, "Deal revision changed"),
   DEAL_STATE_CONFLICT(HttpStatus.CONFLICT, "Deal workflow conflict"),
   COLLABORATION_VIDEO_REQUIRED(HttpStatus.CONFLICT, "Video submission required"),

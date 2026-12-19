@@ -775,7 +775,19 @@ public class DealService {
   @Transactional
   public JsonNode propose(UUID campaign, UUID id, CooperationDtos.Proposal request, String key) {
     var d = locked(campaign, id);
-    return proposeLocked(d, request, key, "OFFER");
+    return proposeLocked(d, request, key, "OFFER", true);
+  }
+
+  @Transactional
+  public JsonNode prepareSignature(UUID campaign, UUID id, CooperationDtos.Proposal request, String key) {
+    var d = locked(campaign, id);
+    if (Boolean.TRUE.equals(d.get("econtract_invitation")) || (!hasHandContract(id) && eContract.enabled()))
+      throw conflict("Thỏa thuận này sử dụng hợp đồng điện tử.");
+    String scope = "prepare-signature:" + id;
+    var cached = key == null ? null : replay(scope, key, request);
+    if (cached != null) return cached;
+    var result = proposeLocked(d, request, null, "OFFER");
+    return key == null ? result : remembered(scope, key, request, result);
   }
 
   @Transactional
@@ -800,10 +812,18 @@ public class DealService {
 
   JsonNode proposeLocked(
       Map<String, Object> d, CooperationDtos.Proposal request, String key, String kind) {
+    return proposeLocked(d, request, key, kind, false);
+  }
+
+  private JsonNode proposeLocked(Map<String, Object> d, CooperationDtos.Proposal request,
+      String key, String kind, boolean draft) {
     UUID id = uuid(d.get("id"));
     String scope = "proposal:" + id;
     var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
+    if (draft && proposalRows(id).stream().anyMatch(row -> row.get("sent_at") != null))
+      throw new BusinessException(ErrorCode.DEAL_DRAFT_NOT_ALLOWED,
+          "Đề xuất đã được gửi trước đó. Bạn có thể chỉnh sửa và gửi đề xuất mới để tiếp tục thương lượng.");
     rev(d, request.expectedRevision());
     mutable(d);
     currentOwnership(d);

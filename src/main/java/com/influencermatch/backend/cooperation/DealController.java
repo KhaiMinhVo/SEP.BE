@@ -60,6 +60,15 @@ public class DealController {
     return ApiResponse.ok(deals.propose(campaignId, dealId, body, key));
   }
 
+  @PostMapping("/campaigns/{campaignId}/deals/{dealId}/proposals/prepare-signature")
+  @PreAuthorize("hasAuthority('MANAGE_OWN_RELATIONSHIP')")
+  public ApiResponse<?> prepareSignature(
+      @PathVariable UUID campaignId, @PathVariable UUID dealId,
+      @Valid @RequestBody CooperationDtos.Proposal body,
+      @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+    return ApiResponse.ok(deals.prepareSignature(campaignId, dealId, body, key));
+  }
+
   @PostMapping("/campaigns/{campaignId}/deals/{dealId}/proposals/send")
   @PreAuthorize("hasAuthority('MANAGE_OWN_RELATIONSHIP')")
   public ApiResponse<?> proposeAndSend(

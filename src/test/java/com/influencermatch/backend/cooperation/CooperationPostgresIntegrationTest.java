@@ -134,6 +134,14 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         select id from cooperation_invitation where deal_id=? and kind='CONNECT_REQUEST'
         and message='Hello' and proposal_revision is null and status='PENDING'
         """, UUID.class, id)).containsExactly(UUID.fromString(result.path("invitationId").asText()));
+    var draft = call(brand, post(root() + "/" + id + "/proposals").header("Idempotency-Key", "draft-after-connect"),
+        proposal(2, List.of(channel), 100000), 200).path("data");
+    assertThat(draft.path("proposalDraft").asBoolean()).isTrue();
+    assertThat(draft.path("brandResponseCount").asInt()).isZero();
+    assertThat(draft.hasNonNull("lastSentProposal")).isFalse();
+    assertThat(jdbc.queryForObject(
+        "select count(*) from cooperation_invitation where deal_id=? and kind='COLLABORATION_OFFER'",
+        Integer.class, id)).isZero();
   }
 
   String root() {
@@ -599,10 +607,15 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
     call(creator, get(url), null, 404);
     call(creator, post(url + "/accept"), Map.of("expectedRevision", 2), 409);
     published(id, 2);
+    var rejected = call(brand, post(root()+"/"+id+"/proposals").header("Idempotency-Key","blocked"),
+        proposal(2,List.of(c),180000),409);
+    assertThat(rejected.path("code").asText()).isEqualTo("DEAL_DRAFT_NOT_ALLOWED");
     var body = proposal(2, List.of(c), 150000);
     for (int i=0; i<2; i++)
       call(creator, post(url + "/counteroffers").header("Idempotency-Key", "retry"), body, 200);
     call(brand, post(root()+"/"+id+"/proposals").header("Idempotency-Key","draft"),
+        proposal(3,List.of(c),180000),409);
+    call(brand, post(root()+"/"+id+"/proposals/prepare-signature").header("Idempotency-Key","prepare"),
         proposal(3,List.of(c),180000),200);
     var result = call(creator, get(url), null, 200).path("data");
     assertThat(result.path("proposal").path("fee").asInt()).isEqualTo(150000);
@@ -632,7 +645,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         200);
     call(
         brand,
-        post(root() + "/" + id + "/proposals").header("Idempotency-Key", "new-offer"),
+        post(root() + "/" + id + "/proposals/prepare-signature").header("Idempotency-Key", "new-offer"),
         proposal(2, List.of(c), 200000),
         200);
     call(
@@ -1280,7 +1293,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
             "select id from cooperation_email_job where invitation_id=?", UUID.class, inv);
     call(
         brand,
-        post(root() + "/" + id + "/proposals").header("Idempotency-Key", "replace"),
+        post(root() + "/" + id + "/proposals/prepare-signature").header("Idempotency-Key", "replace"),
         proposal(2, List.of(c), 150000),
         200);
     worker.process(job);

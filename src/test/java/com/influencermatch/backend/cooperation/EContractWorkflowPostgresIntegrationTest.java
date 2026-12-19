@@ -50,6 +50,8 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     request(owner,portal+"/counteroffers",terms,200);
     terms.put("expectedRevision",3);
     terms.put("fee",10500);
+    request(brand,path+"/proposals",terms,409);
+    request(brand,path+"/proposals/prepare-signature",terms,409);
     var body = Map.of("proposal",terms,"deliveryMethod","PORTAL_ONLY");
     request(brand,path+"/proposals/send",body,200,"send-once");
     request(brand,path+"/proposals/send",body,200,"send-once");
@@ -294,8 +296,15 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
       request(brand,path+"/proposals",Map.of("expectedRevision",revision,"fee",16000,"currency","VND","terms","Terms","deliverables",units),200);
       request(brand,path+"/invitations",Map.of("expectedRevision",++revision,"deliveryMethod",deliveryMethod),200);
     }
-    request(brand,path+"/proposals",Map.of("expectedRevision",revision,"fee",fee,"currency","VND","terms","Terms","deliverables",units),200);
-    var response = request(brand,path+"/invitations",Map.of("expectedRevision",++revision,"deliveryMethod",deliveryMethod),200);
+    if (checkBudgetBoundary) {
+      var excessive = Map.of("expectedRevision",revision,"fee",16001,"currency","VND","terms","Terms","deliverables",units);
+      request(brand,path+"/proposals/send",Map.of("proposal",excessive,"deliveryMethod",deliveryMethod),409);
+      assertThat(jdbc.queryForObject("select count(*) from cooperation_invitation where deal_id=? and status='PENDING'",
+          Integer.class,UUID.fromString(id))).isOne();
+    }
+    var proposal = Map.of("expectedRevision",revision,"fee",fee,"currency","VND","terms","Terms","deliverables",units);
+    var response = request(brand,path+"/proposals/send",Map.of("proposal",proposal,"deliveryMethod",deliveryMethod),200).path("delivery");
+    revision++;
     return new Invite(creator,"/creators/portal/cooperation-deals/"+id,UUID.fromString(response.path("invitationId").asText()),revision);
   }
 

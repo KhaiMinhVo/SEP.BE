@@ -108,6 +108,14 @@ public class CampaignHistoryController {
         .body(ApiResponse.ok(service.video(id, collaborationId, deliverableId, submissionId)));
   }
 
+  @GetMapping("/campaigns/{id}/history/learning-summary")
+  @Operation(
+      summary = "Read campaign post-campaign M1 learning record summary",
+      description = "Read-only owner summary distinguishing completed collaborations, recorded evidence, M1-eligible evidence and policy exclusions without cross-brand exposure.")
+  public ApiResponse<LearningSummary> learningSummary(@PathVariable UUID id) {
+    return ApiResponse.ok(service.learningSummary(id));
+  }
+
   @GetMapping("/campaigns/{id}/duplicate-brief/preview")
   @Operation(
       summary = "Preview Duplicate Brief without writes or quota",

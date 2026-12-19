@@ -96,6 +96,19 @@ public class CollaborationController {
             service.getCampaignCollaborations(id, status, pageable)));
   }
 
+  @GetMapping("/campaigns/{id}/collaborations/operational-summary")
+  @PreAuthorize("hasAuthority('MANAGE_OWN_COLLABORATION')")
+  @Operation(
+      summary = "Get campaign-wide operational health and action items",
+      description = "Owned campaign. Returns non-paginated operational summary across all collaborations for Action Center and Health Monitor.")
+  @ApiResponse(responseCode = "200", description = "Operational summary retrieved")
+  public ResponseEntity<com.influencermatch.backend.common.dto.ApiResponse<java.util.List<CollaborationOperationalItemDto>>>
+      getOperationalSummary(@PathVariable UUID id) {
+    return ResponseEntity.ok(
+        com.influencermatch.backend.common.dto.ApiResponse.ok(
+            service.getOperationalSummary(id)));
+  }
+
   @GetMapping("/collaborations/{id}")
   @PreAuthorize("(hasRole('BRAND') and hasAuthority('MANAGE_OWN_COLLABORATION')) or (hasRole('CREATOR') and hasAuthority('RESPOND_OWN_COOPERATION'))")
   @Operation(

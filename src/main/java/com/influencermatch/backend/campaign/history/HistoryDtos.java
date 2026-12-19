@@ -169,4 +169,15 @@ public final class HistoryDtos {
       @NotNull @Valid CampaignRequest draft) {}
 
   public record DuplicateResult(CampaignResponse campaign, CopyOrigin source) {}
+
+  public record LearningSummary(
+      int completedCollaborations,
+      int recordedCompletionEvidence,
+      int m1EligibleEvidence,
+      int excludedByPolicy,
+      int cancelledCount,
+      int terminatedCount,
+      int eligibleCreatorsCount,
+      String policyWindow,
+      String gateRuleSummary) {}
 }

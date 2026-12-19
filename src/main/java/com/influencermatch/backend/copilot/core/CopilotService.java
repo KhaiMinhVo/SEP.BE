@@ -113,6 +113,11 @@ public class CopilotService {
         adapter.resolveContext(actor, request.context(), request.workflow(), locale);
 
     CopilotIntent intent = adapter.resolveIntent(question);
+    var local = adapter.localAnswer(request.requestId(), context, intent, question);
+    if (local.isPresent()) {
+      usageTracker.recordDeterministic();
+      return withSafeActions(local.get());
+    }
     CopilotEvidence evidence = adapter.collectEvidence(context, intent);
     if (!evidence.available()) {
       usageTracker.recordFallback();
@@ -216,6 +221,11 @@ public class CopilotService {
             suggestedQuestions,
             safeActions,
             evidence.asOf());
+    aiResponse = withSafeActions(adapter.verifyAnswer(aiResponse, evidence));
+    if (aiResponse.mode() != CopilotMode.AI) {
+      usageTracker.recordFallback();
+      return aiResponse;
+    }
     usageTracker.putCache(cacheKey, aiResponse);
     return aiResponse;
   }

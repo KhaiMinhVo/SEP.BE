@@ -33,6 +33,16 @@ public interface CopilotDomainAdapter {
     return false;
   }
 
+  /** Optional domain-owned response for calculations that must not be delegated to a model. */
+  default java.util.Optional<CopilotChatResponse> localAnswer(
+      String requestId, AuthorizedCopilotContext context, CopilotIntent intent, String question) {
+    return java.util.Optional.empty();
+  }
+
+  default CopilotChatResponse verifyAnswer(CopilotChatResponse response, CopilotEvidence evidence) {
+    return response;
+  }
+
   CopilotEvidence collectEvidence(AuthorizedCopilotContext context, CopilotIntent intent);
 
   CopilotPromptContext buildPromptContext(

@@ -69,6 +69,12 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     assertThat(accepted.path("creatorResponseCount").asInt()).isEqualTo(2);
   }
 
+  private JsonNode askAboutContract(UUID collaboration, String question) throws Exception {
+    return call(brand,post("/copilot/chat"),Map.of("requestId",UUID.randomUUID(),"domain","COMMERCIAL",
+        "workflow","WF-02","context",Map.of("campaignId",campaign,"entityType","COLLABORATION","entityId",collaboration),
+        "locale","vi","question",question),200).path("data");
+  }
+
   @Test
   void confirmsBeforeSigningAndRequiresTheCurrentPdfAndBothSignatures() throws Exception {
     when(provider.enabled()).thenReturn(true);
@@ -157,6 +163,13 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     var released = request(brand,path+"/refresh",null,200);
     assertThat(released.path("brandSigned").asBoolean()).isTrue();
     assertThat(released.path("released").asBoolean()).isTrue();
+    var previewRisk=askAboutContract(id,"Những lời mời nào có nguy cơ hết hạn?");
+    assertThat(previewRisk.path("answer").asText()).contains("6.000");
+    assertThat(previewRisk.path("sections").get(0).path("rows").size()).isEqualTo(3);
+    assertThat(previewRisk.toString()).containsOnlyOnce("Nguy cơ hết hạn");
+    var signingReport=askAboutContract(id,"Hợp đồng này đang chờ ai ký?");
+    assertThat(signingReport.path("answer").asText()).contains("nhà sáng tạo");
+    assertThat(signingReport.toString()).doesNotContain("client_name","client_tax_code",brand.getEmail());
     assertThat(invitationState(high)).isEqualTo("PENDING");
     request(brand,path+"/refresh",null,200);
     assertThat(jdbc.queryForObject("select count(*) from notification where entity_id=? and type='COOPERATION_CONTRACT_READY'",
@@ -206,6 +219,8 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     assertThat(jdbc.queryForObject("select count(*) from collaboration_contract where collaboration_id=?",Integer.class,id)).isEqualTo(1);
     assertThat(budget().path("availableToInvite").asInt()).isEqualTo(6000);
     assertThat(budget().path("signedOrRecordedBudget").asInt()).isEqualTo(10000);
+    assertThat(askAboutContract(id,"Hợp đồng này đang chờ ai ký?").path("answer").asText()).contains("bản ký cuối");
+    assertThat(askAboutContract(id,"Lời mời nào có nguy cơ hết hạn?").path("answer").asText()).contains("6.000");
     assertThat(invitationState(high)).isEqualTo("EXPIRED");
     assertThat(invitationState(firstLow)).isEqualTo("PENDING");
     assertThat(invitationState(secondLow)).isEqualTo("PENDING");

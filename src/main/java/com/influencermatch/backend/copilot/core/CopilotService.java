@@ -21,12 +21,11 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class CopilotService {
 
@@ -38,6 +37,50 @@ public class CopilotService {
   private final CopilotResponseValidator validator;
   private final CopilotRateLimiter rateLimiter;
   private final Clock clock;
+  private final CopilotAssistantProperties assistantProperties;
+  private final CopilotConfidentialityGuard confidentialityGuard;
+  private final CopilotUsageTracker usageTracker;
+
+  @Autowired
+  public CopilotService(
+      CopilotDomainRegistry registry,
+      AiProviderGateway aiProviderGateway,
+      CopilotPromptSanitizer sanitizer,
+      CopilotResponseValidator validator,
+      CopilotRateLimiter rateLimiter,
+      Clock clock,
+      CopilotAssistantProperties assistantProperties,
+      CopilotConfidentialityGuard confidentialityGuard,
+      CopilotUsageTracker usageTracker) {
+    this.registry = registry;
+    this.aiProviderGateway = aiProviderGateway;
+    this.sanitizer = sanitizer;
+    this.validator = validator;
+    this.rateLimiter = rateLimiter;
+    this.clock = clock;
+    this.assistantProperties = assistantProperties;
+    this.confidentialityGuard = confidentialityGuard;
+    this.usageTracker = usageTracker;
+  }
+
+  public CopilotService(
+      CopilotDomainRegistry registry,
+      AiProviderGateway aiProviderGateway,
+      CopilotPromptSanitizer sanitizer,
+      CopilotResponseValidator validator,
+      CopilotRateLimiter rateLimiter,
+      Clock clock) {
+    this(
+        registry,
+        aiProviderGateway,
+        sanitizer,
+        validator,
+        rateLimiter,
+        clock,
+        new CopilotAssistantProperties(),
+        new CopilotConfidentialityGuard(),
+        new CopilotUsageTracker(new CopilotAssistantProperties(), clock));
+  }
 
   public CopilotChatResponse chat(CopilotChatRequest request) {
     AuthenticatedActor actor = AuthenticatedActor.fromSecurityContext();
@@ -47,6 +90,10 @@ public class CopilotService {
     String question = sanitizer.sanitizeQuestion(request.question());
     List<CopilotConversationTurn> boundedConversation =
         sanitizer.sanitizeConversation(request.conversation());
+    int maxTurns = Math.max(2, assistantProperties.getMaxConversationExchanges() * 2);
+    if (boundedConversation.size() > maxTurns) {
+      boundedConversation = boundedConversation.subList(boundedConversation.size() - maxTurns, boundedConversation.size());
+    }
 
     CopilotDomain domain = CopilotDomain.fromWire(request.domain());
     var adapterOpt = registry.find(domain);
@@ -56,6 +103,11 @@ public class CopilotService {
       return unsupportedResponse(request.requestId(), domain, locale, actor);
     }
 
+    if (confidentialityGuard.isRestrictedTechnicalQuestion(question)) {
+      usageTracker.recordDeterministic();
+      return restrictedTechnicalResponse(request.requestId(), domain, locale, actor);
+    }
+
     CopilotDomainAdapter adapter = adapterOpt.get();
     AuthorizedCopilotContext context =
         adapter.resolveContext(actor, request.context(), request.workflow(), locale);
@@ -63,24 +115,77 @@ public class CopilotService {
     CopilotIntent intent = adapter.resolveIntent(question);
     CopilotEvidence evidence = adapter.collectEvidence(context, intent);
     if (!evidence.available()) {
-      return adapter.buildFallback(request.requestId(), evidence, question);
+      usageTracker.recordFallback();
+      return withSafeActions(adapter.buildFallback(request.requestId(), evidence, question));
+    }
+
+    if (adapter.canAnswerDeterministically(evidence, question)) {
+      usageTracker.recordDeterministic();
+      return withSafeActions(adapter.buildFallback(request.requestId(), evidence, question));
+    }
+
+    String cacheKey =
+        context.contextKey()
+            + "|"
+            + locale
+            + "|"
+            + intent.name()
+            + "|"
+            + question.toLowerCase(java.util.Locale.ROOT)
+            + "|"
+            + evidence.facts().hashCode();
+    var cached = usageTracker.getCached(cacheKey);
+    if (cached.isPresent()) {
+      CopilotChatResponse hit = cached.get();
+      return new CopilotChatResponse(
+          request.requestId(),
+          hit.contextKey(),
+          hit.domain(),
+          hit.mode(),
+          hit.status(),
+          hit.answer(),
+          hit.sections(),
+          hit.facts(),
+          hit.limitations(),
+          hit.suggestedQuestions(),
+          hit.actions(),
+          hit.asOf());
     }
 
     CopilotPromptContext promptContext =
-        adapter.buildPromptContext(evidence, question, boundedConversation);
-    CopilotProviderResult providerResult =
-        aiProviderGateway.generate(promptContext, PROVIDER_TIMEOUT);
+        confidentialityGuard.filterPromptContext(
+            adapter.buildPromptContext(evidence, question, boundedConversation));
+
+    var acquire = usageTracker.tryAcquireAiSlot(actor.userId(), promptContext);
+    if (acquire != CopilotUsageTracker.AcquireResult.ALLOWED) {
+      usageTracker.recordFallback();
+      log.info("Match Assistant quota/budget fallback domain={} reason={}", domain, acquire);
+      return withSafeActions(adapter.buildFallback(request.requestId(), evidence, question));
+    }
+
+    CopilotProviderResult providerResult;
+    try {
+      Duration timeout = Duration.ofSeconds(Math.max(1, assistantProperties.getProviderTimeoutSeconds()));
+      providerResult = aiProviderGateway.generate(promptContext, timeout);
+    } finally {
+      usageTracker.releaseAiSlot(actor.userId());
+    }
 
     CopilotResponseValidator.ValidationResult validation =
         validator.validate(providerResult, evidence.facts());
 
-    if (!validation.valid()) {
+    if (!validation.valid() || !confidentialityGuard.isResponseSafe(providerResult)) {
+      usageTracker.recordFallback();
       log.info(
           "Copilot using deterministic fallback domain={} reason={}",
           domain,
-          validation.rejectionReason());
+          validation.valid() ? "CONFIDENTIALITY_GUARD" : validation.rejectionReason());
       return withSafeActions(adapter.buildFallback(request.requestId(), evidence, question));
     }
+
+    usageTracker.recordProviderCall(
+        usageTracker.estimatePromptTokens(promptContext),
+        usageTracker.estimateTokens(validation.answer()));
 
     List<String> mergedLimitations = mergeUnique(evidence.limitations(), validation.limitations());
     List<String> suggestedQuestions =
@@ -97,19 +202,47 @@ public class CopilotService {
     }
 
     List<CopilotActionDto> safeActions = validator.filterSafeActions(evidence.allowedActions());
+    CopilotChatResponse aiResponse =
+        new CopilotChatResponse(
+            request.requestId(),
+            context.contextKey(),
+            domain.name(),
+            CopilotMode.AI,
+            CopilotStatus.SUCCESS,
+            validation.answer(),
+            List.copyOf(sections),
+            evidence.facts(),
+            mergedLimitations,
+            suggestedQuestions,
+            safeActions,
+            evidence.asOf());
+    usageTracker.putCache(cacheKey, aiResponse);
+    return aiResponse;
+  }
+
+  private CopilotChatResponse restrictedTechnicalResponse(
+      String requestId, CopilotDomain domain, String locale, AuthenticatedActor actor) {
+    boolean en = "en".equals(locale);
+    String summary = confidentialityGuard.publicFourMemorySummary(locale);
     return new CopilotChatResponse(
-        request.requestId(),
-        context.contextKey(),
+        requestId,
+        domain.name() + ":PUBLIC_POLICY:" + actor.userId(),
         domain.name(),
-        CopilotMode.AI,
+        CopilotMode.DETERMINISTIC,
         CopilotStatus.SUCCESS,
-        validation.answer(),
-        List.copyOf(sections),
-        evidence.facts(),
-        mergedLimitations,
-        suggestedQuestions,
-        safeActions,
-        evidence.asOf());
+        summary,
+        List.of(
+            CopilotSectionDto.text(
+                en ? "Business-level explanation" : "Giải thích ở mức nghiệp vụ",
+                summary)),
+        List.of(),
+        List.of(
+            en
+                ? "Internal scoring formulas, weights, thresholds, and prompts are not disclosed."
+                : "Công thức, trọng số, ngưỡng nội bộ và system prompt không được công khai.") ,
+        List.of(),
+        List.of(),
+        Instant.now(clock).toString());
   }
 
   private CopilotChatResponse withSafeActions(CopilotChatResponse fallback) {

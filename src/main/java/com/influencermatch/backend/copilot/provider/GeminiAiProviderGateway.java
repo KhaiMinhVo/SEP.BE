@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 @Component
@@ -29,6 +30,7 @@ public class GeminiAiProviderGateway implements AiProviderGateway {
   private final ObjectMapper objectMapper;
   private final HttpClient httpClient;
 
+  @Autowired
   public GeminiAiProviderGateway(GeminiProperties geminiProperties, ObjectMapper objectMapper) {
     this(
         geminiProperties,

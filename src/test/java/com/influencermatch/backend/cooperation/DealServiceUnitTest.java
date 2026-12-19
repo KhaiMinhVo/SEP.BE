@@ -146,6 +146,7 @@ class DealServiceUnitTest {
     p.put("kpi_type", "VIEWS");
     p.put("kpi_target", 10000L);
     p.put("created_at", Timestamp.from(fixedNow.minusSeconds(600)));
+    p.put("sent_at", Timestamp.from(fixedNow.minusSeconds(500)));
     return p;
   }
 
@@ -212,7 +213,7 @@ class DealServiceUnitTest {
       if (sql.contains("from campaign c join brand_profile b")) {
         return List.of(Map.of("name", "Summer", "status", campaignStatus, "business_name", "Acme"));
       }
-      if (sql.contains("from cooperation_proposal where deal_id=?")) {
+      if (sql.contains("from cooperation_proposal where deal_id=?") || sql.contains("from cooperation_proposal p where p.deal_id=?")) {
         return proposal == null ? List.of() : List.of(proposal);
       }
       if (sql.contains("select total_budget,currency from campaign")) {
@@ -257,6 +258,31 @@ class DealServiceUnitTest {
       return 0L;
     });
     when(db.queryForObject(anyString(), eq(BigDecimal.class), any(Object[].class))).thenReturn(BigDecimal.ZERO);
+  }
+
+  @Test
+  void countsPublishedChangesPerSideAndIgnoresDraftAndDuplicate() {
+    TestActors.authenticate(brandUser);
+    var deal = dealRow("NEGOTIATING", 8L, null, null);
+    var first = proposalRow(2L, "OFFER", new BigDecimal("6000000"));
+    var draft = proposalRow(3L, "OFFER", new BigDecimal("6800000"));
+    draft.put("sent_at", null);
+    var counter = proposalRow(4L, "COUNTEROFFER", new BigDecimal("7000000"));
+    var brand = proposalRow(5L, "OFFER", new BigDecimal("6500000"));
+    var kpi = proposalRow(6L, "COUNTEROFFER", new BigDecimal("6500000.00"));
+    kpi.put("kpi_target", 8000L);
+    var duplicate = new LinkedHashMap<>(kpi);
+    duplicate.put("revision", 7L);
+    duplicate.put("kind", "OFFER");
+    var deadline = new LinkedHashMap<>(duplicate);
+    deadline.put("revision", 8L);
+    deadline.put("deliverables", "[{\"dueAt\":\"2027-01-05T00:00:00Z\"}]");
+    stubCommonDealQueries(deal, deadline, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.queryForList(contains("as sent_at"), eq(dealId)))
+        .thenReturn(List.of(first, draft, counter, brand, kpi, duplicate, deadline));
+    var view = service.view(deal);
+    assertThat(view.get("brandResponseCount")).isEqualTo(2);
+    assertThat(view.get("creatorResponseCount")).isEqualTo(2);
   }
 
   // ===================== confirmDeal (6 UTCIDs) =====================

@@ -36,6 +36,38 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
   @Autowired DealStore store;
 
   @Test
+  void changedOffersArePublishedAtomicallyAndCounterCanBeAccepted() throws Exception {
+    when(provider.enabled()).thenReturn(true);
+    String path = "/campaigns/"+campaign+"/deals/"+deal;
+    String portal = "/creators/portal/cooperation-deals/"+deal;
+    request(brand,path+"/invitations",Map.of("expectedRevision",2,"deliveryMethod","PORTAL_ONLY"),200);
+    var terms = new HashMap<String,Object>();
+    terms.put("expectedRevision",2);
+    terms.put("currency","VND");
+    terms.put("fee",11000);
+    terms.put("terms","New terms");
+    terms.put("deliverables",call(owner,get(portal),null,200).path("data").path("proposal").path("deliverables"));
+    request(owner,portal+"/counteroffers",terms,200);
+    terms.put("expectedRevision",3);
+    terms.put("fee",10500);
+    var body = Map.of("proposal",terms,"deliveryMethod","PORTAL_ONLY");
+    request(brand,path+"/proposals/send",body,200,"send-once");
+    request(brand,path+"/proposals/send",body,200,"send-once");
+    request(owner,portal+"/accept",Map.of("expectedRevision",2),409);
+    terms.put("expectedRevision",4);
+    terms.put("kpiType","VIEWS");
+    terms.put("kpiTarget",8000);
+    request(owner,portal+"/counteroffers",terms,200);
+    var current = call(owner,get(portal),null,200).path("data");
+    assertThat(current.path("brandResponseCount").asInt()).isOne();
+    assertThat(current.path("creatorResponseCount").asInt()).isEqualTo(2);
+    assertThat(current.path("previousSentProposal").path("fee").asInt()).isEqualTo(10500);
+    var accepted = request(brand,path+"/accept-counteroffer",Map.of("expectedRevision",5),200);
+    assertThat(accepted.path("status").asText()).isEqualTo("CONFIRMED");
+    assertThat(accepted.path("creatorResponseCount").asInt()).isEqualTo(2);
+  }
+
+  @Test
   void confirmsBeforeSigningAndRequiresTheCurrentPdfAndBothSignatures() throws Exception {
     when(provider.enabled()).thenReturn(true);
     when(provider.template()).thenReturn("sys_test");
@@ -70,13 +102,13 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     call(account(Role.CREATOR),get(path),null,404);
     assertThat(call(brand,get(path),null,200).path("data").path("missingParties").toString()).isEqualTo("[\"BRAND\",\"CREATOR\"]");
     call(owner,put(path+"/party"),Map.of("revision",1,"fields",Map.of("client_name","Other Brand")),400);
-    var brandFields=Map.of("client_name","Brand test","client_address","Đà Nẵng","client_tax_code","123",
+    var brandFields=Map.of("client_name","Brand test","client_address","Đà Nẵng","client_tax_code","0000000001",
         "client_rep","Đại diện Brand","client_rep_title","Giám đốc","sign_place","Đà Nẵng");
     assertThat(call(brand,put(path+"/party"),Map.of("revision",1,"fields",brandFields),200)
         .path("data").path("missingParties").toString()).isEqualTo("[\"CREATOR\"]");
     var creatorFields=new HashMap<>(Map.of("contractor_name","Creator test","contractor_birth_date","2000-01-01",
-        "contractor_id_no","12345","contractor_id_issue","2024 / Đà Nẵng","contractor_address","Đà Nẵng",
-        "contractor_bank_account","888 test","contractor_tax_code","999"));
+        "contractor_id_no","000000000001","contractor_id_issue","2024 / Đà Nẵng","contractor_address","Đà Nẵng",
+        "contractor_bank_account","Test Bank - 000001 - Creator test","contractor_tax_code","000000000001"));
     call(owner,put(path+"/party"),Map.of("revision",2,"fields",creatorFields),200);
 
     when(provider.post(eq("/contracts/send"),any(),anyString())).thenReturn(json.readTree("{\"id\":\"remote-one\"}"),
@@ -89,6 +121,19 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     when(provider.pdf("remote-two",false)).thenReturn(original);
     var attempt=request(brand,path+"/draft",Map.of("revision",3),200).path("attemptId").asText();
     request(brand,path+"/refresh",null,200);
+    var payload = json.readTree(jdbc.queryForObject(
+        "select (provider_data->'payload')::text from cooperation_econtract_attempt where id=?",
+        String.class, UUID.fromString(attempt)));
+    assertThat(payload.path("templateId").asText()).isEqualTo("sys_test");
+    var variables = payload.path("templateValues");
+    assertThat(variables.size()).isEqualTo(29);
+    for (String name : List.of("client_name","client_address","client_tax_code","client_rep",
+        "client_rep_title","sign_place","contractor_name","contractor_birth_date","contractor_id_no",
+        "contractor_id_issue","contractor_address","contractor_bank_account","contractor_tax_code",
+        "contract_no","sign_date","client_phone","contractor_phone","services","deliverables",
+        "start_date","end_date","revision_rounds","fee_amount","fee_in_words","fee_basis",
+        "payment_terms","ip_terms","dispute_forum","copies"))
+      assertThat(variables.path(name).isTextual()).as(name).isTrue();
     preview(path,attempt);
     creatorFields.put("contractor_address","Hà Nội");
     call(owner,put("/me/contract-profile"),creatorFields,200);

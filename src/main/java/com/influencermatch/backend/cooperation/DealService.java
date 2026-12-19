@@ -369,7 +369,44 @@ public class DealService {
         .toList();
   }
 
+
+  // A saved OFFER is private until issued. Old deals may only retain the audit event.
+  private List<Map<String,Object>> proposalRows(Object id) {
+    return store.db.queryForList("""
+        select p.*, case when p.kind='COUNTEROFFER' then p.created_at else coalesce(
+          (select min(i.created_at) from cooperation_invitation i where i.deal_id=p.deal_id
+            and i.kind='COLLABORATION_OFFER' and i.proposal_revision=p.revision),
+          (select min(h.created_at) from cooperation_history h where h.deal_id=p.deal_id
+            and ((h.action in ('INVITATION_CREATED','PROPOSAL_ACCEPTED') and h.revision=p.revision)
+              or (h.action='DEAL_CONFIRMED' and h.metadata->>'proposalRevision'=p.revision::text)))
+        ) end as sent_at
+        from cooperation_proposal p where p.deal_id=? order by p.revision
+        """, id);
+  }
+
+  private static boolean changed(Map<String,Object> before, Map<String,Object> after) {
+    for (String field : List.of("fee","currency","terms","kpi_type","kpi_target","deliverables")) {
+      Object a = before.get(field), b = after.get(field);
+      if (a instanceof BigDecimal x && b instanceof BigDecimal y) {
+        if (x.compareTo(y) != 0) return true;
+      } else if (!Objects.equals(a,b)) return true;
+    }
+    return false;
+  }
+
+  private void requirePublished(UUID id, Map<String,Object> proposal) {
+    if (currentInvitation(id, proposal).filter(i -> "TIMEOUT".equals(i.get("expiration_reason"))).isPresent())
+      throw conflict("Lời mời đã hết hạn. Hãy liên hệ thương hiệu để nhận lời mời mới.");
+    if (proposalRows(id).stream().noneMatch(row -> row.get("sent_at") != null
+        && row.get("id").equals(proposal.get("id"))))
+      throw conflict("Đề xuất này chưa được gửi. Hãy chờ thương hiệu gửi phiên bản mới.");
+  }
+
   Map<String, Object> view(Map<String, Object> d) {
+    return view(d, false);
+  }
+
+  private Map<String, Object> view(Map<String, Object> d, boolean portal) {
     var v = new LinkedHashMap<String, Object>();
     var info = store.one("select c.name,c.status,c.image_url,b.business_name from campaign c join brand_profile b on b.id=c.brand_profile_id where c.id=?", d.get("campaign_id"));
     v.put("campaignName", info.get("name"));
@@ -385,7 +422,8 @@ public class DealService {
     v.put("econtractInvitation", Boolean.TRUE.equals(d.get("econtract_invitation")));
     v.put("econtractAvailable", Boolean.TRUE.equals(d.get("econtract_invitation"))
         || (!hasHandContract && eContract != null && eContract.enabled()));
-    v.put("connectRequest", connectRequestView(uuid(d.get("id"))));
+    var connection = connectRequestView(uuid(d.get("id")));
+    v.put("connectRequest", connection);
     for (String k :
         List.of(
             "id",
@@ -414,31 +452,34 @@ public class DealService {
                         "username",
                         m.get("user_name")))
             .toList());
-    var p =
-        store.optional(
-            "select * from cooperation_proposal where deal_id=? order by revision desc limit 1",
-            d.get("id"));
-    v.put("proposal", p.map(this::proposalView).orElse(null));
-    v.put("invitationExpirationReason", p.flatMap(proposal -> currentInvitation(d.get("id"), proposal))
+    var rows = proposalRows(d.get("id"));
+    Map<String,Object> last = null, previous = null;
+    int brand = 0, creator = 0;
+    v.put("offeredFee", null);
+    v.put("counterofferFee", null);
+    for (var row : rows) {
+      if (row.get("sent_at") == null) continue;
+      boolean offer = "OFFER".equals(row.get("kind"));
+      if (last != null && changed(last, row)) {
+        if (offer) brand++;
+        else creator++;
+      }
+      v.put(offer ? "offeredFee" : "counterofferFee", row.get("fee"));
+      previous = last;
+      last = row;
+    }
+    var latest = rows.isEmpty() ? null : rows.getLast();
+    if (portal && last == null && "NONE".equals(connection.get("status")))
+      throw new NotFoundException("Deal not found");
+    v.put("brandResponseCount", brand);
+    v.put("creatorResponseCount", creator);
+    v.put("lastSentProposal", last == null ? null : proposalView(last));
+    v.put("previousSentProposal", previous == null ? null : proposalView(previous));
+    v.put("proposalDraft", latest != last);
+    var visible = portal ? last : latest;
+    v.put("proposal", visible == null ? null : proposalView(visible));
+    v.put("invitationExpirationReason", visible == null ? null : currentInvitation(d.get("id"), visible)
         .map(invitation -> invitation.get("expiration_reason")).orElse(null));
-    v.put(
-        "offeredFee",
-        store
-            .optional(
-                "select fee from cooperation_proposal where deal_id=? and kind='OFFER' order by"
-                    + " revision desc limit 1",
-                d.get("id"))
-            .map(r -> r.get("fee"))
-            .orElse(null));
-    v.put(
-        "counterofferFee",
-        store
-            .optional(
-                "select fee from cooperation_proposal where deal_id=? and kind='COUNTEROFFER' order"
-                    + " by revision desc limit 1",
-                d.get("id"))
-            .map(r -> r.get("fee"))
-            .orElse(null));
     v.put(
         "agreedFee",
         d.get("collaboration_id") == null
@@ -484,6 +525,7 @@ public class DealService {
     view.put("kpiType", p.get("kpi_type"));
     view.put("kpiTarget", p.get("kpi_target"));
     view.put("createdAt", p.get("created_at"));
+    view.put("sentAt", p.get("sent_at"));
     return view;
   }
 
@@ -494,8 +536,15 @@ public class DealService {
   }
 
   Object historyRows(UUID id) {
+    return historyRows(id, false);
+  }
+
+  private Object historyRows(UUID id, boolean portal) {
+    var rows = proposalRows(id).stream().filter(p -> !portal || p.get("sent_at") != null).toList();
     var events =
         historyReader.dealEvents(id).stream()
+            .filter(e -> !portal || !"OFFER".equals(e.get("action")) || rows.stream()
+                .anyMatch(p -> p.get("revision").equals(e.get("revision"))))
             .map(
                 r -> {
                   var m = new LinkedHashMap<String, Object>();
@@ -507,12 +556,7 @@ public class DealService {
                   return m;
                 })
             .toList();
-    var proposals =
-        store
-            .db
-            .queryForList(
-                "select * from cooperation_proposal where deal_id=? order by revision", id)
-            .stream()
+    var proposals = rows.stream()
             .map(this::proposalView)
             .toList();
     return Map.of("events", events, "proposals", proposals);
@@ -845,9 +889,11 @@ public class DealService {
 
   private Optional<Map<String, Object>> currentInvitation(Object dealId, Map<String, Object> proposal) {
     return store.optional("""
-        select expiration_reason from cooperation_invitation
+        select case when expiration_reason is null and
+            (status='EXPIRED' or (status='PENDING' and expires_at <= ?)) then 'TIMEOUT'
+            else expiration_reason end as expiration_reason from cooperation_invitation
         where deal_id=? and proposal_revision=? order by created_at desc, id desc limit 1
-        """, dealId, proposal.get("revision"));
+        """, store.time(), dealId, proposal.get("revision"));
   }
 
   private void requireInvitationNotBudgetExpired(UUID dealId, Map<String, Object> proposal) {
@@ -899,7 +945,7 @@ public class DealService {
             actor())) {
       try {
         portalAccess(d);
-        result.add(view(d));
+        result.add(view(d, true));
       } catch (NotFoundException | ForbiddenException ignored) {
       }
     }
@@ -910,7 +956,7 @@ public class DealService {
   public Object portalGet(UUID id) {
     var d = store.deal(id);
     portalAccess(d);
-    return view(d);
+    return view(d, true);
   }
 
   @Transactional
@@ -922,6 +968,7 @@ public class DealService {
     mutable(d);
     var p = store.latest(id);
     requireInvitationNotBudgetExpired(id, p);
+    requirePublished(id, p);
     if (action.equals("accept") && !"OFFER".equals(p.get("kind")))
       throw conflict("Brand must issue an offer before acceptance");
     if (action.equals("accept")) {
@@ -1008,7 +1055,10 @@ public class DealService {
   @Transactional
   public JsonNode counter(UUID id, CooperationDtos.Proposal p, String key) {
     var d = portalLocked(id);
+    var cached = key == null ? null : replay("proposal:" + id, key, p);
+    if (cached != null) return cached;
     var proposal = store.latest(id);
+    requirePublished(id, proposal);
     requireInvitationNotBudgetExpired(id, proposal);
     if (!"OFFER".equals(proposal.get("kind")))
       throw conflict("Wait for a Brand offer before countering");
@@ -1017,7 +1067,7 @@ public class DealService {
       notificationService.createAndDispatch(
           uuid(d.get("brand_user_id")),
           com.influencermatch.backend.notification.enums.NotificationType.COOPERATION_COUNTEROFFER,
-          "Creator gửi đề xuất thay đổi (Counter-offer)",
+          "Nhà sáng tạo gửi đề xuất thay đổi",
           "Creator vừa gửi đề xuất điều chỉnh ngân sách hoặc điều khoản hợp tác.",
           "DEAL",
           id);
@@ -1678,7 +1728,11 @@ public class DealService {
     if (collaboration == null) return null;
     return store.optional("""
         select case when a.state='DECLINED' then 'DECLINED'
-          when a.state='COMPLETED' then 'SIGNED'
+          when a.state='COMPLETED' and exists (
+            select 1 from collaboration_contract cc where cc.collaboration_id=e.collaboration_id
+              and cc.proposal_id=e.proposal_id and cc.signing_method='ECONTRACT'
+              and cc.status='SIGNED' and cc.final_key is not null
+          ) then 'SIGNED'
           when a.state='SIGNING' and a.released then 'WAITING_CREATOR'
           else 'WAITING_BRAND' end as status
         from cooperation_econtract e left join cooperation_econtract_attempt a on a.id=e.current_attempt
@@ -1907,6 +1961,6 @@ public class DealService {
   public Object portalHistory(UUID id) {
     var d = store.deal(id);
     portalAccess(d);
-    return historyRows(id);
+    return historyRows(id, true);
   }
 }

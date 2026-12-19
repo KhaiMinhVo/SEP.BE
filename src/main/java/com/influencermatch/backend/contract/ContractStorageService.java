@@ -33,6 +33,17 @@ public final class ContractStorageService {
 
   public record CertificateDeliverable(String title, String dueAt, String status) {}
 
+  public record CertificateArtifact(
+      String title,
+      String platform,
+      String postUrl,
+      String publishedAt,
+      String draftFileName,
+      String draftRevisionText,
+      String approvedAt,
+      String kpiEvidenceUrl
+  ) {}
+
   public record CertificateData(
       String collaborationCode,
       String campaignName,
@@ -45,7 +56,14 @@ public final class ContractStorageService {
       List<CertificateDeliverable> deliverables,
       String acceptedAt,
       String acceptedBy,
-      String metricSourceLabel
+      String metricSourceLabel,
+      String kpiTargetText,
+      String actualResultText,
+      String acceptanceCriteriaText,
+      String paymentStatusText,
+      String financialEvidenceRef,
+      String financialEvidenceUrl,
+      List<CertificateArtifact> artifacts
   ) {}
 
   public byte[] renderAcceptanceCertificate(CertificateData data) throws IOException {
@@ -69,6 +87,8 @@ public final class ContractStorageService {
     Font fLabel = new Font(base, 9.5f, Font.BOLD, inkMuted);
     Font fVal = new Font(base, 10, Font.NORMAL, inkDark);
     Font fValBold = new Font(base, 10, Font.BOLD, inkDark);
+    Font fLink = new Font(base, 8.5f, Font.UNDERLINE, brandPurple);
+    Font fSmall = new Font(base, 8.5f, Font.NORMAL, inkMuted);
     Font fTh = new Font(base, 9.5f, Font.BOLD, Color.WHITE);
     Font fStatus = new Font(base, 9.5f, Font.BOLD, greenText);
     Font fFoot = new Font(base, 8.5f, Font.ITALIC, inkMuted);
@@ -147,7 +167,7 @@ public final class ContractStorageService {
       }
       document.add(delTable);
 
-      Paragraph sec3 = new Paragraph("III. XÁC NHẬN NGHIỆM THU", fSection);
+      Paragraph sec3 = new Paragraph("III. XÁC NHẬN NGHIỆM THU & ĐỐI SOÁT", fSection);
       sec3.setSpacingBefore(14);
       sec3.setSpacingAfter(6);
       document.add(sec3);
@@ -157,7 +177,64 @@ public final class ContractStorageService {
       addInfoRow(accTable, "Thời điểm nghiệm thu", data.acceptedAt(), fLabel, fVal, bgPurpleSoft, borderLight);
       addInfoRow(accTable, "Đại diện nghiệm thu", data.acceptedBy(), fLabel, fVal, bgPurpleSoft, borderLight);
       addInfoRow(accTable, "Nguồn số liệu đối soát", data.metricSourceLabel(), fLabel, fVal, bgPurpleSoft, borderLight);
+      addInfoRow(accTable, "KPI kỳ vọng (thỏa thuận)", data.kpiTargetText(), fLabel, fVal, bgPurpleSoft, borderLight);
+      addInfoRow(accTable, "Kết quả thực tế nghiệm thu", data.actualResultText(), fLabel, fValBold, bgPurpleSoft, borderLight);
+      addInfoRow(accTable, "Tiêu chí nghiệm thu bàn giao", data.acceptanceCriteriaText(), fLabel, fVal, bgPurpleSoft, borderLight);
+      addInfoRow(accTable, "Trạng thái thanh toán trực tiếp", data.paymentStatusText(), fLabel, fValBold, bgPurpleSoft, borderLight);
+      addRefRow(accTable, "Tham chiếu bằng chứng KPI & tài chính", data.financialEvidenceRef(), data.financialEvidenceUrl(), fLabel, fVal, fLink, bgPurpleSoft, borderLight);
       document.add(accTable);
+
+      if (data.artifacts() != null && !data.artifacts().isEmpty()) {
+        Paragraph sec4 = new Paragraph("IV. ẤN PHẨM & LIÊN KẾT ĐỐI SOÁT", fSection);
+        sec4.setSpacingBefore(14);
+        sec4.setSpacingAfter(6);
+        document.add(sec4);
+
+        PdfPTable artTable = new PdfPTable(new float[]{24f, 28f, 30f, 18f});
+        artTable.setWidthPercentage(100);
+        for (String h : List.of("Ấn phẩm & Nền tảng", "Bản nháp đã duyệt", "Bài đăng chính thức", "Bằng chứng KPI")) {
+          PdfPCell hc = new PdfPCell(new Phrase(h, fTh));
+          hc.setBackgroundColor(brandPurple);
+          hc.setBorderColor(brandPurple);
+          hc.setPadding(6);
+          artTable.addCell(hc);
+        }
+        int aIdx = 1;
+        for (CertificateArtifact art : data.artifacts()) {
+          Color rowBg = (aIdx++ % 2 == 0) ? bgSoft : Color.WHITE;
+          Phrase col1 = new Phrase();
+          col1.add(new Phrase(nonBlank(art.title()) + "\n", fValBold));
+          col1.add(new Phrase(nonBlank(art.platform()), fSmall));
+          artTable.addCell(styledCell(col1, rowBg, borderLight));
+
+          Phrase col2 = new Phrase();
+          col2.add(new Phrase(nonBlank(art.draftFileName()) + "\n", fVal));
+          col2.add(new Phrase(nonBlank(art.draftRevisionText()) + " · Duyệt: " + nonBlank(art.approvedAt()), fSmall));
+          artTable.addCell(styledCell(col2, rowBg, borderLight));
+
+          Phrase col3 = new Phrase();
+          if (isHttpUrl(art.postUrl())) {
+            com.lowagie.text.Anchor postAnchor = new com.lowagie.text.Anchor(art.postUrl(), fLink);
+            postAnchor.setReference(art.postUrl());
+            col3.add(postAnchor);
+          } else {
+            col3.add(new Phrase("Chưa ghi nhận liên kết", fSmall));
+          }
+          col3.add(new Phrase("\nĐăng lúc: " + nonBlank(art.publishedAt()), fSmall));
+          artTable.addCell(styledCell(col3, rowBg, borderLight));
+
+          Phrase col4 = new Phrase();
+          if (isHttpUrl(art.kpiEvidenceUrl())) {
+            com.lowagie.text.Anchor evAnchor = new com.lowagie.text.Anchor("Mở bằng chứng\n" + art.kpiEvidenceUrl(), fLink);
+            evAnchor.setReference(art.kpiEvidenceUrl());
+            col4.add(evAnchor);
+          } else {
+            col4.add(new Phrase("—", fSmall));
+          }
+          artTable.addCell(styledCell(col4, rowBg, borderLight));
+        }
+        document.add(artTable);
+      }
 
       PdfPTable signTable = new PdfPTable(new float[]{50f, 50f});
       signTable.setWidthPercentage(100);
@@ -181,6 +258,52 @@ public final class ContractStorageService {
       document.close();
     }
     return out.toByteArray();
+  }
+
+  private static String nonBlank(String value) {
+    return value == null || value.isBlank() ? "—" : value;
+  }
+
+  private static boolean isHttpUrl(String value) {
+    return value != null && (value.startsWith("https://") || value.startsWith("http://"));
+  }
+
+  private static PdfPCell styledCell(Phrase phrase, Color bg, Color borderColor) {
+    PdfPCell cell = new PdfPCell(phrase);
+    cell.setBackgroundColor(bg);
+    cell.setBorderColor(borderColor);
+    cell.setPadding(6);
+    return cell;
+  }
+
+  private static void addRefRow(
+      PdfPTable table,
+      String label,
+      String refText,
+      String url,
+      Font fLabel,
+      Font fVal,
+      Font fLink,
+      Color labelBg,
+      Color borderColor) {
+    PdfPCell c1 = new PdfPCell(new Phrase(label, fLabel));
+    c1.setBackgroundColor(labelBg);
+    c1.setBorderColor(borderColor);
+    c1.setPadding(7);
+    table.addCell(c1);
+
+    Phrase p = new Phrase(nonBlank(refText), fVal);
+    if (isHttpUrl(url)) {
+      p.add(new Phrase("\n", fVal));
+      com.lowagie.text.Anchor anchor = new com.lowagie.text.Anchor(url, fLink);
+      anchor.setReference(url);
+      p.add(anchor);
+    }
+    PdfPCell c2 = new PdfPCell(p);
+    c2.setBackgroundColor(Color.WHITE);
+    c2.setBorderColor(borderColor);
+    c2.setPadding(7);
+    table.addCell(c2);
   }
 
   private static void addInfoRow(

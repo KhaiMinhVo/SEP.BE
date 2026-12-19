@@ -39,6 +39,11 @@ public interface CreatorRepository extends JpaRepository<Creator, UUID> {
   Optional<Creator> findLockedByPlatformAndExternalId(@Param("platform") String platform,@Param("externalId") String externalId);
   Optional<Creator> findByPlatformAndExternalId(String platform, String externalId);
 
+  @Query("select c from Creator c where upper(c.platform)=upper(:platform) "
+      + "and lower(c.userName)=lower(:username) and c.discoveryHidden=false")
+  List<Creator> findDiscoverableByPlatformAndUsername(
+      @Param("platform") String platform, @Param("username") String username);
+
   boolean existsByPlatformAndExternalIdIgnoreCaseAndIsStableIdFalse(String platform, String externalId);
 
   @Query("""

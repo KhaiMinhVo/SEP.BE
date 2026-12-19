@@ -85,7 +85,7 @@ AWARENESS, ENGAGEMENT, TRAFFIC, CONVERSION
           "contentType": "string – e.g. 'Short video review', 'Unboxing', 'Tutorial post'",
           "startDate": "YYYY-MM-DD (use user-specified date if given; otherwise default to %s)",
           "endDate": "YYYY-MM-DD (use user-specified date if given; otherwise default to %s)",
-          "platforms": ["array of platform enum values, e.g. ['TIKTOK', 'INSTAGRAM']"],
+          "platforms": ["array of platform enum values: TIKTOK, INSTAGRAM, FACEBOOK"],
           "niches": ["relevant niches, e.g. 'beauty', 'skincare', 'lifestyle'"],
           "locations": ["target locations, e.g. 'Vietnam', 'Ho Chi Minh City'"],
           "followerMin": number | null (minimum follower count, e.g. 10000),

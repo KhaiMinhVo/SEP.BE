@@ -150,6 +150,34 @@ class DataQualityServiceTest {
     when(metrics.pending(any())).thenReturn(Page.empty());service.pending(-1,1000);
     verify(metrics).pending(PageRequest.of(0,100));
   }
+  @Test void pendingReturnsFieldByFieldCompletenessInsteadOfOnlyTheCompositeScore(){
+    var m=pending();
+    m.getCreator().setAvatarUrl("https://example.test/avatar.jpg");
+    m.setBio("Liên hệ công việc: creator@example.test");
+    m.setFollowers(12000L);m.setAvgViews(new BigDecimal("4500"));m.setAvgLikes(new BigDecimal("320"));
+    m.setCategory("BEAUTY");m.setNiche("Beauty");m.setContact("creator@example.test");
+    when(metrics.pending(any())).thenReturn(new PageImpl<>(List.of(m)));
+
+    var item=service.pending(0,10).items().get(0);
+
+    assertThat(item.dataCompleteness().presentCount()).isEqualTo(7);
+    assertThat(item.dataCompleteness().totalCount()).isEqualTo(7);
+    assertThat(item.dataCompleteness().percent()).isEqualTo(100);
+    assertThat(item.dataCompleteness().fields()).allSatisfy(field->assertThat(field.present()).isTrue());
+  }
+  @Test void incompletePendingProfileListsEachMissingField(){
+    var m=pending();
+    when(metrics.pending(any())).thenReturn(new PageImpl<>(List.of(m)));
+
+    var completeness=service.pending(0,10).items().get(0).dataCompleteness();
+
+    assertThat(completeness.presentCount()).isZero();
+    assertThat(completeness.fields()).extracting("label").containsExactly(
+        "Ảnh đại diện","Tiểu sử kênh","Người theo dõi","Lượt xem trung bình",
+        "Lượt thích trung bình","Ngành hàng","Liên hệ công việc");
+    assertThat(completeness.fields()).extracting("detail").contains(
+        "Chưa có ảnh đại diện","Chưa có tiểu sử","Chưa có số người theo dõi","Chưa phân loại ngành hàng");
+  }
   @ParameterizedTest @ValueSource(strings={"UNKNOWN", " unknown "})
   void unresolvedNicheCannotBeApproved(String niche){
     var m=pending();

@@ -9,5 +9,7 @@ import com.influencermatch.backend.brand.service.*;
 public enum Platform {
   TIKTOK,
   INSTAGRAM,
+  FACEBOOK,
+  /** Legacy platform retained so existing records remain readable. */
   YOUTUBE
 }

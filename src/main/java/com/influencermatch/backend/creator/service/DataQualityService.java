@@ -15,6 +15,7 @@ import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -25,6 +26,8 @@ import org.springframework.transaction.annotation.Transactional;
 @RequiredArgsConstructor
 @PreAuthorize("hasAuthority('REVIEW_CREATOR_CLASSIFICATION')")
 public class DataQualityService {
+  private static final Pattern CONTACT_IN_BIO = Pattern.compile(
+      "(?i)(booking|contact|zalo|liên hệ|work|hợp tác|[\\w.-]+@[\\w.-]+\\.\\w+|0\\d{9,10})");
   private final DataQualityRepository metrics;
   private final CreatorRepository creators;
   private final EntityManager em;
@@ -153,7 +156,50 @@ public class DataQualityService {
     return new QualityItem(metric.getId(), c.getId(), c.getPlatform(), c.getUserName(), c.getDisplayName(),
         c.getProfileUrl(), metric.getNiche(), metric.getContentSummary(), metric.getDataConfidence(),
         metric.getCollectedAt(), metric.getQualityReviewedBy() == null ? null : metric.getQualityReviewedBy().getId(),
-        metric.getQualityReviewedAt(), metric.getCreatorType());
+        metric.getQualityReviewedAt(), metric.getCreatorType(), null, completeness(metric));
+  }
+
+  private DataCompleteness completeness(PublicCreatorMetric metric) {
+    var creator = metric.getCreator();
+    var fields = new ArrayList<CompletenessField>();
+    addCompletenessField(fields, "avatar", "Ảnh đại diện",
+        (creator.getAvatarUrl() != null && !creator.getAvatarUrl().isBlank())
+            || (creator.getAvatarStorageKey() != null && !creator.getAvatarStorageKey().isBlank()),
+        "Đã lưu ảnh đại diện", "Chưa có ảnh đại diện");
+    addCompletenessField(fields, "bio", "Tiểu sử kênh", hasText(metric.getBio()),
+        "Đã có tiểu sử", "Chưa có tiểu sử");
+    addCompletenessField(fields, "followers", "Người theo dõi", metric.getFollowers() != null && metric.getFollowers() > 0,
+        metric.getFollowers() == null ? "" : metric.getFollowers().toString(), "Chưa có số người theo dõi");
+    addCompletenessField(fields, "views", "Lượt xem trung bình", metric.getAvgViews() != null && metric.getAvgViews().signum() > 0,
+        metric.getAvgViews() == null ? "" : metric.getAvgViews().toPlainString(), "Chưa có lượt xem");
+    addCompletenessField(fields, "likes", "Lượt thích trung bình", metric.getAvgLikes() != null && metric.getAvgLikes().signum() > 0,
+        metric.getAvgLikes() == null ? "" : metric.getAvgLikes().toPlainString(), "Chưa có lượt thích");
+    boolean classified = hasUsableLabel(metric.getCategory(), "UNKNOWN", "GENERAL", "KHÁC")
+        && hasUsableLabel(metric.getNiche(), "UNKNOWN", "GENERAL", "KHÁC");
+    addCompletenessField(fields, "classification", "Ngành hàng", classified,
+        hasText(metric.getNiche()) ? metric.getNiche() : "", "Chưa phân loại ngành hàng");
+    boolean hasContact = hasText(metric.getContact())
+        || (metric.getBio() != null && CONTACT_IN_BIO.matcher(metric.getBio()).find());
+    addCompletenessField(fields, "contact", "Liên hệ công việc", hasContact,
+        hasText(metric.getContact()) ? "Đã có thông tin liên hệ" : "Tìm thấy trong tiểu sử",
+        "Chưa có thông tin liên hệ");
+    int present = (int) fields.stream().filter(CompletenessField::present).count();
+    return new DataCompleteness(present, fields.size(), Math.round(present * 100f / fields.size()), List.copyOf(fields));
+  }
+
+  private static void addCompletenessField(List<CompletenessField> fields, String key, String label,
+      boolean present, String presentDetail, String missingDetail) {
+    fields.add(new CompletenessField(key, label, present, present ? presentDetail : missingDetail));
+  }
+
+  private static boolean hasText(String value) {
+    return value != null && !value.isBlank();
+  }
+
+  private static boolean hasUsableLabel(String value, String... invalidValues) {
+    if (!hasText(value)) return false;
+    String normalized = value.trim();
+    return java.util.Arrays.stream(invalidValues).noneMatch(invalid -> invalid.equalsIgnoreCase(normalized));
   }
 
   @Transactional(readOnly = true)
@@ -231,6 +277,6 @@ public class DataQualityService {
         : "Chưa đủ độ tin cậy hoặc chưa xác định ngành hàng";
     return new QualityItem(value.metricId(), value.creatorId(), value.platform(), value.userName(), value.displayName(), value.profileUrl(),
         value.niche(), value.contentSummary(), value.dataConfidence(), value.collectedAt(), value.qualityReviewedBy(), value.qualityReviewedAt(),
-        value.creatorType(), new AuditImpact(eligible, reason, decision));
+        value.creatorType(), new AuditImpact(eligible, reason, decision), value.dataCompleteness());
   }
 }

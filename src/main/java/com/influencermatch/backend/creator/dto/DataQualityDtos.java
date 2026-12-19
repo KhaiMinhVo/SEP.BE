@@ -35,16 +35,25 @@ public final class DataQualityDtos {
   public record QualityItem(UUID metricId, UUID creatorId, String platform, String userName,
       String displayName, String profileUrl, String niche, String contentSummary,
       BigDecimal dataConfidence, LocalDateTime collectedAt, UUID qualityReviewedBy,
-      LocalDateTime qualityReviewedAt, String creatorType, AuditImpact auditImpact) {
+      LocalDateTime qualityReviewedAt, String creatorType, AuditImpact auditImpact, DataCompleteness dataCompleteness) {
     public QualityItem(UUID metricId, UUID creatorId, String platform, String userName,
         String displayName, String profileUrl, String niche, String contentSummary,
         BigDecimal dataConfidence, LocalDateTime collectedAt, UUID qualityReviewedBy,
         LocalDateTime qualityReviewedAt, String creatorType) {
       this(metricId, creatorId, platform, userName, displayName, profileUrl, niche, contentSummary,
-          dataConfidence, collectedAt, qualityReviewedBy, qualityReviewedAt, creatorType, null);
+          dataConfidence, collectedAt, qualityReviewedBy, qualityReviewedAt, creatorType, null, null);
+    }
+    public QualityItem(UUID metricId, UUID creatorId, String platform, String userName,
+        String displayName, String profileUrl, String niche, String contentSummary,
+        BigDecimal dataConfidence, LocalDateTime collectedAt, UUID qualityReviewedBy,
+        LocalDateTime qualityReviewedAt, String creatorType, AuditImpact auditImpact) {
+      this(metricId, creatorId, platform, userName, displayName, profileUrl, niche, contentSummary,
+          dataConfidence, collectedAt, qualityReviewedBy, qualityReviewedAt, creatorType, auditImpact, null);
     }
   }
 
+  public record CompletenessField(String key, String label, boolean present, String detail) {}
+  public record DataCompleteness(int presentCount, int totalCount, int percent, java.util.List<CompletenessField> fields) {}
   public record AuditImpact(boolean discoveryEligible, String visibilityReason, AuditDecision decision) {}
   public record AuditDecision(String action, String reason, UUID reviewedBy, LocalDateTime reviewedAt,
       String beforeType, String beforeNiche, Boolean beforeEligible, Boolean afterEligible) {}

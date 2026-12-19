@@ -1,0 +1,2662 @@
+[
+  {
+    "id": "TC-001",
+    "description": "Sign in with valid credentials",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page. Enter the Brand account credentials and click Đăng nhập.\n2. After sign-in, open Brand Profile.\n3. Refresh the page and check that the profile is still accessible.",
+    "expected": "The Brand session is established. The Brand Profile page loads before and after refresh.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-002",
+    "description": "Reject invalid credentials",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page.\n2. Enter the email of the active Brand test account and a password known to be incorrect. Click Đăng nhập.\n3. Check the sign-in response on screen and try to open Brand Profile.",
+    "expected": "Sign-in is rejected, and Brand Profile remains inaccessible.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-003",
+    "description": "Block unauthenticated access",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application in a private browsing session.\n2. Navigate directly to the Campaigns page (/campaigns).\n3. Check the page for campaign data and record any redirect or access message.",
+    "expected": "The browser is redirected to sign-in or shown an access denial. Protected campaign data is withheld.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-004",
+    "description": "Block unauthorized role",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page. Enter the Creator account credentials and click Đăng nhập.\n2. Navigate directly to the Campaigns page (/campaigns).\n3. Check if Brand campaign content or the campaign creation control is available.",
+    "expected": "Creator access to Brand campaign management and creation is denied.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-005",
+    "description": "Reject empty credentials",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page.\n2. Leave Email and the password field blank. Click Đăng nhập.\n3. Check the field feedback and verify that the Login page remains displayed.",
+    "expected": "Required-field validation is shown and no session is created.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-006",
+    "description": "Reject missing password",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page.\n2. Enter the active Brand account email and leave the password field empty. Click Đăng nhập.\n3. Check the password field and verify that sign-in is blocked.",
+    "expected": "The password is required and no session is created.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-007",
+    "description": "Reject unknown account",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page.\n2. Enter a correctly formatted email confirmed absent from staging. Enter a nonempty password and click Đăng nhập.\n3. Check the displayed error and verify that no authenticated session is established.",
+    "expected": "Sign-in is rejected without exposing any account data.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-008",
+    "description": "Sign out of authenticated session",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page. Enter the Brand account credentials and click Đăng nhập.\n2. Open Campaigns and verify the campaign list is visible.\n3. Use the account menu to select Đăng xuất.\n4. Reopen /campaigns from the address bar and hard-refresh.",
+    "expected": "The campaign list is inaccessible after logout and refresh.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-009",
+    "description": "Reject expired access token",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman using the staging environment.\n2. Send the documented protected Brand request with a current test access token as the control.\n3. Repeat the same request using a genuine expired staging access token. Record the status and sanitized response.",
+    "expected": "The current token permits the control request. The expired token is denied and no protected data is returned.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-010",
+    "description": "Reject modified access token",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman using the staging environment.\n2. Send a documented protected read request with the valid staging access token for a control.\n3. Repeat using the invalid-signature token from the staging authentication test dataset. Record the status and sanitized response.",
+    "expected": "The valid token permits the control request. The invalid token is rejected and no protected data is returned.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-011",
+    "description": "Verify Creator role access",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page. Enter the Creator account credentials and click Đăng nhập.\n2. Open the Creator dashboard and select the invitations or offers view.\n3. Locate the known pending invitation for this account and open its details.\n4. Cross-check that a reference invitation assigned to a different Creator is absent.",
+    "expected": "The intended Creator can open their own invitation. The other Creator's invitation is absent.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-012",
+    "description": "Prevent role escalation",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the staging Postman environment and select the Creator access token. Use the request URL and body from the staging API collection.\n2. Select the documented Brand-only campaign creation request and enter a valid, uniquely named staging campaign. Use the collection's role-override negative input if defined.\n3. Send the request and record the status. Check for the campaign using an authorized Brand session.",
+    "expected": "Server-side access control denies the Creator request and no campaign is created.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-013",
+    "description": "Register Brand Account",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and select the staging environment.\n2. Open the Brand registration request and enter the prepared account details.\n3. Click Send and check the verification response and account state.",
+    "expected": "Registration starts the required verification flow; no unauthorized session is issued.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-014",
+    "description": "Verify Email OTP",
+    "covers": "N/A",
+    "level": "Component",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=EmailVerificationServiceTest#verifyNormalizesEmailConsumesCodeAndMarksVerified test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "The challenge is accepted and the intended account is verified.",
+    "junitSelector": "EmailVerificationServiceTest#verifyNormalizesEmailConsumesCodeAndMarksVerified"
+  },
+  {
+    "id": "TC-015",
+    "description": "Reject Expired OTP",
+    "covers": "N/A",
+    "level": "Component",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=EmailVerificationServiceTest#unusableCodesNeverVerify test.\n3. Open the test report. Inspect the expired parameter case where expiry equals current time.",
+    "expected": "Expired OTP cannot verify the account.",
+    "junitSelector": "EmailVerificationServiceTest#unusableCodesNeverVerify"
+  },
+  {
+    "id": "TC-016",
+    "description": "Login with Google",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page.\n2. Select Google sign-in and authenticate with the prepared account.\n3. Check the Brand landing page and refresh.",
+    "expected": "Eligible Brand is authenticated; the session remains usable after refresh.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-017",
+    "description": "Refresh Access Token",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in with the prepared test account.\n2. Open the session refresh request and use the issued refresh credential.\n3. Click Send and use the returned access token in a protected request.\n4. Check whether the protected request succeeds.",
+    "expected": "A valid refreshed session permits the protected request.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-018",
+    "description": "Complete Brand Onboarding",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as a newly registered Brand.\n2. Open Brand Onboarding.\n3. Complete required business fields and submit.\n4. Refresh the resulting page.",
+    "expected": "Onboarding completes and the saved profile remains available.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-019",
+    "description": "Update Brand Profile",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in as Brand.\n2. Open the profile request and record the current business information.\n3. Submit the prepared valid profile update.\n4. Retrieve the profile again and compare the saved information.",
+    "expected": "The authorized update is persisted and returned on retrieval.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-020",
+    "description": "Reject Unauthorized Profile Update",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in with the unauthorized test account.\n2. Open the profile update request for the other Brand and enter the prepared changes.\n3. Click Send and inspect the response.\n4. Sign in as the profile owner and check that the original information remains unchanged.",
+    "expected": "Unauthorized update is denied and original data remains unchanged.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-021",
+    "description": "Complete Registration and Onboarding",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page.\n2. Choose Google sign-in with the unused account.\n3. Complete the Brand registration modal.\n4. Complete Brand Onboarding.\n5. Open Brand Profile and refresh.",
+    "expected": "Registration, onboarding and authenticated profile access complete successfully.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-022",
+    "description": "Reject refresh using a revoked session cookie",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman, sign in with the test account and save the issued refresh cookie.\n2. Open the Logout request (POST /api/v1/auth/logout), include the cookie and CSRF token, then click Send.\n3. Open the Refresh Session request (POST /api/v1/auth/refresh), reuse the old cookie and required CSRF token, then click Send.\n4. Check the response and verify that no new usable session is issued.",
+    "expected": "Logout returns 204; the revoked refresh credential is rejected and no new authenticated session is established.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-023",
+    "description": "Validate the maximum account full name length",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in with the prepared account.\n2. Open the Update Account Profile request (PATCH /api/v1/auth/me). Enter a nonblank full name of 120 characters and click Send.\n3. Open the Account Profile request and confirm the saved name.\n4. Repeat the update with 121 characters, retrieve the profile again and check the stored name.\n5. Restore the original name.",
+    "expected": "120 characters are accepted; 121 characters are rejected and the stored 120-character name remains unchanged.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-024",
+    "description": "Search by keyword and category",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand. From Chiến dịch, open the action menu for an eligible campaign and choose Khám phá Nhà sáng tạo AI.\n2. In Bộ lọc → Ngành hàng, choose Chăm sóc da. Enter “skincare” in the creator search field and click Tìm kiếm.",
+    "expected": "Discovery shows results for the selected category and keyword within the campaign.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-025",
+    "description": "Filter TikTok campaign results by follower bracket",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand. From Chiến dịch, open the action menu for an eligible campaign and choose Khám phá Nhà sáng tạo AI.\n2. Open Bộ lọc and select 50 – dưới 200 nghìn under Người theo dõi. Inspect the platform and displayed follower counts on the first results page.",
+    "expected": "Visible results are TikTok profiles in the selected follower bracket.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-026",
+    "description": "Search for an unmatched keyword",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand. From Chiến dịch, open the action menu for an eligible campaign and choose Khám phá Nhà sáng tạo AI.\n2. Enter XYZ_NonExistent_999 and click Tìm kiếm. Wait for results.",
+    "expected": "The screen reports zero profiles and offers guidance to adjust the keyword or filters.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-027",
+    "description": "Search with surrounding whitespace",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand. From Chiến dịch, open the action menu for an eligible campaign and choose Khám phá Nhà sáng tạo AI.\n2. Search for “skincare” with Tìm kiếm. Repeat with two spaces before and after the word. Compare the result count and the visible handles.",
+    "expected": "Both queries yield the same count and visible handles with the same filter settings.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-028",
+    "description": "Combine campaign scope, category, and follower bracket",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand. From Chiến dịch, open the action menu for an eligible campaign and choose Khám phá Nhà sáng tạo AI.\n2. In Bộ lọc, select 50 – dưới 200 nghìn under Người theo dõi. Note the result count. Also select Chăm sóc da under Ngành hàng and check the updated list.",
+    "expected": "Adding the category narrows or preserves the follower-filtered set within the TikTok campaign.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-029",
+    "description": "Filter for fewer than 50,000 followers",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand. From Chiến dịch, open the action menu for an eligible campaign and choose Khám phá Nhà sáng tạo AI.\n2. In Bộ lọc → Người theo dõi, select Dưới 50 nghìn. Check the first result page.",
+    "expected": "The returned cards shown on the first page are below 50,000 followers.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-030",
+    "description": "Handle an empty higher follower bracket",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand. From Chiến dịch, open the action menu for an eligible campaign and choose Khám phá Nhà sáng tạo AI.\n2. Choose 200 – dưới 500 nghìn in Người theo dõi on the prepared campaign. Check for the empty state, then set the filter back to Tất cả.",
+    "expected": "When the campaign has no matches in the bracket, Discovery shows zero results. Resetting the filter restores the results.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-031",
+    "description": "Prevent an inverted follower range in the UI",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand. From Chiến dịch, open the action menu for an eligible campaign and choose Khám phá Nhà sáng tạo AI.\n2. Open the Người theo dõi dropdown. Inspect the offered options and check whether independent minimum and maximum fields are available.",
+    "expected": "The dropdown exposes ordered follower brackets and prevents entering a reversed range through the UI.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-032",
+    "description": "Search with punctuation and recover results",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand. From Chiến dịch, open the action menu for an eligible campaign and choose Khám phá Nhà sáng tạo AI.\n2. Search for “beauty & fashion” with Tìm kiếm. Then replace it with “skincare” and click Tìm kiếm again.",
+    "expected": "The punctuated query resolves to a result list or empty state, and the next search still works.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-033",
+    "description": "Keep campaign platform scope when changing pages",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand. From Chiến dịch, open the action menu for an eligible campaign and choose Khám phá Nhà sáng tạo AI.\n2. Leave the keyword and Discovery filters cleared on a TikTok campaign. Check the platform on result pages 1 and 2.",
+    "expected": "The visible cards on both pages show the campaign's TikTok platform.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-034",
+    "description": "Clear category and follower filters",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand. From Chiến dịch, open the action menu for an eligible campaign and choose Khám phá Nhà sáng tạo AI.\n2. Select Chăm sóc da under Ngành hàng and 50 – dưới 200 nghìn under Người theo dõi. Return both dropdowns to Tất cả.",
+    "expected": "Both filters reset and the baseline campaign result count returns.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-035",
+    "description": "Normalize negative Discovery page and zero size",
+    "covers": "F-02",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and select the prepared campaign Discovery request.\n2. In the Params tab, set page to 0 and size to 50, then click Send.\n3. Change page to -1 and size to 0, then send the same request.\n4. Compare the pagination details and creator IDs in both responses.",
+    "expected": "The invalid page and size are normalized to page 0 and size 50; the request returns the first page without a server error.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-036",
+    "description": "Reject unauthenticated campaign Discovery API access",
+    "covers": "F-02",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in as the campaign owner.\n2. Open the campaign Discovery request and click Send to record the baseline.\n3. Remove the access token and session cookies, then send the same request again.\n4. Check the response status and whether creator data is returned.",
+    "expected": "Access is rejected (401 or 403 according to the security configuration); creator results are not disclosed.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-037",
+    "description": "Read a Discovery page with a one-item page size",
+    "covers": "F-02",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and select the campaign Discovery request.\n2. In Params, set page to 0 and size to 1, then click Send.\n3. Change page to 1 and send the request again.\n4. Compare the pagination details and creator IDs on both pages.",
+    "expected": "Each page contains at most one creator; page metadata reflects the request and the two pages do not repeat a creator for stable results.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-038",
+    "description": "Measure campaign Discovery response-time percentile",
+    "covers": "NFR-01",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the prepared load-testing tool and select the campaign Discovery request.\n2. Configure the agreed workload and run a warm-up.\n3. Start the measurement run and record the request count, error rate and p95 response time.\n4. Compare p95 with the 1.5-second threshold and retain the timing report.",
+    "expected": "Measured p95 response time is at most 1.5 seconds under the agreed workload; raw timing results are retained.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-039",
+    "description": "Verify profile metrics against test data",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Creator Discovery and open the prepared creator's public profile.\n3. Inspect the displayed metrics and compare them with the test record.",
+    "expected": "Displayed metrics match the seeded creator record.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-040",
+    "description": "View creator with no collaboration history",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as Brand and navigate to Creator Discovery.\n2. Open the prepared creator profile with no completed collaborations.\n3. Open the historical collaboration section and inspect the history.",
+    "expected": "An empty history is displayed without fabricated reviews.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-041",
+    "description": "Display engagement rate precision",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Prepare the creator fixture with the known engagement rate.\n2. Open the web application, sign in as Brand, navigate to Creator Discovery and open the prepared creator profile.\n3. Locate the engagement rate and compare its displayed precision with the fixture.",
+    "expected": "Displayed rate matches the stored value within display rounding.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-042",
+    "description": "Display average views",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Prepare the creator fixture with known average views.\n2. Open the web application, sign in as Brand, navigate to Creator Discovery and open the prepared creator profile.\n3. Locate Average Views and compare its value with the fixture.",
+    "expected": "Average views match the stored metric.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-043",
+    "description": "Verify historical count",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Prepare the creator fixture with two completed collaborations.\n2. Open the web application, sign in as Brand, navigate to Creator Discovery and open the prepared creator profile.\n3. Open the historical collaboration section and compare the displayed count.",
+    "expected": "Completed collaboration count equals two.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-044",
+    "description": "Verify rating aggregate",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Prepare the creator fixture with ratings of 4 and 5.\n2. Open the web application, sign in as Brand, navigate to Creator Discovery and open the prepared creator profile.\n3. Locate the average rating and compare it with the fixture.",
+    "expected": "Average rating equals 4.5 subject to display formatting.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-045",
+    "description": "Verify creator identity consistency",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as Brand and navigate to Creator Discovery.\n2. Record the selected creator's name and identifier from the search result.\n3. Open the creator profile and compare the identity details.",
+    "expected": "The opened profile belongs to the selected creator.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-046",
+    "description": "View creator profile and performance metrics",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as Brand and navigate to Creator Discovery.\n2. Select a creator card and open its profile.\n3. Inspect the profile details and performance metrics.",
+    "expected": "Display full profile: Avatar, Bio, Follower count, Engagement Rate (ER%), Average Views, and Content niche.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-047",
+    "description": "View historical campaign metrics of creator",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as Brand and navigate to Creator Discovery.\n2. Open the prepared creator profile.\n3. Navigate to the historical collaboration section and inspect the campaign metrics.",
+    "expected": "Display previous campaign feedback, average rating score (e.g. 4.8/5.0), and completed collaborations count.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-048",
+    "description": "Reject recommendation for incomplete brief",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Request AI recommendations.\n4. Check the validation feedback and result.",
+    "expected": "The request is rejected with validation feedback; no recommendation is generated.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-049",
+    "description": "Run recommendation with 'Phù hợp nhất' (BEST_MATCH) mode",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Select 'Phù hợp nhất' (BEST_MATCH).\n4. Click 'Chạy đánh giá' (or 'Chạy lượt mới' if a run already exists).\n5. Open 'Đề xuất chính' and compare scores, M1–M4 details and match reasons.",
+    "expected": "Creators are ranked in descending finalScore order; scores, M1–M4 breakdown, and match reasons display properly.\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-050",
+    "description": "Handle no qualifying recommendations",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Click 'Chạy đánh giá' (or 'Chạy lượt mới' if a run already exists).\n4. Check the result when no creator qualifies.",
+    "expected": "An empty result is displayed without fabricated creators or an application error.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-051",
+    "description": "Validate score range",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Click 'Chạy đánh giá' (or 'Chạy lượt mới' if a run already exists).\n4. Inspect all published scores and compare them with the 0–100 range.",
+    "expected": "Every score is numeric and between 0 and 100 inclusive.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-052",
+    "description": "Select subset of shortlisted creators (ShortlistQuickPicker)",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Click 'Toàn bộ danh sách' and select two creators.\n4. Apply the selection and run the evaluation.\n5. Check the evaluated creators and reset the scope with 'Dùng tất cả'.",
+    "expected": "Run evaluates only the 2 selected creators; header shows '2 kênh đã chọn' and 'Dùng tất cả' button resets scope.\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-053",
+    "description": "Verify match explanations",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Click 'Chạy đánh giá' (or 'Chạy lượt mới' if a run already exists).\n4. Inspect the match explanation on each displayed recommendation.",
+    "expected": "Each displayed recommendation has a nonempty explanation.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-054",
+    "description": "Switch ranking mode to 'Rõ chi phí' (BUDGET_READY_FIRST)",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Select 'Rõ chi phí' (BUDGET_READY_FIRST).\n4. Click 'Chạy đánh giá' (or 'Chạy lượt mới' if a run already exists).\n5. Compare the order of creators with different pricing evidence.",
+    "expected": "Creators with confirmed/estimated within-budget pricing appear before unknown or over-budget creators.\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-055",
+    "description": "Switch ranking mode to 'Đa dạng kênh' (DIVERSIFIED_MATCH) and inspect 3 result tabs",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Select 'Đa dạng kênh' (DIVERSIFIED_MATCH).\n4. Click 'Chạy đánh giá' (or 'Chạy lượt mới' if a run already exists).\n5. Open 'Đề xuất chính', 'Tham khảo' and 'Chưa phù hợp'.\n6. Inspect diversity, unpublished scores and exclusion reasons.",
+    "expected": "Main recommendations are diversified; provisional items appear in 'Tham khảo' with 'Chưa công bố' badge; disqualified items appear in 'Chưa phù hợp' with reasons.\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-056",
+    "description": "Prevent duplicate creator recommendations",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Click 'Chạy đánh giá' (or 'Chạy lượt mới' if a run already exists).\n4. Compare creator IDs in the results and check for duplicates.",
+    "expected": "A creator appears at most once in the recommendation list.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-057",
+    "description": "Handle recommendation service failure",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Arrange a controlled recommendation service failure in the test environment.\n4. Click 'Chạy đánh giá' (or 'Chạy lượt mới' if a run already exists).\n5. Inspect the error message and displayed results.",
+    "expected": "A recoverable error is shown without fabricated scores.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-058",
+    "description": "Prevent cross-brand recommendation access",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand B.\n2. Attempt to open Brand A's campaign and request recommendations.\n3. Check access feedback and whether campaign data is disclosed.",
+    "expected": "Access is denied and campaign-specific data is not disclosed.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-059",
+    "description": "Open M1–M4 detail modal for a recommended creator",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Click 'Chi tiết M1–M4' on a creator card.\n4. Inspect the creator header, KPI tiles, score bars and explanation.",
+    "expected": "Modal displays creator header, 4 KPI tiles (including emerald 'Tỷ lệ tương tác'), M1–M4 score bars, and match explanation.\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-060",
+    "description": "Navigate directly from recommendation card to CRM outreach",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns, open the prepared campaign and select AI Recommendation.\n3. Click 'Mời hợp tác ngay' on a recommended creator card.\n4. Check the CRM page and selected campaign.",
+    "expected": "User is redirected to /crm with the current campaign context selected.\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-061",
+    "description": "Block READY_FOR_DISCOVERY transition for an incomplete campaign brief",
+    "covers": "F-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the prepared draft campaign.\n3. Leave the brief empty; repeat for other required readiness fields where applicable.\n4. Click 'Sẵn sàng khám phá' and attempt confirmation.\n5. Reload the campaign and check its status.",
+    "expected": "The campaign cannot transition to READY_FOR_DISCOVERY while required readiness fields are missing. Validation feedback is shown or the transition request is rejected; status remains DRAFT.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-062",
+    "description": "Use creator history and brand patterns in scoring",
+    "covers": "F-03",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=AiRecommendationUnitTest#calculateFourMemoryScores_withHistoryAndBrandId\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "History and brand patterns are passed to the scoring engine.",
+    "junitSelector": "AiRecommendationUnitTest#calculateFourMemoryScores_withHistoryAndBrandId"
+  },
+  {
+    "id": "TC-063",
+    "description": "Fall back to master history",
+    "covers": "F-03",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=AiRecommendationUnitTest#calculateFourMemoryScores_zeroCreatorHistoryQueriesMasterId\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Master history is queried.",
+    "junitSelector": "AiRecommendationUnitTest#calculateFourMemoryScores_zeroCreatorHistoryQueriesMasterId"
+  },
+  {
+    "id": "TC-064",
+    "description": "Score without creator or brand history",
+    "covers": "F-03",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=AiRecommendationUnitTest#calculateFourMemoryScores_noHistoryNullMasterAndBrand\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "A score breakdown is returned; master and brand lookups are skipped.",
+    "junitSelector": "AiRecommendationUnitTest#calculateFourMemoryScores_noHistoryNullMasterAndBrand"
+  },
+  {
+    "id": "TC-065",
+    "description": "Exclude current campaign from scoring history",
+    "covers": "F-03",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=AiRecommendationUnitTest#calculateFourMemoryScores_excludesCurrentCampaignHistory\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Current campaign history is excluded before evaluation.",
+    "junitSelector": "AiRecommendationUnitTest#calculateFourMemoryScores_excludesCurrentCampaignHistory"
+  },
+  {
+    "id": "TC-066",
+    "description": "Reject missing recommendation idempotency key",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the AI Recommendation request.\n3. Enter a valid creator selection, remove Idempotency-Key from Headers, then click Send.\n4. Inspect the response and check the remaining quota.",
+    "expected": "Validation error; no new recommendation run or quota consumption.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-067",
+    "description": "Accept 100-character recommendation idempotency key",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the AI Recommendation request.\n3. Enter the current revision and a valid 100-character Idempotency-Key in Headers.\n4. Click Send and inspect the response.",
+    "expected": "Request accepted; key length alone does not cause rejection.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-068",
+    "description": "Reject 101-character recommendation idempotency key",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the AI Recommendation request.\n3. Enter a valid request body and a 101-character Idempotency-Key in Headers.\n4. Click Send and check the validation response.",
+    "expected": "Validation error; no run created.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-069",
+    "description": "Reject invalid characters in recommendation key",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the AI Recommendation request.\n3. Enter an Idempotency-Key containing an internal space.\n4. Click Send and inspect the response.",
+    "expected": "Validation error; no run created.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-070",
+    "description": "Replay a successful recommendation without double quota charge",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the AI Recommendation request and submit a valid request with an Idempotency-Key.\n3. Record the response and remaining quota.\n4. Click Send again without changing the request or key, then compare the response and quota.",
+    "expected": "Cached response returned; no additional quota consumed.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-071",
+    "description": "Reject direct Discovery recommendation source",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the AI Recommendation request.\n3. Set candidateSource to DISCOVERY and supply a valid Idempotency-Key.\n4. Click Send and inspect the response.",
+    "expected": "Request rejected; no recommendation generated from Discovery source.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-072",
+    "description": "Reject duplicate selected recommendation creator IDs",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the AI Recommendation request.\n3. Enter the same shortlisted creator UUID twice in the selected creator list.\n4. Click Send and inspect the response.",
+    "expected": "Validation error; no additional quota consumed.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-073",
+    "description": "Reject recommendation with more than 100 selected channels",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the AI Recommendation request.\n3. Enter 101 distinct creator IDs in the selection.\n4. Click Send and inspect the validation response.",
+    "expected": "Selection rejected by validation.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-074",
+    "description": "Reject recommendation while embedding is not ready",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the AI Recommendation request for the campaign with an unready embedding.\n3. Enter a valid Idempotency-Key and click Send.\n4. Check the response and remaining quota.",
+    "expected": "Embedding pending error; no quota consumed.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-075",
+    "description": "Retrieve recommendation run history",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Recommendation Run History request for the prepared campaign.\n3. Click Send and compare the returned history with the known completed run.",
+    "expected": "200; known run is included in campaign history.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-076",
+    "description": "Reject feedback without creator ID",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Recommendation Feedback request.\n3. Remove creatorId from the prepared feedback body and click Send.\n4. Check the validation response.",
+    "expected": "Validation error; feedback not recorded.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-077",
+    "description": "Reject feedback with blank action",
+    "covers": "F-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Recommendation Feedback request.\n3. Enter a valid creator ID and set action to whitespace only.\n4. Click Send and check the validation response.",
+    "expected": "Validation error; feedback not recorded.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-078",
+    "description": "Create new campaign with valid inputs",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the Create Campaign page.\n3. Enter valid required campaign information.\n4. Save the new draft and open the campaign list.\n5. Check that the campaign is listed with DRAFT status.",
+    "expected": "Campaign is successfully created with status \"DRAFT\" and displayed in the campaign list.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-079",
+    "description": "Use Gemini AI to autofill campaign brief",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the Create Campaign page.\n3. Enter the goal 'Launch organic shampoo for Gen Z'.\n4. Click the AI autofill action.\n5. Inspect the supported fields populated by AI.",
+    "expected": "Gemini AI returns suggested campaign fields and populates supported values provided in the response, such as Campaign Title, Product/Service, Target Audience, Brief, Platforms, Budget and Deliverables. No separate Tone of Voice field is required.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-080",
+    "description": "Create campaign with missing required fields",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the Create Campaign page.\n3. Leave the campaign name blank and attempt to continue.\n4. Fill the required fields and continue to the budget step.\n5. Leave the budget empty or enter a non-positive value; attempt to continue.\n6. Check the validation feedback at each step.",
+    "expected": "The wizard validates required fields at the relevant step. A blank campaign name blocks step 1. At step 3, a missing or non-positive budget triggers validation and blocks progression; the invalid amount is not silently converted to 1 VND.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-081",
+    "description": "Update draft campaign and transition to READY_FOR_DISCOVERY",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the prepared draft campaign.\n3. Edit the budget and timeline.\n4. Click 'Sẵn sàng khám phá'.\n5. Review the preview and click 'Xác nhận & Sẵn sàng khám phá'.\n6. Check the updated details and campaign status.",
+    "expected": "Campaign details are updated and status transitions from 'Bản nháp' (DRAFT) to READY_FOR_DISCOVERY.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-082",
+    "description": "Prevent a negative campaign budget",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the prepared draft campaign.\n3. Go to step 3 and enter -1 VND in the budget field.\n4. Leave the field and attempt to continue.\n5. Check the validation alert and blocked progression.\n6. Enter a positive integer and check that validation clears.",
+    "expected": "The invalid budget is not silently converted to 1 VND. A non-positive value triggers the alert \"Ngân sách phải là số nguyên lớn hơn 0.\" and blocks progression/submission while invalid. A valid positive integer clears the budget validation.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-083",
+    "description": "Prevent a zero campaign budget",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the prepared draft campaign.\n3. Go to step 3 and enter 0 VND in the budget field.\n4. Leave the field and attempt to continue.\n5. Check the validation alert and blocked progression.\n6. Enter a positive integer and check that validation clears.",
+    "expected": "The invalid budget is not silently converted to 1 VND. A non-positive value triggers the alert \"Ngân sách phải là số nguyên lớn hơn 0.\" and blocks progression/submission while invalid. A valid positive integer clears the budget validation.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-084",
+    "description": "Prevent a reversed campaign timeline",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the prepared draft campaign.\n3. Set a valid start date and attempt to select an earlier end date.\n4. Change the start date to a date after the current end date.\n5. Inspect the end-date field and attempt to continue with the reversed range.\n6. Check the date validation before confirming the campaign.",
+    "expected": "The UI prevents selection of an end date earlier than the start date or clears/adjusts the incompatible end date. A reversed date range cannot be submitted. A draft may already exist before final confirmation.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-085",
+    "description": "Reject whitespace-only campaign name",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the Create Campaign page.\n3. Enter only spaces in the campaign name and fill other required fields.\n4. Attempt to continue.\n5. Check the required-name validation.",
+    "expected": "Campaign name validation prevents creation.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-086",
+    "description": "Persist edited draft",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the prepared draft campaign.\n3. Change the budget to a valid amount and save.\n4. Reload the campaign details.\n5. Check the saved budget and DRAFT status.",
+    "expected": "The updated budget persists and the campaign remains a draft.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-087",
+    "description": "Prevent cross-brand campaign modification",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand B.\n2. Attempt to open and modify Brand A's campaign.\n3. Sign out and sign in as Brand A.\n4. Reload the campaign and check that its original details remain unchanged.",
+    "expected": "Unauthorized modification is denied and original data remains unchanged.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-088",
+    "description": "Handle AI brief generation failure",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the Create Campaign page.\n3. Enter a goal and manually fill some fields.\n4. Arrange a controlled Gemini failure in the test environment.\n5. Request AI autofill.\n6. Check the error feedback and the manually entered fields.",
+    "expected": "A recoverable error is shown and manually entered data is retained.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-089",
+    "description": "Review generated brief before saving",
+    "covers": "F-01",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the Create Campaign page.\n3. Enter a campaign goal and request AI autofill.\n4. Edit the generated description and save the campaign.\n5. Reload the campaign and check the edited description.",
+    "expected": "The final user-edited description is stored.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-090",
+    "description": "Campaign creation, discovery, shortlist and AI recommendation",
+    "covers": "WF-03",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the Create Campaign page.\n3. Complete steps 1–3 with valid data and save.\n4. Click 'Sẵn sàng khám phá', review the preview and confirm.\n5. Open Creator Discovery; select at least two creators and save them to the campaign shortlist.\n6. Open the campaign shortlist.\n7. Verify the selected creators and open AI Recommendation.\n8. Click 'Chạy đánh giá' (or 'Chạy lượt mới' if a run already exists).\n9. Inspect the result groups, scores and match reasons.",
+    "expected": "The campaign transitions from DRAFT to READY_FOR_DISCOVERY; the selected creators persist in the intended campaign shortlist; the recommendation run completes. Results appear in Main Recommendations or Reference according to the applicable eligibility and evidence gates. Eligible ranked results display their scores and explanations; missing evidence is distinguished from measured evidence. Main may be empty only when no selected creator qualifies under the current policy.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-091",
+    "description": "Allow editing a draft campaign",
+    "covers": "F-01",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=CampaignDomainTest#draftIsEditable\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Editing is allowed without exception.",
+    "junitSelector": "CampaignDomainTest#draftIsEditable"
+  },
+  {
+    "id": "TC-092",
+    "description": "Reject editing an archived campaign",
+    "covers": "F-01",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=CampaignDomainTest#archivedIsNotEditable\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "ConflictException is raised.",
+    "junitSelector": "CampaignDomainTest#archivedIsNotEditable"
+  },
+  {
+    "id": "TC-093",
+    "description": "Allow valid campaign transitions",
+    "covers": "F-01",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=CampaignDomainTest#sequentialWorkflowIsAllowed\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Each supported transition succeeds.",
+    "junitSelector": "CampaignDomainTest#sequentialWorkflowIsAllowed"
+  },
+  {
+    "id": "TC-094",
+    "description": "Reject invalid campaign transitions",
+    "covers": "F-01",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=CampaignDomainTest#skippedAndBackwardTransitionsAreRejected\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Each invalid transition raises ConflictException.",
+    "junitSelector": "CampaignDomainTest#skippedAndBackwardTransitionsAreRejected"
+  },
+  {
+    "id": "TC-095",
+    "description": "Read campaign revision ETag",
+    "covers": "F-01",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Campaign Details request for the prepared campaign.\n3. Click Send and inspect the response Headers and Body for the revision ETag.",
+    "expected": "200; ETag identifies the campaign and its current revision.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-096",
+    "description": "Reject campaign update without If-Match",
+    "covers": "F-01",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Update Campaign request and enter valid changed draft fields.\n3. Remove If-Match from Headers and click Send.\n4. Retrieve campaign details again and compare the stored fields.",
+    "expected": "PRECONDITION_REQUIRED; saved fields and revision remain unchanged.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-097",
+    "description": "Reject malformed campaign revision header",
+    "covers": "F-01",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Update Campaign request and enter valid changed fields.\n3. Enter a malformed If-Match header and click Send.\n4. Retrieve the campaign again and compare the stored values.",
+    "expected": "Validation error; no update persisted.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-098",
+    "description": "Reject stale campaign revision after concurrent edit",
+    "covers": "F-01",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open Campaign Details and record the current ETag.\n3. Open Update Campaign and submit the first valid change with that ETag.\n4. Repeat with another change using the original ETag, then retrieve campaign details and check the response.",
+    "expected": "Second update rejected with CAMPAIGN_REVISION_CONFLICT; first update preserved.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-099",
+    "description": "Archive an owned draft campaign through API",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open Campaign Details for the owned draft and record its current ETag.\n3. Open Archive Campaign and send the request using the current revision.\n4. Retrieve campaign details again and check its status.",
+    "expected": "Campaign becomes ARCHIVED.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-100",
+    "description": "Delete an unused draft campaign",
+    "covers": "F-01",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open Campaign Details for the unused draft and record its current ETag.\n3. Open Delete Campaign, set If-Match to that revision and click Send.\n4. Request campaign details again and inspect the response.",
+    "expected": "204; deleted campaign no longer retrievable.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-101",
+    "description": "Reject autofill prompt below minimum length",
+    "covers": "F-01",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Campaign AI Autofill request.\n3. Enter a nine-character prompt in Body and click Send.\n4. Inspect the validation response.",
+    "expected": "Request rejected by validation; no generated brief returned.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-102",
+    "description": "Reject autofill prompt above maximum length",
+    "covers": "F-01",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Campaign AI Autofill request.\n3. Enter a nonblank prompt of 1001 characters in Body and click Send.\n4. Inspect the validation response.",
+    "expected": "Request rejected by validation; no generated brief returned.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-103",
+    "description": "Reject acceptance by unrelated creator",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application and sign in as a Creator who is not the intended offer recipient.\n2. Navigate to the prepared offer using its test link.\n3. Attempt to accept the offer if the action is available.\n4. Check access feedback and whether acceptance occurred.",
+    "expected": "Access is denied and the offer remains unchanged.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-104",
+    "description": "Reject premature outcome submission",
+    "covers": "F-06",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application and sign in as the owning Brand.\n2. Navigate to the collaboration details for an undelivered collaboration.\n3. Open the outcome submission section and attempt to submit the prepared metrics.\n4. Check the validation feedback and collaboration state.",
+    "expected": "The submission is rejected and the collaboration is not marked COMPLETED.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-105",
+    "description": "Reject offer with missing deliverables",
+    "covers": "F-06",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as Brand and navigate to the campaign shortlist.\n2. Open the offer form for the selected creator.\n3. Leave deliverables empty and enter the valid fee.\n4. Attempt to submit the offer and check the validation feedback.",
+    "expected": "Invalid offer is rejected and no offer is sent.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-106",
+    "description": "Prevent cross-brand offer modification",
+    "covers": "F-06",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application and sign in as an unrelated Brand.\n2. Navigate to the prepared offer belonging to another Brand.\n3. Attempt to modify the offer if the page permits access.\n4. Check the access feedback and confirm the original offer remains unchanged.",
+    "expected": "Offer remains unchanged and access is denied.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-107",
+    "description": "Verify offer recipient",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as Brand, navigate to CRM (/crm) and send the prepared offer to Creator A.\n2. Sign out and sign in as Creator B.\n3. Navigate to Lời mời hợp tác (/creator/bookings) and check whether Creator A's offer is visible.",
+    "expected": "Creator B cannot view creator A's offer.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-108",
+    "description": "Verify acceptance persistence",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as the intended Creator and navigate to Lời mời hợp tác (/creator/bookings).\n2. Open the prepared offer and accept it.\n3. Refresh the offer details and check the saved status.",
+    "expected": "ACCEPTED status persists.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-109",
+    "description": "Verify Brand sees accepted status",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as the intended Creator, navigate to Lời mời hợp tác (/creator/bookings) and accept the prepared offer.\n2. Sign out and sign in as the owning Brand.\n3. Navigate to Collaboration Management (/collaboration) and open the collaboration and check its displayed status.",
+    "expected": "Brand sees the accepted status.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-110",
+    "description": "Reject acceptance of unknown offer",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as Creator and open the prepared link for a nonexistent offer.\n2. Attempt to open or accept the offer if the action is available.\n3. Check the error feedback and verify that no collaboration is accepted.",
+    "expected": "No collaboration is created and a controlled error is returned.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-111",
+    "description": "Send collaboration offer to shortlisted creator",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application, sign in as Brand, navigate to the campaign shortlist and select the prepared campaign.\n2. Select the prepared creator and open the offer form.\n3. Enter deliverables (1 TikTok video, 1 Story) and proposed fee.\n4. Confirm and send the offer; check its status in CRM.",
+    "expected": "A valid collaboration offer is sent to the intended Creator, persisted against the correct campaign and current proposal revision, and displayed with the applicable sent/active offer status in CRM. The intended Creator can access the invitation.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-112",
+    "description": "Creator responds to collaboration offer",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as the intended Creator.\n2. Navigate to Lời mời hợp tác (/creator/bookings).\n3. View offer details from Brand.\n4. Accept the prepared offer and check the displayed status.",
+    "expected": "Collaboration status changes to \"ACCEPTED\"; system notifies Brand owner.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-113",
+    "description": "UI - Main: Purchase and activate a plan",
+    "covers": "F-09",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page. Enter the Brand account credentials and click Đăng nhập.\n2. Open Subscription. Record the current plan and quotas. Select Monthly billing, choose PRO, and click Nâng cấp.\n3. Choose the configured sandbox payment method. Check the pending order, then complete payment in the gateway sandbox.\n4. Return to Subscription (/subscription) and refresh after settlement. Check the active plan, allocated quotas, and payment history for the same order.",
+    "expected": "The order starts Pending. After verified settlement, PRO is active, its quotas match the plan, and payment history reflects the settled order.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-114",
+    "description": "UI - Error: Handle cancelled payment",
+    "covers": "F-09",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page. Enter the Brand account credentials and click Đăng nhập.\n2. Open Subscription and record the current plan and quotas. Select PRO and click Nâng cấp.\n3. At the sandbox gateway, use its cancel control and return to the web application without completing payment.\n4. Refresh the Subscription page and inspect the current plan, quota, and the checkout order in payment history.",
+    "expected": "No successful payment is recorded. The previous plan and quotas remain in effect.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-115",
+    "description": "API - Bad Input: Reject invalid checkout input",
+    "covers": "F-09",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the staging Postman environment and select the Brand access token. Use the request URL and body from the staging API collection.\n2. Open the documented checkout request and supply a malformed value for its required plan identifier. Keep the other fields valid.\n3. Send the request and record the response. Check payment history for an order created by the request.",
+    "expected": "The API returns a client validation error, without a checkout URL or new order.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-116",
+    "description": "API - No Permission: Block unauthorized checkout",
+    "covers": "F-09",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the staging Postman environment and select the Creator access token. Use the request URL and body from the staging API collection.\n2. Open the Brand checkout request and enter a valid purchasable staging plan and billing cycle.\n3. Send with the Creator token. Check that the response contains no order ID or checkout URL.",
+    "expected": "Checkout is denied (expected HTTP 403) and no payment order is created.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-117",
+    "description": "Rule - Normal: Deduct available quota",
+    "covers": "F-09",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page. Enter the Brand account credentials and click Đăng nhập.\n2. Open Subscription, select the quota view, and record the remaining AI recommendation quota.\n3. Open a prepared campaign shortlist and click Gợi ý AI.\n4. Wait for the recommendation result and then refresh the Subscription page. Compare the remaining quota with the recorded baseline.",
+    "expected": "The request succeeds and the AI recommendation quota changes from 5 to 4.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-118",
+    "description": "Rule - Boundary: Enforce zero quota",
+    "covers": "F-09",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page. Enter the Brand account credentials and click Đăng nhập.\n2. Open Subscription, select the quota view, and record the remaining AI recommendation quota.\n3. Open a prepared campaign shortlist and click Gợi ý AI.\n4. Wait for success, then refresh the Subscription page and verify that the remaining quota is 0.\n5. Open a second prepared shortlist that requires a fresh recommendation. Attempt Gợi ý AI again and recheck quota.",
+    "expected": "The first request succeeds and reduces quota from 1 to 0. The fresh request is blocked and quota stays at 0.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-119",
+    "description": "Rule - Abnormal: Reject inactive subscription usage",
+    "covers": "F-09",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and navigate to the Login page. Enter the Brand account credentials and click Đăng nhập.\n2. Open Subscription and verify the test account has no active subscription. Record the available quota if shown.\n3. Open a prepared campaign shortlist and click Gợi ý AI.\n4. Check the displayed access or upgrade message. Refresh the Subscription page and compare the subscription and quota with the baseline.",
+    "expected": "The gated recommendation is refused and no quota is deducted.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-120",
+    "description": "Activate Trial Plan",
+    "covers": "F-09",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the isolated test environment with an eligible Brand account.\n2. Select the available trial plan and submit the activation request.\n3. Retrieve the resulting subscription and entitlements.\n4. Check that the trial is active for the correct Brand.",
+    "expected": "An eligible Brand can activate the trial once.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-121",
+    "description": "Reject Repeated Trial Activation",
+    "covers": "F-09",
+    "level": "Component",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=SubscriptionServiceTest#trialPlanCanOnlyBeUsedOnceByBrand test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Repeated trial activation is refused.",
+    "junitSelector": "SubscriptionServiceTest#trialPlanCanOnlyBeUsedOnceByBrand"
+  },
+  {
+    "id": "TC-122",
+    "description": "Create Payment Transaction",
+    "covers": "F-09",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in as Brand.\n2. Open the checkout request, select the valid PRO plan and billing cycle, then click Send.\n3. Check the returned order and checkout information.\n4. Verify that the payment is pending and paid entitlements have not been granted.",
+    "expected": "A pending payment transaction and checkout information are returned; paid entitlement is not granted yet.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-123",
+    "description": "Verify Valid Payment Signature",
+    "covers": "F-09",
+    "level": "Component",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=PaymentCallbackServiceTest#vnPayCallbackSuccessReturnsAcceptedAndCallsSettlement test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Valid signature is accepted for further payment processing.",
+    "junitSelector": "PaymentCallbackServiceTest#vnPayCallbackSuccessReturnsAcceptedAndCallsSettlement"
+  },
+  {
+    "id": "TC-124",
+    "description": "Reject Invalid Payment Signature",
+    "covers": "F-09",
+    "level": "Component",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=PaymentCallbackServiceTest#invalidSignatureOrMerchantNeverLocksPayment test.\n3. Open the test report. Inspect the tampered-signature parameter case.",
+    "expected": "Invalid signature is rejected and cannot authorize settlement.",
+    "junitSelector": "PaymentCallbackServiceTest#invalidSignatureOrMerchantNeverLocksPayment"
+  },
+  {
+    "id": "TC-125",
+    "description": "Prevent Duplicate Webhook Processing",
+    "covers": "F-09",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the sandbox payment test fixture and select a verified callback for the prepared order.\n2. Submit the callback and record the payment and subscription state.\n3. Replay the same callback.\n4. Compare the payment, subscription and quota records before and after replay.",
+    "expected": "Only one entitlement activation occurs; replay cannot duplicate quota updates.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-126",
+    "description": "Activate Plan after Verified Payment",
+    "covers": "TR-WF-07",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the prepared sandbox checkout and complete the verified payment.\n2. Open Postman and retrieve the payment order and subscription records.\n3. Compare the settled order, activated plan and entitlement with the selected plan.\n4. Check that activation occurred only once.",
+    "expected": "The payment is settled and the selected plan is activated exactly once.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-127",
+    "description": "Preserve Subscription after Payment Failure",
+    "covers": "TR-WF-07",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the sandbox fixture and record the active subscription and quota.\n2. Select the pending upgrade and submit the verified failure or cancellation outcome.\n3. Retrieve the subscription and quota again.\n4. Compare the resulting entitlement with the original values.",
+    "expected": "The failed upgrade does not activate the new plan or change the prior entitlement.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-128",
+    "description": "Deduct Last Available Quota",
+    "covers": "F-09",
+    "level": "Component",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=SubscriptionServiceTest#checkAndDeductCampaignQuotaSuccessAndExceeded test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "The first atomic reservation succeeds; the next is rejected with QUOTA_EXCEEDED. Entity refresh occurs only after success.",
+    "junitSelector": "SubscriptionServiceTest#checkAndDeductCampaignQuotaSuccessAndExceeded"
+  },
+  {
+    "id": "TC-129",
+    "description": "Reject Expired Subscription",
+    "covers": "F-09",
+    "level": "Component",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=SubscriptionServiceTest#checkAndDeductCampaignQuota_expiredYesterdayThrowsForbidden test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Expired subscription cannot consume quota.",
+    "junitSelector": "SubscriptionServiceTest#checkAndDeductCampaignQuota_expiredYesterdayThrowsForbidden"
+  },
+  {
+    "id": "TC-130",
+    "description": "Restore Quota after Failed AI Request",
+    "covers": "F-09",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the prepared test environment and record the current AI quota.\n2. Trigger the controlled recommendation failure using the test fixture.\n3. Wait for failure processing to complete.\n4. Retrieve the quota again and compare it with the baseline.",
+    "expected": "Failed recommendation does not permanently consume the reserved quota.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-131",
+    "description": "Download Payment Receipt",
+    "covers": "F-09",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Open Subscription and payment history.\n3. Select the settled order and download its PDF receipt.\n4. Open the receipt and compare order details.",
+    "expected": "A readable receipt contains the matching settled order information.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-132",
+    "description": "Complete Subscription Purchase and Activation",
+    "covers": "WF-07",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Open Subscription and select PRO monthly.\n3. Complete the sandbox payment.\n4. Return and refresh the Subscription page.\n5. Verify plan, quota and payment history.",
+    "expected": "Verified payment activates PRO and correct entitlements; the settled order appears in history.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-133",
+    "description": "Reject a correctly signed VNPay callback with mismatched amount",
+    "covers": "F-09",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the VNPay sandbox callback fixture for the prepared order.\n2. Change the amount by one gateway unit and sign the modified payload.\n3. Open the VNPay IPN request in Postman, enter the signed fields and click Send.\n4. Check the gateway response and retrieve the payment and subscription state.",
+    "expected": "HTTP 200 with RspCode=04; payment is not settled and subscription is not activated by the rejected callback.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-134",
+    "description": "Hide payment details from a different Brand",
+    "covers": "F-09",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in as Brand A.\n2. Open the payment details request for Brand A's order and click Send.\n3. Switch to Brand B's session and repeat the same request.\n4. Check the response status and whether the other Brand's payment information is returned.",
+    "expected": "Brand B receives a not-found response (404) and no payment information is disclosed.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-135",
+    "description": "Isolate payment history by authenticated Brand",
+    "covers": "F-09",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in as Brand A.\n2. Open Payment History, set page to 0 and size to 100 in Params, then click Send.\n3. Switch to Brand B's session and repeat the request.\n4. Compare the returned payment references with the known ownership records.",
+    "expected": "Each Brand receives only its own payment history; the other Brand’s references are absent.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-136",
+    "description": "Normalize payment history pagination limits",
+    "covers": "F-09",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and select the Payment History request.\n2. In Params, set page to -1 and size to 0, then click Send.\n3. Check the pagination details and record count.\n4. Repeat with page set to 0 and size to 101; verify the effective page size.",
+    "expected": "Negative page is normalized to 0; size is clamped to the range 1–100; the requests do not fail solely because of these values.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-137",
+    "description": "Reject a correctly signed VNPay callback for an unknown transaction",
+    "covers": "F-09",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the VNPay sandbox callback fixture and prepare a correctly signed callback with a nonexistent transaction reference.\n2. Open the VNPay IPN request in Postman, enter the signed fields and click Send.\n3. Check the gateway response.\n4. Verify that no payment is settled and no subscription is activated.",
+    "expected": "HTTP 200 with RspCode=01; no payment is settled or subscription activated.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-138",
+    "description": "Reject out-of-range rating",
+    "covers": "F-06",
+    "level": "Integration",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open Postman and sign in as the owning Brand in the test environment.\n2. Open the review submission request for the eligible collaboration.\n3. Enter a rating above 5 with the other required fields valid and click Send.\n4. Check the validation response and stored review records.",
+    "expected": "Validation rejects the rating and no invalid review is stored.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-139",
+    "description": "Verify review visibility",
+    "covers": "F-06",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as the owning Brand, navigate to Collaboration Management (/collaboration) and open the delivered collaboration.\n2. Open the review form, enter a valid rating and review, then submit.\n3. Navigate to the creator's public profile and inspect the review.",
+    "expected": "The submitted review or updated aggregate rating is reflected consistently.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-140",
+    "description": "Accept minimum valid rating",
+    "covers": "F-06",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as the owning Brand, navigate to Collaboration Management (/collaboration) and open the eligible collaboration.\n2. Open the review form, select rating 1 and enter a valid review.\n3. Submit and check the saved rating.",
+    "expected": "Rating 1 is accepted and stored.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-141",
+    "description": "Accept maximum valid rating",
+    "covers": "F-06",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as the owning Brand, navigate to Collaboration Management (/collaboration) and open the eligible collaboration.\n2. Open the review form, select rating 5 and enter a valid review.\n3. Submit and check the saved rating.",
+    "expected": "Rating 5 is accepted and stored.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-142",
+    "description": "Reject zero rating",
+    "covers": "F-06",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as the owning Brand, navigate to Collaboration Management (/collaboration) and open the eligible collaboration.\n2. Open the review form and leave the rating at 0 or unselected.\n3. Attempt to submit and check validation feedback and stored reviews.",
+    "expected": "Invalid rating is rejected.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-143",
+    "description": "Reject review from unrelated Brand",
+    "covers": "F-06",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Record the review baseline for both equivalent fixtures.\n2. Submit a valid review as the owning Brand on the positive-control fixture; verify successful storage.\n3. On the other fixture, submit the equivalent valid review as the unrelated Brand.\n4. Verify access denial and that the target review records are unchanged.",
+    "expected": "The authorized control succeeds. The unrelated Brand is denied access and no review is created or changed for the unauthorized request.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-144",
+    "description": "Reject review before delivery",
+    "covers": "F-06",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as the owning Brand, navigate to Collaboration Management (/collaboration) and open the undelivered collaboration.\n2. Attempt to open and submit the review form.\n3. Check whether the submission is blocked.",
+    "expected": "Review is not stored before eligibility is met.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-145",
+    "description": "Verify review persistence",
+    "covers": "F-06",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as the owning Brand, navigate to Collaboration Management (/collaboration) and open the eligible collaboration.\n2. Submit the prepared valid review.\n3. Refresh the collaboration details and open the creator's public profile.\n4. Check that the review remains visible.",
+    "expected": "Stored review remains consistent after reload.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-146",
+    "description": "Submit campaign outcome and review creator",
+    "covers": "F-06",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as Brand, navigate to Collaboration Management (/collaboration) and open the prepared collaboration.\n2. Open the outcome and review form.\n3. Enter the actual views, clicks and conversion rate.\n4. Select 5 stars, enter the review and submit.\n5. Check the saved campaign outcome and review.",
+    "expected": "Collaboration marked as \"COMPLETED\", review score is updated on creator's public profile.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-147",
+    "description": "UI - Complete collection for a TikTok account",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Data Manager. Navigate to Tiến trình thu thập (/data-manager/jobs).\n2. Select Thu thập theo tài khoản and TikTok. Enter @skincarecungquin in Danh sách tài khoản.\n3. Click Bắt đầu thu thập and wait for the result.\n4. Check the completion message, requested channel count, and result row for the entered handle.",
+    "expected": "The collection finishes, reports 1/1 target processed, and shows a result row with the requested TikTok handle.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-148",
+    "description": "UI - Validate required category name",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Data Manager. Navigate to Quản lý lĩnh vực (/data-manager/taxonomy).\n2. Click Thêm ngành hàng. Enter skincare review under Từ khóa & hashtag gợi ý and press Enter. Leave Tên ngành hàng blank.\n3. Click Lưu ngành hàng and check the validation feedback.",
+    "expected": "The form displays Vui lòng nhập tên ngành hàng. The dialog remains open and no category is saved.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-149",
+    "description": "API - Reject a blank crawl category name",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in as Data Manager.\n2. Open the Create Crawl Category request and set the name to an empty string, active to true and keywords to skincare review.\n3. Click Send and check the response status.\n4. Open the crawl category list and verify that no blank category was created.",
+    "expected": "The request returns HTTP 400 for the blank required name. No category is created.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-150",
+    "description": "API - Deny Brand access to crawl fields",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in as Data Manager.\n2. Open the Crawl Category List request and click Send to check the baseline configuration.\n3. Switch to a Brand session and send the same request.\n4. Check the response status and whether configuration data is returned.",
+    "expected": "Data Manager can list crawl fields. Brand receives HTTP 403 without the configuration list.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-151",
+    "description": "Rule - Persist an existing creator's crawled metrics",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Data Manager. Navigate to the creator catalog, locate the existing TikTok creator @skincarecungquin and record the latest persisted metrics or snapshot timestamp.\n2. In Tiến trình thu thập → Thu thập theo tài khoản, choose TikTok, enter @skincarecungquin and click Bắt đầu thu thập.\n3. Check the completed result for an ingestion error. Use the catalog or the authorized snapshot view to verify the ingest for the same platform and handle.\n4. Compare stored metrics with the returned result and check that there is still one creator identity for the handle.",
+    "expected": "The run produces no ingest error. The updated metrics are persisted for the existing creator identity without creating a duplicate.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-152",
+    "description": "Rule - Handle a topic crawl with zero eligible creators",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Data Manager. Navigate to Tiến trình thu thập (/data-manager/jobs), select Tìm theo lĩnh vực, TikTok and Ẩm thực & Nhà hàng.\n2. Remove the suggested keywords for this run and add zqvfcrwl1204nomatch. Set Số kênh tối đa to 1.\n3. Click Bắt đầu thu thập and wait for completion. Record the number of candidates processed, accepted, and rejected.\n4. Verify that no rejected candidate from this run is added to the accepted creator catalog.",
+    "expected": "The run completes and reports zero qualified creators when no candidate passes screening. Any rejected candidates are reported without being added to the accepted catalog.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-153",
+    "description": "API - Reject an unsupported creator ingest contract",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the isolated test environment and prepare a valid worker ingestion request.\n2. Record the existing creator snapshot and metrics.\n3. Open the Creator Ingestion request using authorized worker credentials, change only contractVersion to an unsupported value, then send the request.\n4. Check the response and compare the stored snapshot and metrics.",
+    "expected": "The ingest API rejects the request with HTTP 400 and does not persist a new snapshot or overwrite existing metrics.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-154",
+    "description": "Configure Crawl Source and Keywords",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Data Manager.\n2. Navigate to Data Sources.\n3. Save a prepared keyword for the approved source.\n4. Refresh and check the saved setting.",
+    "expected": "Source configuration persists after refresh.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-155",
+    "description": "Trigger Valid Crawl Job",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=DataManagerCrawlerControllerTest#huntForwardsSelectedKeywords test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "The request is accepted and the selected keywords are forwarded.",
+    "junitSelector": "DataManagerCrawlerControllerTest#huntForwardsSelectedKeywords"
+  },
+  {
+    "id": "TC-156",
+    "description": "Preserve Selected Crawl Keywords during Transport",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=DataManagerCrawlerControllerTest#transportPreservesKeywords test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Keywords are preserved across the transport boundary.",
+    "junitSelector": "DataManagerCrawlerControllerTest#transportPreservesKeywords"
+  },
+  {
+    "id": "TC-157",
+    "description": "Reject Invalid Creator Data",
+    "covers": "N/A",
+    "level": "Component",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=CreatorIngestionContractTest#incompatibleContractsAndInvalidValuesAreRejectedBeforeDatabaseWrites test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Invalid input is rejected before database writes.",
+    "junitSelector": "CreatorIngestionContractTest#incompatibleContractsAndInvalidValuesAreRejectedBeforeDatabaseWrites"
+  },
+  {
+    "id": "TC-158",
+    "description": "Preserve Existing Data on Crawl Failure",
+    "covers": "NFR-05",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the isolated staging environment and select the prepared crawl source.\n2. Record the IDs and count of previously validated creators.\n3. Trigger the controlled refresh failure using the test fixture.\n4. Retrieve the same records and compare their IDs and count.",
+    "expected": "Zero previously validated creator records are lost after the refresh failure.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-159",
+    "description": "Handle Crawler Service Unavailability",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=DataManagerCrawlerControllerTest#managerCanPollBatchJobAndSeesUnavailableCrawler test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "The unavailable crawler is reported without presenting a successful job.",
+    "junitSelector": "DataManagerCrawlerControllerTest#managerCanPollBatchJobAndSeesUnavailableCrawler"
+  },
+  {
+    "id": "TC-160",
+    "description": "Complete Crawling and Data Persistence",
+    "covers": "N/A",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application and sign in as Data Manager.\n2. Open Data Sources and verify the source.\n3. Navigate to Tiến trình thu thập (/data-manager/jobs) and start the prepared crawl.\n4. Inspect the completed run.\n5. Open the creator catalog and verify the persisted identity and metrics.",
+    "expected": "Valid crawl results are persisted and visible without duplicate creator identity.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-161",
+    "description": "Reject malformed crawler job identifier",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in as Data Manager.\n2. Open the Crawl Job Details request and enter not-a-uuid as the job identifier.\n3. Click Send and check the response status and body.\n4. Confirm that no crawl job was created or modified.",
+    "expected": "The malformed UUID is rejected as a client input error (400); no crawl job is created or changed.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-162",
+    "description": "Block Brand from crawler batch submission",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Sign in as Data Manager and record the current crawl jobs.\n2. Open Postman with the Brand session and select the Submit Batch Crawl request.\n3. Enter the prepared valid TikTok request and click Send.\n4. Check the response and recheck the crawl job list as Data Manager.",
+    "expected": "The Brand request is denied (403); no new crawl job is accepted.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-163",
+    "description": "Read crawler overview as Data Manager",
+    "covers": "N/A",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open Postman and sign in as Data Manager.\n2. Open the Crawler Overview request, set limit to 20 in Params and click Send.\n3. Inspect the response envelope and monitoring data.\n4. Open the Data Manager dashboard and compare the displayed overview.",
+    "expected": "The request succeeds and returns the crawler overview; the dashboard can display the returned monitoring information.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-164",
+    "description": "Add single creator to campaign shortlist",
+    "covers": "F-04",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Open Creator Discovery and click '+ Chọn lọc' on a creator card.\n3. Select the campaign, high priority and an optional note.\n4. Click 'Lưu vào danh sách'.\n5. Open the campaign shortlist.\n6. Check the saved creator and status.",
+    "expected": "The selected creator is saved to the intended campaign shortlist. The UI reflects a saved selection and the creator appears in the shortlist with the applicable saved-state indicator. Exact localized wording is not a pass criterion; the saved selection must be consistent with the underlying data.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-165",
+    "description": "Batch add multiple creators and edit priority/note",
+    "covers": "F-04",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Open Creator Discovery and select two unsaved creators.\n3. Click the batch save action and confirm.\n4. Open the campaign shortlist.\n5. Click 'Sửa' on one item; change priority to Medium and edit the note.\n6. Save changes, reload and inspect both items.",
+    "expected": "All selected creators are added without duplicates; updated priority and note persist after page reload.\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-166",
+    "description": "Remove and restore shortlisted creator",
+    "covers": "F-04",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to the campaign shortlist and open the prepared campaign.\n3. Open a creator card menu and select 'Bỏ khỏi danh sách'.\n4. Confirm removal and check the shortlist count.\n5. Select the removed status filter and click 'Khôi phục'.\n6. Check the restored status and count.",
+    "expected": "Item status changes to 'Đã xóa' on remove and returns to 'Đã lưu' on restore; total shortlist count updates accurately.\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-167",
+    "description": "Compare 2 to 5 shortlisted creators",
+    "covers": "F-04",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to the campaign shortlist and open the prepared campaign.\n3. Select three creators and click 'So sánh (3/2–5 kênh)'.\n4. Inspect the comparison matrix and highlighted metrics.",
+    "expected": "Comparison matrix displays all 3 creators side-by-side; top KPI strip and best metric cells per row are highlighted in emerald ('Cao nhất').\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-168",
+    "description": "Block comparison when fewer than 2 creators selected",
+    "covers": "F-04",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application, sign in as Brand and navigate to Campaigns.\n2. Navigate to the campaign shortlist and open the prepared campaign.\n3. Select no creator, then select one creator.\n4. Check whether the Compare button is disabled in both cases.\n5. As a separate API verification of the server-side rule, open the comparison request in Postman, enter one creator ID and click Send. Check the response.",
+    "expected": "So sánh' button is disabled on UI; API comparison endpoint rejects < 2 creator IDs with HTTP 400.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-169",
+    "description": "Block comparison when more than 5 creators selected",
+    "covers": "F-04",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to the campaign shortlist and open the prepared campaign.\n3. Select five creators and open the comparison.\n4. Return to the shortlist and select a sixth creator.\n5. Check whether comparison is blocked.",
+    "expected": "Selecting 5 creators succeeds; selecting > 5 creators is blocked with validation message (or HTTP 400).\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-170",
+    "description": "Prevent duplicate creator in same campaign shortlist",
+    "covers": "F-04",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Add to Shortlist request for the prepared campaign and use the same creatorId again.\n3. Click Send and inspect the response.\n4. Reload the campaign shortlist and compare the count and creator identity.",
+    "expected": "No duplicate row is created; API returns ALREADY_EXISTS (or restores if previously REMOVED) and shortlist count remains accurate.\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-171",
+    "description": "Reject invalid campaign or creator payload",
+    "covers": "F-04",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Add to Shortlist request and send it with a malformed campaignId; repeat with a nonexistent valid UUID.\n3. Use a valid campaignId and set priority to INVALID_ENUM, then click Send.\n4. Check the error responses and confirm no invalid item was saved.",
+    "expected": "Malformed UUID and invalid priority are rejected with HTTP 400; nonexistent campaign is rejected according to the API contract (404 if not found). No invalid shortlist record is stored.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-172",
+    "description": "Block cross-brand and Creator role access",
+    "covers": "F-04",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application, sign in as Brand B and attempt to navigate to Brand A's campaign shortlist using the prepared link.\n2. Check whether the shortlist is accessible.\n3. As a separate API verification of the server-side access rule, open Postman with Brand B's session and attempt to read, add and remove shortlist items for Brand A.\n4. Repeat the restricted requests with a Creator session.\n5. Sign in as Brand A and verify that the shortlist remains unchanged.",
+    "expected": "Access is denied with HTTP 403 Forbidden; Brand A's shortlist data remains undisclosed and unmodified.\t",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-173",
+    "description": "Add a creator for the first time",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCartPhase1Test#testAddCreatorToShortlist_firstTime\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "ADDED status and total count are returned.",
+    "junitSelector": "ShortlistCartPhase1Test#testAddCreatorToShortlist_firstTime"
+  },
+  {
+    "id": "TC-174",
+    "description": "Preserve an existing shortlist item on repeat add",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCartPhase1Test#testAddCreatorToShortlist_idempotentSecondTime\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "ALREADY_EXISTS is returned without duplicate creation.",
+    "junitSelector": "ShortlistCartPhase1Test#testAddCreatorToShortlist_idempotentSecondTime"
+  },
+  {
+    "id": "TC-175",
+    "description": "Soft-remove a shortlisted creator",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCartPhase1Test#testRemoveCreatorFromShortlist_softRemove\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Status becomes REMOVED and item is saved, not hard deleted.",
+    "junitSelector": "ShortlistCartPhase1Test#testRemoveCreatorFromShortlist_softRemove"
+  },
+  {
+    "id": "TC-176",
+    "description": "Restore a removed shortlist item",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCartPhase1Test#testAddCreatorToShortlist_resurrectRemovedItem\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Status returns to SAVED.",
+    "junitSelector": "ShortlistCartPhase1Test#testAddCreatorToShortlist_resurrectRemovedItem"
+  },
+  {
+    "id": "TC-177",
+    "description": "Apply default shortlist priority and source",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCartPhase1Test#testAddCreatorToShortlist_nullPriorityAndSourceDefaults\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "MEDIUM and MANUAL_DISCOVERY are used.",
+    "junitSelector": "ShortlistCartPhase1Test#testAddCreatorToShortlist_nullPriorityAndSourceDefaults"
+  },
+  {
+    "id": "TC-178",
+    "description": "Reject shortlist addition for a closed campaign",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCartPhase1Test#testAddCreatorToShortlist_closedCampaignRejected\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "ConflictException with INVALID_CAMPAIGN_TRANSITION; no save.",
+    "junitSelector": "ShortlistCartPhase1Test#testAddCreatorToShortlist_closedCampaignRejected"
+  },
+  {
+    "id": "TC-179",
+    "description": "Reject inconsistent creator identifiers",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCartPhase1Test#testAddCreatorToShortlist_creatorIdAliasesDifferThrowsValidation\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "ValidationException; no save.",
+    "junitSelector": "ShortlistCartPhase1Test#testAddCreatorToShortlist_creatorIdAliasesDifferThrowsValidation"
+  },
+  {
+    "id": "TC-180",
+    "description": "Keep removed item status on repeated removal",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCartPhase1Test#testRemoveCreatorFromShortlist_alreadyRemoved\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Status remains REMOVED.",
+    "junitSelector": "ShortlistCartPhase1Test#testRemoveCreatorFromShortlist_alreadyRemoved"
+  },
+  {
+    "id": "TC-181",
+    "description": "Preserve comparison order and missing metrics",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCompareServiceTest#batchesReadsPreservesOrderAndMissingMetricsRemainNull\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Requested creator order is preserved; missing metrics remain null.",
+    "junitSelector": "ShortlistCompareServiceTest#batchesReadsPreservesOrderAndMissingMetricsRemainNull"
+  },
+  {
+    "id": "TC-182",
+    "description": "Block comparison for a foreign campaign",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCompareServiceTest#foreignCampaignIsHiddenBeforeReadingMembership\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "NotFoundException; no shortlist or metrics reads.",
+    "junitSelector": "ShortlistCompareServiceTest#foreignCampaignIsHiddenBeforeReadingMembership"
+  },
+  {
+    "id": "TC-183",
+    "description": "Reject duplicate and nonmember comparison selections",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCompareServiceTest#duplicateAndMissingMembersNeverReadMetrics\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "ValidationException; no metrics reads or writes.",
+    "junitSelector": "ShortlistCompareServiceTest#duplicateAndMissingMembersNeverReadMetrics"
+  },
+  {
+    "id": "TC-184",
+    "description": "Reject empty comparison selection",
+    "covers": "F-04",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn \"-Dtest=ShortlistCompareServiceTest#invalidSelectionFailsBeforeAnyRepositoryAccess\" test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "ConstraintViolationException; no repository access.",
+    "junitSelector": "ShortlistCompareServiceTest#invalidSelectionFailsBeforeAnyRepositoryAccess"
+  },
+  {
+    "id": "TC-185",
+    "description": "Reject empty shortlist batch",
+    "covers": "F-04",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Batch Add to Shortlist request.\n3. Set creatorIds to an empty list and click Send.\n4. Inspect the response and reload the shortlist.",
+    "expected": "Validation error; shortlist unchanged.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-186",
+    "description": "Reject shortlist batch above 100 channels",
+    "covers": "F-04",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Batch Add to Shortlist request.\n3. Enter 101 distinct creator IDs and click Send.\n4. Inspect the response and reload the shortlist.",
+    "expected": "Validation error; no items added by this request.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-187",
+    "description": "Reject null entry in shortlist batch",
+    "covers": "F-04",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Batch Add to Shortlist request.\n3. Enter a list containing a valid UUID and null, then click Send.\n4. Inspect the validation response.",
+    "expected": "Validation error; no items added by this request.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-188",
+    "description": "Filter shortlist by priority and platform",
+    "covers": "F-04",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open Postman and sign in as Brand in the test environment.\n2. Open the Campaign Shortlist request.\n3. In Params, set priority to HIGH and platform to TIKTOK, then click Send.\n4. Inspect the returned records against both filters.",
+    "expected": "Only matching items returned; shortlist remains unchanged.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-189",
+    "description": "Reject an unauthenticated offer proposal",
+    "covers": "F-05",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open Postman and select the prepared valid Deal Proposal request.\n2. Remove the Authorization header and session cookies, then click Send.\n3. Sign in as the owning Brand and compare the Deal revision with the baseline.",
+    "expected": "HTTP 401 UNAUTHENTICATED. The proposal revision does not change.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-190",
+    "description": "Reject a Creator request to publish a Brand offer",
+    "covers": "F-05",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open Postman and select the ordinary Creator session.\n2. Open the Deal Proposal request, enter the prepared valid proposal body and click Send.\n3. Check the response, then sign in as the owning Brand and reload the Deal.",
+    "expected": "HTTP 403 ACCESS_DENIED. The Deal and proposal history are unchanged.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-191",
+    "description": "Reject a negative offer fee",
+    "covers": "F-05",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open Postman and sign in as the owning Brand.\n2. Open the Deal Proposal request and enter the current expectedRevision and a fee of -1, keeping other required values valid.\n3. Click Send and inspect the validation response.\n4. Retrieve the Deal and check its original revision.",
+    "expected": "HTTP 400 VALIDATION_ERROR. No new revision is stored.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-192",
+    "description": "Reject acceptance with an outdated revision",
+    "covers": "F-05",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Sign in as Brand and record the latest Deal revision and budget.\n2. Open Postman with the intended Creator session and select the Accept Cooperation Deal request.\n3. Set expectedRevision to the older version and click Send.\n4. Check the response and refresh the Deal and budget as Brand.",
+    "expected": "HTTP 409 DEAL_REVISION_CONFLICT. Current proposal and budget remain unchanged and no Collaboration is created.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-193",
+    "description": "Replay acceptance without creating a second Collaboration",
+    "covers": "F-05",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open Postman and sign in as the intended Creator.\n2. Open the Accept Cooperation Deal request, enter the current expectedRevision and click Send.\n3. Record the Collaboration ID and replay the same request.\n4. Compare both IDs and retrieve the cooperation budget as the owning Brand.",
+    "expected": "Both requests return HTTP 200 and the same Collaboration ID. The budget has one fee commitment.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-194",
+    "description": "Accept the five-link manual claim boundary",
+    "covers": "F-07",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open Postman and sign in as Creator.\n2. Open the Submit Creator Claim request for the unclaimed channel and load the five-link JSON fixture.\n3. Click Send and inspect the response.\n4. Open the claimant's claim list request and check the new claim.",
+    "expected": "HTTP 201. One PENDING claim contains exactly the five submitted links.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-195",
+    "description": "Block claim approval by an ordinary Creator",
+    "covers": "F-07",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open Postman and sign in as an ordinary Creator.\n2. Open the Review Creator Claim request and enter the structurally valid approval body.\n3. Click Send and inspect the HTTP response.\n4. Sign in as Data Manager and reload the same claim and channel.",
+    "expected": "HTTP 403 ACCESS_DENIED. Claim stays PENDING and ownership is unchanged.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-196",
+    "description": "Bind legacy Portal acceptance to the current offer revision",
+    "covers": "F-05",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=CooperationPostgresIntegrationTest#portalAcceptanceIsRevisionBoundAndCounterofferCannotSelfApprove test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Acceptance is recorded against the current Brand offer. Stale versions cannot authorize a Deal and Creator cannot accept their own counteroffer.",
+    "junitSelector": "CooperationPostgresIntegrationTest#portalAcceptanceIsRevisionBoundAndCounterofferCannotSelfApprove"
+  },
+  {
+    "id": "TC-197",
+    "description": "Limit email retries and queue concurrent attempts once",
+    "covers": "F-05",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=CooperationPostgresIntegrationTest#manualRetryBudgetIsFivePerHourAndConcurrentRetryQueuesOnce test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "No more than five manual retries per hour. Competing calls for the same invitation queue only one attempt.",
+    "junitSelector": "CooperationPostgresIntegrationTest#manualRetryBudgetIsFivePerHourAndConcurrentRetryQueuesOnce"
+  },
+  {
+    "id": "TC-198",
+    "description": "Require the current PDF and both signatures before handoff",
+    "covers": "F-05",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=EContractWorkflowPostgresIntegrationTest#confirmsBeforeSigningAndRequiresTheCurrentPdfAndBothSignatures test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Over-budget acceptance fails. Replay returns one PLANNED Collaboration. A stale draft cannot be signed. Creator detail remains locked until the signed PDF and verified audit are stored.",
+    "junitSelector": "EContractWorkflowPostgresIntegrationTest#confirmsBeforeSigningAndRequiresTheCurrentPdfAndBothSignatures"
+  },
+  {
+    "id": "TC-199",
+    "description": "Create mixed/image-only claims and protect their attachments",
+    "covers": "F-07",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=CreatorClaimPostgresIntegrationTest#acceptsMixedAndImageOnlyClaimsButOnlyReviewersCanReadTheImage test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Both valid evidence combinations create claims. Image bytes are available only to the authorized reviewer.",
+    "junitSelector": "CreatorClaimPostgresIntegrationTest#acceptsMixedAndImageOnlyClaimsButOnlyReviewersCanReadTheImage"
+  },
+  {
+    "id": "TC-200",
+    "description": "Keep a channel linked when valid OAuth evidence remains",
+    "covers": "F-07",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=MetaOAuthPostgresIntegrationTest#revokingManualEvidenceKeepsOwnershipAfterSameCreatorVerifiesWithMeta test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Manual claim becomes REVOKED. Independent OAuth proof keeps the channel linked to the same Creator.",
+    "junitSelector": "MetaOAuthPostgresIntegrationTest#revokingManualEvidenceKeepsOwnershipAfterSameCreatorVerifiesWithMeta"
+  },
+  {
+    "id": "TC-201",
+    "description": "Reject invalid or replayed direct Instagram sessions",
+    "covers": "F-07",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=InstagramOAuthPostgresIntegrationTest#wrongCookieInvalidStateExpiryAndCallbackReplayNeverReuseCode test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Invalid requests do not exchange a code or grant ownership. A valid authorization code is not reused.",
+    "junitSelector": "InstagramOAuthPostgresIntegrationTest#wrongCookieInvalidStateExpiryAndCallbackReplayNeverReuseCode"
+  },
+  {
+    "id": "TC-202",
+    "description": "Preserve confirmed-partner contact access after completion",
+    "covers": "F-05",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=CreatorPortalProfilePostgresIntegrationTest#completedCollaborationStillQualifiesAsConfirmedPartner test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "The confirmed Brand partner can still see the partner-only contact after review completes the Collaboration.",
+    "junitSelector": "CreatorPortalProfilePostgresIntegrationTest#completedCollaborationStillQualifiesAsConfirmedPartner"
+  },
+  {
+    "id": "TC-203",
+    "description": "Reuse one Creator Master for concurrent Meta confirmations",
+    "covers": "F-07",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=MetaOAuthPostgresIntegrationTest#twoDifferentChannelsConfirmedConcurrentlyReuseOneMaster test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Both confirmations succeed and both channel records reference the same Creator Master.",
+    "junitSelector": "MetaOAuthPostgresIntegrationTest#twoDifferentChannelsConfirmedConcurrentlyReuseOneMaster"
+  },
+  {
+    "id": "TC-204",
+    "description": "Expire only eligible TikTok sessions during cleanup",
+    "covers": "F-07",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=TikTokOAuthPostgresIntegrationTest#cleanupDoesNotChangeOtherSessionsOrBusinessData test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Cleanup expires the eligible session while preserving other sessions and business records.",
+    "junitSelector": "TikTokOAuthPostgresIntegrationTest#cleanupDoesNotChangeOtherSessionsOrBusinessData"
+  },
+  {
+    "id": "TC-205",
+    "description": "Expire a TikTok session exactly at its deadline",
+    "covers": "F-07",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=TikTokOAuthPostgresIntegrationTest#exactExpiryIsExpiredAndPurgesProfile test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "The session is EXPIRED and transient provider profile data is cleared at the boundary.",
+    "junitSelector": "TikTokOAuthPostgresIntegrationTest#exactExpiryIsExpiredAndPurgesProfile"
+  },
+  {
+    "id": "TC-206",
+    "description": "Record legacy acceptance of the current Brand offer",
+    "covers": "F-05",
+    "level": "Component",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=DealServiceUnitTest#respondToDeal_acceptOfferRecordsAcceptanceAndEvent test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "The current revision is recorded as accepted and the acceptance event is written.",
+    "junitSelector": "DealServiceUnitTest#respondToDeal_acceptOfferRecordsAcceptanceAndEvent"
+  },
+  {
+    "id": "TC-207",
+    "description": "Reuse the existing view for a repeated legacy acceptance",
+    "covers": "F-05",
+    "level": "Component",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=DealServiceUnitTest#respondToDeal_alreadyAcceptedReturnsExistingViewWithoutUpdate test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Replaying the request returns the existing view without another update.",
+    "junitSelector": "DealServiceUnitTest#respondToDeal_alreadyAcceptedReturnsExistingViewWithoutUpdate"
+  },
+  {
+    "id": "TC-208",
+    "description": "Reject a Creator trying to accept their own counteroffer",
+    "covers": "F-05",
+    "level": "Component",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=DealServiceUnitTest#respondToDeal_acceptCounterofferThrowsConflict test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "A Deal conflict is returned. No acceptance update occurs.",
+    "junitSelector": "DealServiceUnitTest#respondToDeal_acceptCounterofferThrowsConflict"
+  },
+  {
+    "id": "TC-209",
+    "description": "Check image byte limits before decoding claim evidence",
+    "covers": "F-07",
+    "level": "Component",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Run mvn -Dtest=ClaimEvidenceImagesTest#checksIndividualAndTotalSizesBeforeAttemptingToDecode test.\n3. Open the test report. Inspect the named test result and its assertions.",
+    "expected": "Both limits reject the input before image decoding begins.",
+    "junitSelector": "ClaimEvidenceImagesTest#checksIndividualAndTotalSizesBeforeAttemptingToDecode"
+  },
+  {
+    "id": "TC-210",
+    "description": "Keep missing discovery biography separate from captions",
+    "covers": "F-02",
+    "level": "Component",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the frontend project in the terminal.\n2. Run node --test tests/creatorBio.test.mjs.\n3. Open the test output and check the subtest \"missing bio never uses captions or generated category descriptions\".",
+    "expected": "Bio stays empty and getDisplayBio returns Chưa có tiểu sử.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-211",
+    "description": "Verify contract preview, role-specific signing and delivery access",
+    "covers": "F-06",
+    "level": "Component",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the frontend project and complete the test prerequisites.\n2. Run node tests/econtract.e2e.mjs.\n3. Check assertions for missing party details, preview pages, Brand and Creator signing buttons and the final document.\n4. Check the delivery button after signing and the retry state on mobile.",
+    "expected": "The correct missing party is identified. Preview and signing actions match the current role. The signed popup exposes the document and Quản lý bàn giao once ready.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-212",
+    "description": "Decline a released eContract once and return the campaign budget",
+    "covers": "F-05",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Sign in as Brand and record the committed campaign budget and Collaboration ID.\n2. Open Postman with the invited Creator session and select the Decline eContract request.\n3. Click Send, then repeat the same request after the contract closes.\n4. Check the final contract, Deal and Collaboration statuses and refresh the owning Brand budget and notifications.",
+    "expected": "The provider closes the signing request. Both requests return HTTP 200 with DECLINED. Deal and Collaboration are CANCELLED. The budget returns once and Brand gets one decline notification.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-213",
+    "description": "Reuse completed campaign brief and historical evidence",
+    "covers": "F-08",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as the owning Brand.\n2. Navigate to Performance (/performance), select the completed historical campaign and choose Dùng lại brief.\n3. Inspect the new editable draft and compare its fields with the source campaign; check that the original remains unchanged.\n4. Complete the new brief, select the eligible creator and open AI Recommendation.\n5. Run the evaluation and inspect the displayed historical evidence.",
+    "expected": "New editable draft is created; original history is unchanged; eligible historical evidence is displayed.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-214",
+    "description": "Handle insufficient historical evidence in subsequent recommendation",
+    "covers": "F-08",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to Campaigns and open the prepared campaign shortlist containing both test creators.\n3. Open AI Recommendation and run the evaluation.\n4. Compare the Main Recommendations and Reference groups.\n5. Open each creator's recommendation details and inspect M1 availability and the explanation.",
+    "expected": "Unavailable M1 is identified as missing rather than observed evidence; cold-start result remains Reference when other eligibility rules permit.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-215",
+    "description": "Calculate M1 for qualifying completed collaboration history",
+    "covers": "F-08",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Prepare the component-test fixture containing qualifying completed collaboration history.\n3. Execute the scoring component test for M1 using that fixture.\n4. Compare the returned M1 value with the independently calculated weighted result and inspect the test assertions.",
+    "expected": "M1 equals 0.82 using 0.5R + 0.3T + 0.2K, before any subsequent ranking transformation.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-216",
+    "description": "Check historical evidence eligibility at minimum support",
+    "covers": "F-08",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Prepare component-test fixtures immediately below and at the minimum collaboration and distinct-Brand thresholds.\n3. Execute the M1 eligibility checks for each fixture.\n4. Compare the eligibility results with the expected boundary outcomes.",
+    "expected": "Only the fixture meeting both minimum thresholds is eligible for supported M1.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-217",
+    "description": "Handle incomplete evidence and exclude current-campaign evidence from M1",
+    "covers": "F-08",
+    "level": "Component",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the backend project in the IDE or terminal.\n2. Prepare a component-test fixture with qualifying historical records.\n3. Execute scoring for the baseline, then add records lacking required R/T/K or belonging to the current campaign and repeat.\n4. Compare the eligible evidence sets and inspect the assertions.",
+    "expected": "Current-campaign and otherwise ineligible evidence must not affect qualifying support or M1. Eligible accepted completions with missing R/T/K may contribute to support. M1 is recalculated using the fixed weights only when all three aggregate components are available; otherwise M1 is UNAVAILABLE (learned score null; normalized fallback 0.50), without redistributing weights.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-218",
+    "description": "Reject reuse of a nonexistent historical campaign",
+    "covers": "F-08",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "Send valid owned-campaign reuse request as control; repeat with nonexistent campaign ID; inspect response and draft list.",
+    "expected": "Invalid request is rejected without creating a draft or changing history.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-219",
+    "description": "Prevent cross-brand historical campaign reuse",
+    "covers": "F-08",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "Send reuse request as owning Brand; repeat against same historical campaign as Brand B; compare campaign history and drafts.",
+    "expected": "Non-owner request is denied; no unauthorised draft or historical data disclosure occurs.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-220",
+    "description": "Measure Four-Memory recommendation processing p95",
+    "covers": "NFR-02",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application, sign in as Brand and navigate to the prepared campaign's AI Recommendation page.\n2. Execute representative recommendation runs under the agreed workload, candidate count, concurrency and timing boundary using the prepared test setup.\n3. Capture elapsed times and errors from the agreed measurement source; distinguish processing latency from total browser time.\n4. Calculate p95 and retain raw timings, errors and environment details.",
+    "expected": "Measured p95 ≤ 3.0 seconds under agreed workload; failures and timing scope reported separately.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-221",
+    "description": "Evaluate factual grounding of AI explanations",
+    "covers": "NFR-04",
+    "level": "System",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Open the web application and sign in as Brand.\n2. Navigate to the prepared campaigns and their AI Recommendation pages for the agreed evaluation dataset.\n3. Run the evaluations and open the recommendation details for each sampled creator.\n4. Extract factual claims from the displayed explanations and compare them against the agreed evidence snapshots.\n5. Count unsupported claims and retain the annotated evaluation results.",
+    "expected": "Zero unsupported factual claims across agreed evaluation dataset; missing evidence is explicitly distinguished from measured values.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-222",
+    "description": "Reject cross-brand Discovery access",
+    "covers": "F-02",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Sign in as Brand A in Postman and open campaign Discovery.\n2. Record the successful response.\n3. Switch to Brand B and repeat the request.\n4. Check access denial and absence of creator data.",
+    "expected": "Non-owner access is denied; no campaign-specific creator results are disclosed.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-223",
+    "description": "Reject deliverable submission by an unrelated Creator",
+    "covers": "F-06",
+    "level": "Integration",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Sign in as Creator B in Postman.\n2. Open the deliverable submission request for Creator A's collaboration.\n3. Enter valid content and click Send.\n4. Verify the original deliverables as the authorized account.",
+    "expected": "Submission is denied; no deliverable or revision is created.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-224",
+    "description": "Complete Brand setup and AI campaign brief confirmation",
+    "covers": "WF-01",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application, sign in as Brand and complete the Brand Profile.\n2. Open Campaigns and create a campaign.\n3. Enter the prepared brief and generate structured fields.\n4. Review, edit and confirm the fields.\n5. Reload and verify readiness for Discovery.",
+    "expected": "Brand profile and confirmed campaign requirements persist; campaign is ready for Discovery.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-225",
+    "description": "Complete creator collection, validation and Discovery",
+    "covers": "WF-02",
+    "level": "System",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Open the web application, sign in as Data Manager and navigate to Tiến trình thu thập (/data-manager/jobs).\n2. Collect the prepared TikTok account and validate its record if required.\n3. Check the stored profile and metrics in the creator catalog.\n4. Sign out or use a separate browser session; sign in as Brand and navigate to Creator Discovery.\n5. Search for the validated creator and open the profile.",
+    "expected": "Validated creator information persists without duplicates and is searchable by Brand.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-226",
+    "description": "Complete shortlist, comparison and CRM outreach",
+    "covers": "WF-04",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Brand and navigate to the prepared campaign's Creator Discovery.\n2. Save two eligible creators and compare their profiles.\n3. Select a creator and open CRM; send an offer.\n4. Sign in as the intended Creator and respond.\n5. Return to Brand and inspect the relationship status.",
+    "expected": "Unique shortlist entries, successful comparison and outreach; CRM reflects the response.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-227",
+    "description": "Complete collaboration, delivery review and outcome",
+    "covers": "WF-05",
+    "level": "System",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Open the web application in separate Brand and Creator sessions. As the assigned Creator, open Lời mời hợp tác (/creator/bookings) and accept the work; as the owning Brand, open Collaboration Management (/collaboration) and start the collaboration.\n2. Submit a draft as Creator and review it as Brand.\n3. Approve or request revision, then approve the valid draft.\n4. As Creator, submit the final post and KPI evidence; as Brand, record the outcome.\n5. As Brand, complete the collaboration and navigate to Performance (/performance) to inspect the report.",
+    "expected": "Deliverables and outcome persist; collaboration completes only after required reviews.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-228",
+    "description": "Complete validated outcome learning and subsequent recommendation",
+    "covers": "WF-06",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application and sign in as the owning Brand. Open Brand Profile and record the explicit profile and authorized learning-evidence baseline.\n2. Navigate to Collaboration Management (/collaboration) and complete and validate the prepared outcome.\n3. Verify historical evidence and learned Brand patterns in authorized test records.\n4. Navigate to Campaigns, create a subsequent eligible campaign and run AI Recommendation.\n5. Inspect M1/M4 evidence and compare the explicit profile.",
+    "expected": "Only validated outcomes contribute to historical evidence and eligible learned patterns; explicit profile remains unchanged.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-229",
+    "description": "Measure protected endpoint RBAC coverage",
+    "covers": "NFR-03",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Prepare the endpoint-by-role authorization matrix.\n2. Execute all defined allowed and denied requests.\n3. Compare decisions with expected results and check denied requests for data disclosure.\n4. Calculate the pass percentage and retain the report.",
+    "expected": "100% of defined protected endpoint authorization checks pass.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-230",
+    "description": "Verify BCrypt password hashing and VNPay HMAC-SHA512 checks",
+    "covers": "NFR-06",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Run defined password creation and verification checks; inspect the stored test password representation.\n2. Test correct and incorrect passwords against the hash.\n3. Run valid, invalid and tampered VNPay signature checks.\n4. Calculate the security check pass percentage and retain results.",
+    "expected": "100% of defined BCrypt and HMAC-SHA512 checks pass; invalid signatures cannot authorize payment.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-231",
+    "description": "Require a fee before saving an offer",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Brand, navigate to CRM (/crm) and select campaign QA-KHAI.\n2. Open the offer form. Fill the deliverable and terms. Leave the fee field blank.\n3. Click Lưu bản nháp and inspect the form and offer history.",
+    "expected": "The fee field shows a required-field error. An empty fee creates no proposal revision.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-232",
+    "description": "Send a portal-only invitation to the intended Creator",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Brand and navigate to CRM (/crm) for QA-KHAI.\n2. Save a valid offer, choose the portal-only delivery method and click Gửi lời mời.\n3. Sign in separately as the intended Creator and open Lời mời hợp tác at /creator/bookings.\n4. Compare the campaign name and offer revision with CRM.",
+    "expected": "Creator sees the intended campaign, revision and terms in the portal. No invitation email is queued for this delivery method.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-233",
+    "description": "Send the same invitation through the portal and email",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Brand, navigate to CRM (/crm) and select Hệ thống & email on the offer.\n2. Send the offer. Open the received email in the disposable Creator mailbox.\n3. Open its link in the invited Creator session. Compare the campaign and revision with the in-app invitation.",
+    "expected": "The portal item and email link resolve to the same live invitation and proposal revision.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-234",
+    "description": "Block an expired invitation link",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application in a clean browser session and navigate to the prepared expired invitation link.\n2. Attempt to open the offer or proceed as the intended Creator.\n3. Check the current Deal through a separate Brand session.",
+    "expected": "The expired link cannot resume or accept the offer. The Deal gains no acceptance or Collaboration.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-235",
+    "description": "Creator confirms the current eContract offer",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as the intended Creator, navigate to Lời mời hợp tác (/creator/bookings) and select the latest offer.\n2. Check the fee, KPI, deadline, deliverable and revision. Click Xác nhận hợp tác, then Đồng ý.\n3. In a separate owning Brand session, navigate to CRM (/crm) and refresh the collaboration list. Compare the committed budget before and after.\n4. Check the Creator card before either party signs.",
+    "expected": "Deal is CONFIRMED. One PLANNED Collaboration. Brand can view it and Creator sees the pending contract status with delivery access locked.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-236",
+    "description": "Decline the offer before contract signing",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as the intended Creator and navigate to Lời mời hợp tác (/creator/bookings).\n2. Open the current offer. Click Từ chối and confirm.\n3. In a separate owning Brand session, navigate to CRM (/crm) and check the refreshed budget.",
+    "expected": "Deal is DECLINED. The invitation closes. No Collaboration or budget commitment is created.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-237",
+    "description": "Require a fee on the counteroffer",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as the intended Creator, navigate to Lời mời hợp tác (/creator/bookings), open the invitation and click Đề xuất thay đổi.\n2. Keep the existing terms and deliverable. Clear the fee.\n3. Click Gửi đề xuất thay đổi and inspect the offer history.",
+    "expected": "The form shows a required-fee error. No counteroffer or additional revision appears.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-238",
+    "description": "Record a counteroffer and revised Brand offer",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as the owning Brand, navigate to CRM (/crm), send the initial offer and note its proposal version.\n2. In a separate intended Creator session, navigate to Lời mời hợp tác (/creator/bookings), open the invitation, click Đề xuất thay đổi and submit the revised fee.\n3. As Brand, open the Deal and inspect its history. Send a revised Brand offer at the agreed fee.\n4. As Creator, reopen the current invitation and check which version can be confirmed.",
+    "expected": "The history shows the initial offer, counteroffer and new Brand offer as distinct versions. The current Brand offer is the one available for confirmation.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-239",
+    "description": "Confirm at the exact remaining budget",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Brand and navigate to CRM (/crm). Set the available budget to 10,000 VND and record the baseline.\n2. Send a valid eContract offer at 10,000 VND.\n3. In a separate intended Creator session, navigate to Lời mời hợp tác (/creator/bookings) and confirm the current offer. Return to the owning Brand session and reload CRM and the collaboration list.",
+    "expected": "Deal is CONFIRMED. Exactly one PLANNED Collaboration exists and the remaining budget is 0 VND.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-240",
+    "description": "Reject acceptance when it exceeds the budget by 1 VND",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Brand, navigate to CRM (/crm) and send the eContract offer at 10,000 VND while enough budget is available.\n2. Confirm a separate QA Deal for another Creator to leave 9,999 VND available.\n3. In a separate intended Creator session, navigate to Lời mời hợp tác (/creator/bookings) and attempt to confirm the original offer. Check the error and return to the owning Brand session to verify budget and collaboration records.",
+    "expected": "Confirmation is rejected with DEAL_BUDGET_EXCEEDED (409 in Network). No Collaboration or extra commitment is created for the rejected offer.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-241",
+    "description": "Submit a manual claim with a link and a screenshot",
+    "covers": "F-07",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Creator and navigate to Kênh liên kết (/creator/verification).\n2. Click Xác minh thủ công and select the target channel.\n3. Add the evidence URL, upload the PNG, explain how both identify the target and submit.\n4. Reload the claim list for that account.",
+    "expected": "One PENDING claim is listed for the selected channel with both evidence items. Ownership stays unchanged while review is pending.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-242",
+    "description": "Require at least one item of manual claim evidence",
+    "covers": "F-07",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Creator, navigate to Kênh liên kết (/creator/verification) and choose Xác minh thủ công.\n2. Select the test channel and write a valid explanation. Attach no URL and no image.\n3. Attempt to submit and reload the claim list.",
+    "expected": "The form requests evidence. The Creator's claim list gains no row.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-243",
+    "description": "Reject a claim with six evidence items",
+    "covers": "F-07",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Creator, navigate to Kênh liên kết (/creator/verification) and open Xác minh thủ công for the QA channel.\n2. Enter four distinct permissible evidence links and attach two small valid PNG files.\n3. Attempt to submit. Verify the list of claims and count the new rows.",
+    "expected": "The form blocks submission or reports the five-item limit. No claim is saved.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-244",
+    "description": "Approve a substantiated manual claim",
+    "covers": "F-07",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Data Manager and navigate to the creator claim review page (/data-manager/creator-claims).\n2. Open Xem bằng chứng. Compare the channel identifier against the submitted proof.\n3. Choose Duyệt, fill the evidence type, verification note and reason, then submit.\n4. Refresh Kênh liên kết in the claimant's browser.",
+    "expected": "Claim changes to APPROVED. The correct channel appears as verified and linked to the claimant.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-245",
+    "description": "Reject a manual claim with insufficient proof",
+    "covers": "F-07",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Data Manager, navigate to the creator claim review page (/data-manager/creator-claims) and open the PENDING claim.\n2. Review the link and screenshot. Choose Từ chối.\n3. Enter the evidence type, verification note and rejection reason, then reload the claim and Creator channel list.",
+    "expected": "Claim changes to REJECTED and shows the recorded reason. The channel is not linked by the rejected claim.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-246",
+    "description": "Revoke the only valid proof of channel ownership",
+    "covers": "F-07",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Data Manager, navigate to the creator claim review page (/data-manager/creator-claims), open the approved QA claim and choose Thu hồi bằng chứng.\n2. Enter the reason and confirm. Verify the claim status.\n3. In the Creator session, reload Kênh liên kết.",
+    "expected": "Claim becomes REVOKED and the channel is removed from linked channels.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-247",
+    "description": "Link an Instagram Professional account with direct login",
+    "covers": "F-07",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Creator, navigate to Kênh liên kết (/creator/verification) and start direct Instagram login.\n2. Grant consent in the same browser and return to InfluencerMatch.\n3. Select the returned eligible account and confirm it. Reload linked channels.",
+    "expected": "OAuth returns READY for selection. Confirmation links the selected Instagram account to the Creator.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-248",
+    "description": "Link a managed Facebook Page with OAuth",
+    "covers": "F-07",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Creator, navigate to Kênh liên kết (/creator/verification) and select Xác minh Facebook.\n2. Grant permission for the prepared Page and return to InfluencerMatch.\n3. Select the matching Page, confirm and reload linked channels.",
+    "expected": "The callback prepares an account selection. Only after confirmation does the selected Page appear under linked channels.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-249",
+    "description": "Verify the invited TikTok channel in Sandbox",
+    "covers": "F-07",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as the intended Creator, navigate to Lời mời hợp tác (/creator/bookings) and open the verification prompt from the target invitation.\n2. Choose the TikTok Sandbox option and grant consent with the matching test account.\n3. Return to Kênh liên kết. Confirm the handle, then reopen the same invitation.",
+    "expected": "A matching callback links the invited channel and returns AUTHORIZED. The Creator can resume the invitation. No unrelated channel is linked.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-250",
+    "description": "Show unavailable biography and views in discovery",
+    "covers": "F-02",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Brand, navigate to Creator Discovery and open the QA creator profile.\n2. Read the biography and average-view areas. Compare them with the fixture's caption.\n3. Refresh the profile and confirm both fields still reflect missing data.",
+    "expected": "The profile displays Chưa có tiểu sử and a missing-data view indicator. The caption does not appear as the biography.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-251",
+    "description": "Compare the revised fee with prior offer, rate card and budget",
+    "covers": "F-05",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as Brand and navigate to CRM (/crm). Send a 6,000,000 VND offer. In a separate Creator session, open the invitation and submit a 7,000,000 VND counteroffer.\n2. As Brand, open the Deal in CRM and read the counteroffer advice.\n3. Compare the displayed fee difference, matching Rate Card and remaining-budget estimate.",
+    "expected": "Advice shows a 1,000,000 VND increase (about 16.7%), a matching Rate Card price, and 1,000,000 VND estimated remaining.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-252",
+    "description": "Verify the configured callback for each enabled OAuth flow",
+    "covers": "F-07",
+    "level": "System",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Open the web application, sign in as the verified Creator and navigate to Kênh liên kết (/creator/verification). Start each enabled OAuth flow in a separate test session.\n2. Before consenting, compare the safe provider hostname and redirect path with the expected callback for that mode.\n3. Check that the redirect returns to the staging origin. Save only sanitized hostnames and paths.\n4. Where a flow is disabled, record the staging configuration and leave that flow pending.",
+    "expected": "Each tested mode opens the expected provider and uses the exact callback on the staging origin.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-254",
+    "description": "Persist a valid initial content submission",
+    "covers": "F-06",
+    "level": "Integration",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Sign in as the assigned Creator in Postman.\n2. Submit valid content and required evidence using the collaboration's deliverable submission request.\n3. Retrieve the deliverable through the authorized collaboration detail request.\n4. Compare the stored content, evidence and status with the submission.",
+    "expected": "The submission is stored against the correct collaboration and the content status is SUBMITTED.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-255",
+    "description": "Preserve review history on content resubmission",
+    "covers": "F-06",
+    "level": "Integration",
+    "owner": "Nguyen The Van",
+    "procedure": "1. In Postman, retrieve the submitted deliverable as the owning Brand.\n2. Submit a valid revision request with feedback.\n3. Sign in as the assigned Creator and submit revised content with the required evidence.\n4. Retrieve the deliverable and review history; compare the original submission, feedback and revised content.",
+    "expected": "The content progresses from SUBMITTED to REVISION_REQUESTED and RESUBMITTED; review history and previous submission evidence remain available.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-256",
+    "description": "Prevent approval of content with incomplete required evidence",
+    "covers": "F-06",
+    "level": "Integration",
+    "owner": "Nguyen The Van",
+    "procedure": "1. In Postman, attempt to submit content with required evidence missing.\n2. If the incomplete submission is stored, attempt approval as the owning Brand.\n3. Retrieve the deliverable and collaboration details.\n4. Verify that incomplete evidence cannot lead to an approved deliverable or premature collaboration completion.",
+    "expected": "Validation prevents the incomplete submission or its approval; the deliverable is not APPROVED and the collaboration does not complete prematurely.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-257",
+    "description": "Verify permitted campaign activation and reject skipped transitions",
+    "covers": "TR-WF-01",
+    "level": "Integration",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Retrieve the campaign and record its initial state and revision.\n2. Attempt activation that skips a required readiness step; retrieve the campaign again.\n3. Complete all required readiness steps using the supported lifecycle operations, then activate the campaign.\n4. Retrieve the campaign and verify the persisted state and revision. If M3 has an exposed processing status, verify its ready state before activation.",
+    "expected": "A prohibited skipped transition is rejected without changing the stored state. The permitted sequence reaches ACTIVE; any implemented M3 readiness requirement is satisfied.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-258",
+    "description": "Verify creator candidate validation and publication",
+    "covers": "TR-WF-02",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Collect the candidate and record its identity, validation status and initial Discovery visibility.\n2. Approve the candidate through the supported validation/publication operation using a valid active niche.\n3. Retrieve the persisted catalog record and search for the same identity as a Brand under matching Discovery criteria.\n4. Verify validation, visibility and identity uniqueness against the baseline.",
+    "expected": "The candidate is approved and persisted under one Creator identity. An otherwise Discovery-eligible candidate becomes searchable after validation/publication and is not prematurely exposed before the required validation.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-259",
+    "description": "Verify creator claim ownership transition and conflict rejection",
+    "covers": "TR-WF-02",
+    "level": "Integration",
+    "owner": "Nguyen Thi Yen Ngoc",
+    "procedure": "1. Retrieve the initial channel ownership state.\n2. Complete the supported verification flow with valid proof and retrieve the channel as the claimant.\n3. Attempt to claim the same channel from the second account using the supported conflicting-claim fixture.\n4. Retrieve ownership again and record the conflict response.",
+    "expected": "The valid claim produces verified ownership. A conflicting claim is rejected and does not change the verified owner.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-260",
+    "description": "Verify recommendation run reaches completed state",
+    "covers": "TR-WF-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Submit a valid recommendation request and capture the returned run identifier and result reference.\n2. Retrieve the same persisted run and associated results using the supported interface.\n3. Verify successful terminal status and run-result association. Inspect intermediate status events only where the implemented and approved lifecycle requires them.",
+    "expected": "The valid recommendation request completes successfully. The corresponding persisted run reaches COMPLETED and its results belong to the same run. Intermediate lifecycle states are verified where required by the approved architecture.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-261",
+    "description": "Verify failed recommendation run does not become completed",
+    "covers": "TR-WF-03",
+    "level": "Integration",
+    "owner": "Huynh Pham Nguyen Vy",
+    "procedure": "1. Submit a valid recommendation request using the isolated fixture.\n2. Inject a controlled processing error after execution starts.\n3. Inspect the returned error and any persisted run/error record supported by the architecture.\n4. Verify that no successful completed result is published for this failed execution.",
+    "expected": "A controlled processing failure is reported without publishing a successful recommendation result. If a run record is retained, it must not be COMPLETED and must reflect the applicable failure state or error under the approved lifecycle.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-262",
+    "description": "Verify supported creator relationship progression",
+    "covers": "TR-WF-04",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Retrieve the shortlisted relationship and record its initial state.\n2. Complete outreach and the supported negotiation steps through the integration interface.\n3. Confirm the current valid offer using the authorized party.\n4. Retrieve the relationship and deal records and compare the stored lifecycle states.",
+    "expected": "The relationship follows the implemented equivalent of SHORTLISTED → CONTACTED → NEGOTIATING → CONFIRMED; the current accepted offer is preserved.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-263",
+    "description": "Reject invalid creator relationship progression",
+    "covers": "TR-WF-04",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Record the relationship, offer revision and collaboration state.\n2. Attempt a confirmation that bypasses an outstanding required negotiation or acceptance step using the supported integration interface.\n3. Retrieve all affected records.\n4. Compare the state and related records with the baseline.",
+    "expected": "The invalid transition is rejected. The relationship is not confirmed and no unauthorized collaboration is created.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-264",
+    "description": "Verify approved content after valid resubmission",
+    "covers": "TR-WF-05",
+    "level": "Integration",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Retrieve the resubmitted deliverable and record its revision and status.\n2. Approve the current valid submission via the supported review operation.\n3. Retrieve the deliverable and its review history.\n4. Verify that approval applies to the current revision and the stored status is APPROVED.",
+    "expected": "The current resubmitted content transitions to APPROVED; approval is associated with the correct revision and earlier review history remains intact.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-265",
+    "description": "Verify collaboration completion after all required approvals",
+    "covers": "TR-WF-05",
+    "level": "Integration",
+    "owner": "Nguyen The Van",
+    "procedure": "1. Retrieve the collaboration, deliverables and outcome prerequisites.\n2. Perform the supported completion operation as the authorized Brand.\n3. Retrieve the collaboration and its outcome again.\n4. Verify the terminal status, persisted prerequisites and association of the outcome with the correct collaboration.",
+    "expected": "The collaboration progresses from its implemented in-progress state to COMPLETED only when all required prerequisites are satisfied; the outcome remains linked.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-266",
+    "description": "Verify evidence validation before learning eligibility",
+    "covers": "TR-WF-06",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Record the baseline M1 score, evidence support and eligibility for the isolated Creator.\n2. Supply historical evidence that violates the implemented eligibility rules and verify exclusion.\n3. Supply valid eligible historical evidence through the supported workflow.\n4. Retrieve evidence support and learning/scoring output and compare with baseline. Verify any explicit validation state if required by the approved architecture.",
+    "expected": "Only historical evidence satisfying the implemented and approved eligibility/validation rules contributes to M1. Ineligible records are excluded from qualifying support and scoring; valid eligible evidence is handled according to the defined aggregation rules.",
+    "junitSelector": null
+  },
+  {
+    "id": "TC-267",
+    "description": "Verify learning-job terminal state and failure handling",
+    "covers": "TR-WF-06",
+    "level": "Integration",
+    "owner": "Vo Pham Minh Khai",
+    "procedure": "1. Record the learned-information baseline for a valid isolated outcome fixture.\n2. Execute the supported learning operation and retrieve the resulting learned information.\n3. In a separate isolated fixture, induce a deterministic processing failure and retrieve the resulting state.\n4. Verify that a failed operation does not publish a successful or invalid learned update. Where an asynchronous lifecycle is required by approved scope, also verify its status transitions.",
+    "expected": "Successful learning processes eligible outcome evidence and persists the appropriate learned update. A controlled failure must not publish an invalid successful learned update. Any job lifecycle required by the approved scope is verified.",
+    "junitSelector": null
+  }
+]

@@ -120,6 +120,22 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
             .asText());
   }
 
+  @Test
+  void connectRequestPersistsWithoutProposalAndRetriesOnce() throws Exception {
+    var channel = channel(true);
+    UUID id = UUID.fromString(create(List.of(relationship(channel))).path("id").asText());
+    var path = root() + "/" + id + "/connect-request";
+    var key = UUID.randomUUID().toString();
+    var body = Map.of("expectedRevision", 1, "message", "Hello", "deliveryMethod", "PORTAL_EMAIL");
+    var result = call(brand, post(path).header("Idempotency-Key", key), body, 200).path("data");
+    var retry = call(brand, post(path).header("Idempotency-Key", key), body, 200).path("data");
+    assertThat(retry.path("invitationId")).isEqualTo(result.path("invitationId"));
+    assertThat(jdbc.queryForList("""
+        select id from cooperation_invitation where deal_id=? and kind='CONNECT_REQUEST'
+        and message='Hello' and proposal_revision is null and status='PENDING'
+        """, UUID.class, id)).containsExactly(UUID.fromString(result.path("invitationId").asText()));
+  }
+
   String root() {
     return "/campaigns/" + campaign + "/deals";
   }

@@ -142,7 +142,7 @@ public class CooperationDelivery {
     if (isConnect) {
       store.db.update(
           "insert into cooperation_invitation(id,deal_id,proposal_revision,kind,message,token_hash,status,expires_at,created_at)"
-              + " values(?,null,'CONNECT_REQUEST',?,?,?,'PENDING',?,?)",
+              + " values(?,?,null,'CONNECT_REQUEST',?,?,'PENDING',?,?)",
           invitation,
           id,
           message,

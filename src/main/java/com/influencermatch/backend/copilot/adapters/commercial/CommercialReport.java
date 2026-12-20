@@ -80,10 +80,35 @@ final class CommercialReport {
       default -> t("Bạn muốn xem ngân sách, thay đổi đề xuất hay bước tiếp theo?",
           "Would you like to check the budget, proposal changes or next steps?");
     };
+    return response(requestId,question,text);
+  }
+
+  CopilotChatResponse response(String requestId,String question,String text) {
     return new CopilotChatResponse(requestId,ctx.contextKey(),"COMMERCIAL",CopilotMode.DETERMINISTIC,
         CopilotStatus.SUCCESS,text,List.copyOf(sections),List.of(),List.of(),List.of(),actions,asOf,
         sections.isEmpty()?CopilotChatResponse.DetailDisplay.NONE:
         CommercialIntentResolver.expanded(question)?CopilotChatResponse.DetailDisplay.EXPANDED:CopilotChatResponse.DetailDisplay.COLLAPSED);
+  }
+
+  List<CopilotSectionDto> sections() { return sections; }
+
+  CopilotChatResponse brandReview(String requestId,String intent,String question,CommercialPortalReads portal) {
+    if ("CAMPAIGN".equals(ctx.entityType())) return response(requestId,question,selectDeal());
+    if ("READINESS".equals(intent)) {
+      UUID target="DEAL".equals(ctx.entityType())?UUID.fromString(ctx.entityId()):reads.dealFor(campaign,UUID.fromString(ctx.entityId()));
+      var current=map(deals.get(campaign,target));
+      if (current.get("collaborationId")==null && Set.of("CONTACTED","NEGOTIATING").contains(Objects.toString(current.get("status"),""))
+          && current.get("invitationExpirationReason")==null && current.get("channels") instanceof List<?> channels
+          && channels.stream().map(CommercialReport::map).anyMatch(c->c.get("creatorId") instanceof UUID channel && !portal.verified(channel)))
+        return response(requestId,question,t("Chưa xác nhận đủ quyền quản lý kênh được mời. Theo dõi trạng thái lời mời trong CRM.",
+            "Ownership of all invited channels is not yet verified. Check the invitation status in CRM."));
+      return answer(requestId,"NEXT_ACTION",question);
+    }
+    id="DEAL".equals(ctx.entityType())?UUID.fromString(ctx.entityId()):reads.dealFor(campaign,UUID.fromString(ctx.entityId()));
+    deal=map(deals.get(campaign,id));
+    var review=new OfferReview(this,portal);
+    String text="RATE_CARD".equals(intent)?review.rate(deal):review.baseline(deal,map(deals.history(campaign,id)));
+    return response(requestId,question,text);
   }
 
   private String selectDeal() {
@@ -239,6 +264,11 @@ final class CommercialReport {
     var s=status.get();
     if ("DECLINED".equals(s.state())) return t("Hợp đồng đã bị từ chối.","Contract declined.");
     action("contract",t("Xem hợp đồng","View contract"));
+    return signing(s);
+  }
+
+  String signing(CommercialReadService.Signing s) {
+    if ("DECLINED".equals(s.state())) return t("Hợp đồng đã bị từ chối.","Contract declined.");
     String done=t("Hoàn tất","Done"), waiting=t("Chưa hoàn tất","Pending");
     boolean ready=s.brand() && s.creator() && s.ready();
     sections.add(CopilotSectionDto.table(t("Tiến trình ký","Signing progress"),List.of(t("Bước","Step"),t("Trạng thái","Status")),

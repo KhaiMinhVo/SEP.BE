@@ -13,7 +13,16 @@ final class CommercialSimulationService {
   CommercialSimulationService(CommercialReport report) { this.report=report; }
   private String t(String vi,String en) { return report.t(vi,en); }
   private String money(BigDecimal n) { return report.money(n); }
-  private record Option(int size,String group,BigDecimal cost) {}
+  private record Option(int size,List<Candidate> group,BigDecimal cost) {}
+  private String scope(List<Candidate> group) {
+    String volume=group.stream().allMatch(c->c.quantity()>0)?
+        group.stream().mapToInt(Candidate::quantity).sum()+t(" ấn phẩm"," items"):"—";
+    var type=group.getFirst().kpiType();
+    if(type==null || type.equals("NONE") || !group.stream().allMatch(c->type.equals(c.kpiType())
+        && c.target()!=null && c.target().signum()>0)) return volume+t(" · KPI chưa thể cộng"," · KPI total unavailable");
+    return volume+" · "+group.stream().map(Candidate::target).reduce(BigDecimal.ZERO,BigDecimal::add)
+        .stripTrailingZeros().toPlainString()+" "+type;
+  }
   private String labels(List<Candidate> group) {
     return group.stream().map(Candidate::label).collect(Collectors.joining(", "));
   }
@@ -69,7 +78,7 @@ final class CommercialSimulationService {
         })).toList();
     sections.add(CopilotSectionDto.table(t("Nhóm được xét","Selected group"),
         List.of("Creator",t("Phí","Fee"),t("Trạng thái","Status")),details));
-    String result=labels(group)+t(". Phí cam kết mới ",". New commitments ")+money(total)
+    String result=labels(group)+" · "+scope(group)+t(". Phí cam kết mới ",". New commitments ")+money(total)
         +(left.signum()<0?t(", thiếu ",", short by "):t(", dự kiến còn ",", projected balance "))+money(left.abs())+". ";
     if (group.size()>10) result+=t("Chọn tối đa 10 hồ sơ để so sánh tổ hợp. ","Select up to 10 deals to compare combinations. ");
     else if (!fresh.isEmpty() && (left.signum()<0 || has(q,"phuong an","combinations"))) {
@@ -78,13 +87,13 @@ final class CommercialSimulationService {
         var subset=new ArrayList<Candidate>();
         for (int i=0;i<fresh.size();i++) if ((mask & (1<<i))!=0) subset.add(fresh.get(i));
         var cost=subset.stream().map(Candidate::fee).reduce(BigDecimal.ZERO,BigDecimal::add);
-        if (cost.compareTo(remaining)<=0 && subset.size()<fresh.size()) options.add(new Option(subset.size(),labels(subset),cost));
+        if (cost.compareTo(remaining)<=0 && subset.size()<fresh.size()) options.add(new Option(subset.size(),subset,cost));
       }
       var rows=options.stream().sorted(Comparator.comparingInt(Option::size).reversed().thenComparing(Option::cost))
-          .limit(5).map(o->List.of(o.group(),money(o.cost()),money(remaining.subtract(o.cost())))).toList();
+          .limit(5).map(o->List.of(labels(o.group()),money(o.cost()),money(remaining.subtract(o.cost())),scope(o.group()))).toList();
       if (!rows.isEmpty()) {
         sections.add(CopilotSectionDto.table(t("Phương án trong ngân sách","Affordable groups"),
-            List.of("Creator",t("Tổng phí","Fees"),t("Còn lại","Balance")),rows));
+            List.of("Creator",t("Tổng phí","Fees"),t("Còn lại","Balance"),t("Khối lượng","Scope")),rows));
         result+=t("Một phương án vừa ngân sách là ","One affordable group is ")+rows.getFirst().getFirst()+". ";
       } else if (left.signum()<0) result+=t("Không có nhóm nào vừa ngân sách. ","No group fits this budget. ");
     }

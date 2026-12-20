@@ -61,7 +61,7 @@ class CopilotCoreUnitTest {
   void setUp() {
     dealService = mock(DealService.class);
     aiGateway = mock(AiProviderGateway.class);
-    var adapter = new CommercialBudgetCopilotAdapter(mock(com.influencermatch.backend.cooperation.CommercialReadService.class), dealService, clock);
+    var adapter = new CommercialBudgetCopilotAdapter(mock(com.influencermatch.backend.cooperation.CommercialReadService.class), dealService, clock, null);
     var registry = new CopilotDomainRegistry(List.of(adapter));
     copilotService =
         new CopilotService(

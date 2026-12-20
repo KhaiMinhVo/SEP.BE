@@ -17,6 +17,7 @@ final class CommercialReport {
   private final UUID campaign;
   private final boolean en;
   private final String asOf;
+  private final Clock clock;
   private final List<CopilotSectionDto> sections = new ArrayList<>();
   private final List<CopilotActionDto> actions = new ArrayList<>();
   private Map<String,Object> deal = Map.of(), offer = Map.of(), budget;
@@ -24,6 +25,7 @@ final class CommercialReport {
 
   CommercialReport(AuthorizedCopilotContext context, DealService deals, CommercialReadService reads, Clock clock) {
     this.ctx=context;
+    this.clock=clock;
     this.deals=deals;
     this.reads=reads;
     campaign=ctx.campaignId();
@@ -63,7 +65,12 @@ final class CommercialReport {
       offer=map(deal.get("lastSentProposal"));
       collaboration=(UUID)deal.get("collaborationId");
     }
+    boolean contracts=ctx.actor().hasPermission(Permission.MANAGE_OWN_COLLABORATION);
     String text=switch(intent) {
+      case "GROUP" -> new CommercialSimulationService(this).simulate(question,reads.candidates(campaign,contracts),
+          ctx.selectedDealIds(),balance(false),balance(true),reads.activeOffers(campaign),sections);
+      case "PRIORITIES" -> new CommercialPriorityService(this,clock.instant()).summarize(question,
+          reads.candidates(campaign,contracts),balance(false),sections);
       case "DEAL_AFFORDABILITY","BUDGET_SIMULATION" -> affordability(intent,question);
       case "EXPIRY_RISK" -> risk();
       case "CONTRACT_STATUS" -> id==null ? selectDeal() : contract();
@@ -173,6 +180,10 @@ final class CommercialReport {
       return comparison.author(sent.getLast())+t(" đã gửi đề xuất gần nhất."," sent the latest proposal.");
     if (!(deal.get("brandResponseCount") instanceof Number brand) || !(deal.get("creatorResponseCount") instanceof Number creator))
       return t("Chưa đủ dữ liệu để tính số lượt thương lượng.","Negotiation counts are unavailable.");
+    if (CommercialIntentResolver.has(CommercialIntentResolver.fold(question),"ben nao","which side","who changed more"))
+      return (brand.longValue()==creator.longValue()?t("Hai bên có số lượt bằng nhau.","Both sides made equally many revisions."):
+          (brand.longValue()>creator.longValue()?t("Thương hiệu","Brand"):t("Nhà sáng tạo","Creator"))+
+          t(" điều chỉnh nhiều lần hơn."," made more revisions."))+t(" Số lượt không thể hiện giá trị nhượng bộ."," Counts do not measure concessions.");
     return t("Hai bên đã thương lượng ","Total negotiation rounds ")+(brand.longValue()+creator.longValue())
         +t(" lượt, gồm Thương hiệu "," (brand ")+brand+t(" lượt và Nhà sáng tạo ",", creator ")+creator+t(" lượt.",").");
   }

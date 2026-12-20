@@ -35,6 +35,17 @@ final class CommercialIntentResolver {
 
   static String resolve(String text) {
     String q=fold(text);
+    if (has(q,"hom nay","uu tien","bo sot","cho toi phan hoi","hop dong nao","chien dich chua the",
+        "rui ro nao trong","chien dich dang co rui ro","today","priorit","overlook","waiting for my response",
+        "which contracts","campaign risks","risks in this campaign","blocking this campaign")) return "PRIORITIES";
+    if (has(q,"co nen","co loi hon","co loi khong","co loi gi","hop ly","dang can nhac","can chu y","tra them","hieu qua chi phi",
+        "moi kpi","rui ro gi neu","nen tra","chon muc phi","nen dua ra","danh gia de xuat","phan tich de xuat",
+        "nen chot","nen chap nhan","nen dong y","should we accept","should i accept","worth","reasonable","better","trade-off","cost per","risks if","what fee","suggest a fee",
+        "pay more","what should i pay","review the terms","most important changes")) return "ANALYSIS";
+    if (has(q,"ben nao","which side","who changed more")) return "NEGOTIATION_HISTORY";
+    if (has(q,"@","nhom da chon","nhung creator nao","cac creator","tat ca","nhieu creator","which creators",
+        "selected deals","selected creators","all creators","all deals","sign with","confirm all","creator nay thi anh huong","ky hop dong voi","ky voi nhom","nhom nay","anh huong den ai neu ky voi")
+        || q.matches(".*(?:chot|ky voi|confirm|choose|chon) +[^,]+(?:,| va | and ).+") && !has(q,"khac nhau","difference","trieu","million")) return "GROUP";
     if (has(q,"ly do het han","tai sao het han","why did","why has") && has(q,"het han","expire")) return "NEXT_ACTION";
     if (has(q,"het han","expiry","expire","expiring")) return "EXPIRY_RISK";
     if (has(q,"ai ky","ai chua ky","ai da ky","ai can ky","ai se ky","who","waiting for whom")

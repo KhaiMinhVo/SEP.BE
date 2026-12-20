@@ -278,12 +278,12 @@ public class CopilotService {
     String domainName = domain.name();
     String answer =
         en
-            ? "Copilot is not yet implemented for this workflow domain (" + domainName + ")."
-            : "Copilot chưa được triển khai cho phân hệ này (" + domainName + ").";
+            ? "This page does not have specific campaign data yet. Please open a campaign so I can help with details!"
+            : "Trang này chưa có dữ liệu chiến dịch cụ thể. Bạn hãy mở một chiến dịch để mình hỗ trợ chi tiết nhé!";
     String limitation =
         en
-            ? "This shared Copilot core routes to registered domain adapters only."
-            : "Lõi Copilot dùng chung chỉ định tuyến tới các domain adapter đã được triển khai.";
+            ? "You can switch to a campaign page or open the Support tab if you need help."
+            : "Bạn có thể mở một chiến dịch hoặc chuyển sang mục Hỗ trợ nếu cần giúp đỡ thêm.";
     return new CopilotChatResponse(
         requestId,
         domainName + ":UNSUPPORTED:" + actor.userId(),
@@ -291,7 +291,7 @@ public class CopilotService {
         CopilotMode.UNSUPPORTED,
         CopilotStatus.UNSUPPORTED,
         answer,
-        List.of(CopilotSectionDto.warning(en ? "Unsupported context" : "Ngữ cảnh chưa hỗ trợ", List.of(limitation))),
+        List.of(),
         List.of(),
         List.of(limitation),
         List.of(),

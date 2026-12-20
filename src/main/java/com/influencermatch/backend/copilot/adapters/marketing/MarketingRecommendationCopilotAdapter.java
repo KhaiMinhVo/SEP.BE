@@ -406,10 +406,6 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
     }
 
     List<String> limitations = new ArrayList<>(evidence.limitations());
-    limitations.add(
-        en
-            ? "Deterministic fallback mode was used (AI interpretation unavailable)."
-            : "Đang dùng chế độ tổng hợp xác thực (AI diễn giải tạm thời không khả dụng).");
 
     return new CopilotChatResponse(
         requestId,

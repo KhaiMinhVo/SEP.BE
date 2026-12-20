@@ -11,28 +11,61 @@ final class CommercialIntentResolver {
     return Normalizer.normalize(text.toLowerCase(Locale.ROOT),Normalizer.Form.NFD)
         .replaceAll("\\p{M}","").replace('đ','d').replaceAll("\\s+"," ").trim();
   }
-  private static boolean has(String q, String... words) {
+  static boolean has(String q, String... words) {
     for (var word : words) if (q.contains(word)) return true;
     return false;
   }
   static boolean inviting(String q) {
     return has(fold(q),"gui loi moi","moi voi","de moi","gui de xuat","send an invitation","invite","send offer");
   }
+  static boolean expanded(String text) {
+    return has(fold(text),"tong hop","tong quan","liet ke","danh sach","chi tiet","xem bang","so sanh",
+        "overview","breakdown","summary","list ","details","compare","show table");
+  }
+
+  static String focus(String text) {
+    String q=fold(text);
+    if (has(q,"kpi","luot xem","views")) return "kpi";
+    if (has(q,"thoi han","han giao","han ban giao","deadline","due date")) return "due";
+    if (has(q,"dieu khoan","terms")) return "terms";
+    if (has(q,"an pham","deliverable")) return "items";
+    if (has(q,"phi","thu lao","gia tang","gia giam","muc gia","gia da","fee","price","de xuat bao nhieu","how much did","how much is the offer","gia bao nhieu")) return "fee";
+    return "";
+  }
+
   static String resolve(String text) {
     String q=fold(text);
     if (has(q,"ly do het han","tai sao het han","why did","why has") && has(q,"het han","expire")) return "NEXT_ACTION";
     if (has(q,"het han","expiry","expire","expiring")) return "EXPIRY_RISK";
-    if (has(q,"lich su","thuong luong","dam phan","negotiation","history","bao nhieu lan","how many rounds")) return "NEGOTIATION_HISTORY";
-    if (has(q,"ngan sach","budget") && has(q,"khac","difference","differ","tai sao","why")) return "BUDGET_INQUIRY";
-    if (has(q,"thay doi","dieu chinh gi","so sanh","khac gi","changed","change","compare","difference","diff between")) return "PROPOSAL_DIFF";
-    if (has(q,"ai ky","ai can ky","ai se ky","who needs to sign","who signs","who should sign")) return "CONTRACT_STATUS";
+    if (has(q,"ai ky","ai chua ky","ai da ky","ai can ky","ai se ky","who","waiting for whom")
+        && has(q,"ky","sign")) return "CONTRACT_STATUS";
+    if (has(q,"da dong y","dong y chua","da chap nhan","has the creator accepted","trang thai loi moi","invitation status")) return "DEAL_STATUS";
+    if (has(q,"thanh toan","paid","actual spend","chi thuc te")) return "BUDGET_INQUIRY";
+    if (has(q,"ngan sach","budget") && has(q,"khac","difference","differ","tai sao","why","explain","giai thich")
+        && has(q,"moi","chot","invite","confirm","cam ket","commit","invitation")) return "BUDGET_EXPLANATION";
+    if (has(q,"bao nhieu luot xem","how many views")) return "PROPOSAL_CURRENT";
+    if (has(q,"lich su","history","bao nhieu lan","bao nhieu luot","how many rounds","ai vua phan hoi","last responded","negotiation rounds")) return "NEGOTIATION_HISTORY";
     if (has(q,"tiep theo","lam gi","next step","what should","what next")) return "NEXT_ACTION";
-    boolean money=has(q,"ngan sach","bao nhieu tien","so du","con lai","da ky bao nhieu","con bao nhieu","chi phi","muc phi","budget","balance","remaining","how much","cam ket","committed");
-    if (q.matches("[0-9.,]+") || has(q,"trieu","million","tr ","vnd","₫","ty dong") || q.matches(".*[0-9].*") && (money || has(q,"phi","fee","if ","neu "))) return "BUDGET_SIMULATION";
-    if (has(q,"du ngan sach","chap nhan","du tien","chot duoc","co the chot","afford","can i ","enough","can we ","vuot ngan sach","gui loi moi nay","du de moi","du de chot","du de gui")) return "DEAL_AFFORDABILITY";
-    if (money || has(q,"cho ky bao nhieu","bao nhieu dang cho ky","toi da de gui","available to invite")) return "BUDGET_INQUIRY";
-    if (has(q,"hop dong","contract","ban giao","ai ky","ai can ky","sign","handover","delivery")) return "CONTRACT_STATUS";
-    return "GENERAL_INQUIRY";
+    boolean money=has(q,"ngan sach","bao nhieu tien","so du","con lai","da ky bao nhieu","con bao nhieu",
+        "chi phi","muc phi","budget","balance","remaining","how much","cam ket","committed",
+        "tien cho ky","tien dang cho ky","cho ky bao nhieu","bao nhieu dang cho ky","phi cho ky",
+        "phi dang cho ky","tien da ky","dang cho ky bao nhieu","amount pending","fees pending",
+        "bao nhieu cho ky","da ghi nhan","tong phi dang thuong luong","pending contract signature",
+        "pending signature","awaiting signature","to be signed","available to invite","toi da de gui",
+        "toi da bao nhieu","moi toi da","maximum invitation","maximum fee","maximum amount");
+    if (q.matches("[0-9.,]+") || q.matches(".*[0-9].*") && (money || has(q,"trieu","million","vnd","₫","phi","fee","if ","neu "))) return "BUDGET_SIMULATION";
+    if (has(q,"du ngan sach","chap nhan","du tien","chot duoc","co the chot","afford","enough","vuot ngan sach","gui loi moi nay","du de moi","du de chot","du de gui","neu dong y","if i accept","if we accept","if i confirm")) return "DEAL_AFFORDABILITY";
+    if (has(q,"so sanh","compare") && has(q,"ngan sach","budget")) return "BUDGET_INQUIRY";
+    if (has(q,"thay doi","dieu chinh gi","so sanh","khac gi","changed","change","compare","difference","diff between","tang bao nhieu","giam bao nhieu","so voi truoc","increase","decrease","tang phi","giam phi","gia tang","gia giam")) return "PROPOSAL_DIFF";
+    if (has(q,"phi de xuat","proposed fee","creator asking","creator propose","de xuat bao nhieu")
+        && !has(q,"ngan sach","budget","cho ky","cam ket")) return "PROPOSAL_CURRENT";
+    if (money && has(q,"cho ky","da ky","ngan sach","budget","cam ket","committed","toi da","maximum","invite","signature","pending","signed","thuong luong","negotiating")) return "BUDGET_INQUIRY";
+    if (has(q,"thuong luong","dam phan","negotiation")) return "NEGOTIATION_HISTORY";
+    if (has(q,"thoi han ban giao","han ban giao","delivery deadline","due date")) return "PROPOSAL_CURRENT";
+    if (has(q,"hop dong","contract","ban giao","sign","handover","delivery")) return "CONTRACT_STATUS";
+    if (!focus(q).isEmpty() || has(q,"de xuat hien tai","current proposal","creator asking")) return "PROPOSAL_CURRENT";
+    if (q.matches("(how much|bao nhieu tien)[?!. ]*")) return "GENERAL_INQUIRY";
+    return money ? "BUDGET_INQUIRY" : "GENERAL_INQUIRY";
   }
 
   private static final Pattern AMOUNT=Pattern.compile(

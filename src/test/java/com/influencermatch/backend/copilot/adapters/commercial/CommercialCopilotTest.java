@@ -84,4 +84,24 @@ class CommercialCopilotTest {
     assertThat(ask("Tại sao chưa thể bàn giao?").answer()).contains("chờ lưu");
     assertThat(ask("Who needs to sign next?").answer()).contains("Đã có bản ký cuối");
   }
+  @Test void focusedChangesFollowPublishedProposals() {
+    var first=Map.of("kind","OFFER","revision",1,"sentAt","one","fee",6000000,"kpiType","VIEWS","kpiTarget",10000);
+    var second=Map.of("kind","COUNTEROFFER","revision",2,"sentAt","two","fee",7000000,"kpiType","VIEWS","kpiTarget",20000);
+    deal.put("brandResponseCount",1);
+    deal.put("creatorResponseCount",2);
+    when(deals.history(campaign,id)).thenReturn(Map.of("proposals",List.of(first,second,Map.of("fee",999))));
+    assertThat(ask("Creator này đề xuất bao nhiêu?").answer()).contains("7.000.000").doesNotContain("999");
+    assertThat(ask("Creator tăng phí bao nhiêu?").answer()).contains("1.000.000","16,67%").doesNotContain("KPI");
+    assertThat(ask("KPI thay đổi thế nào?").answer()).contains("100%").doesNotContain("₫");
+    assertThat(ask("Creator vừa thay đổi những gì?").answer()).contains("16,67%","100%");
+    assertThat(ask("Thương lượng bao nhiêu lần?").answer()).contains("3 lượt","1 lượt","2 lượt");
+    var adapter=new CommercialBudgetCopilotAdapter(reads,deals,Clock.systemUTC());
+    String follow=adapter.contextualize("Tăng bao nhiêu so với trước?",List.of(
+        new CopilotConversationTurn("user","Creator này đề xuất bao nhiêu?"),
+        new CopilotConversationTurn("assistant","999")));
+    assertThat(ask(follow).answer()).contains("16,67%").doesNotContain("KPI","999");
+    assertThat(ask("Vậy nếu đồng ý thì còn bao nhiêu?").answer()).contains("4.000.000");
+    assertThat(ask("Nếu chốt 7 triệu thì còn bao nhiêu?").answer()).contains("4.000.000");
+    assertThat(ask("Ai chưa ký hợp đồng?").answer()).contains("Chưa chốt");
+  }
 }

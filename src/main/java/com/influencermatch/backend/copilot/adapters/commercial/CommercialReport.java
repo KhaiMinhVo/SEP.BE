@@ -50,7 +50,7 @@ final class CommercialReport {
   }
 
   private boolean closed() {
-    return Set.of("DECLINED","CANCELLED","EXPIRED","REJECTED").contains(deal.get("status"))
+    return Set.of("DECLINED","CANCELLED","EXPIRED","REJECTED").contains(Objects.toString(deal.get("status"),""))
         || deal.get("invitationExpirationReason")!=null;
   }
 
@@ -67,13 +67,16 @@ final class CommercialReport {
       case "DEAL_AFFORDABILITY","BUDGET_SIMULATION" -> affordability(intent,question);
       case "EXPIRY_RISK" -> risk();
       case "CONTRACT_STATUS" -> id==null ? selectDeal() : contract();
-      case "PROPOSAL_DIFF","NEGOTIATION_HISTORY" -> id==null ? selectDeal() : history(intent);
+      case "PROPOSAL_DIFF","NEGOTIATION_HISTORY","PROPOSAL_CURRENT" -> id==null ? selectDeal() : history(intent,question);
+      case "DEAL_STATUS" -> id==null ? selectDeal() : guidance();
       case "NEXT_ACTION" -> next();
       default -> t("Bạn muốn xem ngân sách, thay đổi đề xuất hay bước tiếp theo?",
           "Would you like to check the budget, proposal changes or next steps?");
     };
     return new CopilotChatResponse(requestId,ctx.contextKey(),"COMMERCIAL",CopilotMode.DETERMINISTIC,
-        CopilotStatus.SUCCESS,text,List.copyOf(sections),List.of(),List.of(),List.of(),actions,asOf);
+        CopilotStatus.SUCCESS,text,List.copyOf(sections),List.of(),List.of(),List.of(),actions,asOf,
+        sections.isEmpty()?CopilotChatResponse.DetailDisplay.NONE:
+        CommercialIntentResolver.expanded(question)?CopilotChatResponse.DetailDisplay.EXPANDED:CopilotChatResponse.DetailDisplay.COLLAPSED);
   }
 
   private String selectDeal() {
@@ -108,10 +111,13 @@ final class CommercialReport {
           List.of(simulation?t("Phí giả định","Hypothetical fee"):t("Phí đề xuất","Proposed fee"),money(fee)),
           List.of(ok?t("Dự kiến còn lại","Projected balance"):t("Vượt ngân sách","Over budget"),money(left.abs())))));
     if (id!=null) action("deal",t("Xem đề xuất","View proposal"));
-    return !ok ? t("Không đủ ngân sách. Mức tối đa là ","Insufficient budget. The maximum is ")+money(max.max(BigDecimal.ZERO))
-        : invite ? t("Đủ ngân sách để mời. Gửi lời mời chưa giữ phí.","There is room to invite. Sending an invitation does not reserve funds.")
-        : t("Đủ ngân sách để chốt. Hãy kiểm tra điều kiện xác nhận trên thỏa thuận.",
-            "The fee fits the confirmation budget. Check the agreement for other requirements.");
+    if (!ok) return t("Bạn còn thiếu ","You are short by ")+money(left.abs())
+        +t(". Mức phí tối đa là ",". The maximum fee is ")+money(max.max(BigDecimal.ZERO))+".";
+    if (invite) return t("Đủ ngân sách để mời với phí ","You can invite at ")+money(fee)
+        +t(". Gửi lời mời chưa giữ phí.",". An invitation does not reserve funds.");
+    String answer=t("Đủ ngân sách cho mức phí ","The fee fits the budget at ")+money(fee)
+        +t(". Sau khi chốt, bạn dự kiến còn ",". After confirmation you would have ")+money(left)+".";
+    return id==null || offer.isEmpty() ? answer : answer+" "+guidance();
   }
 
   private String risk() {
@@ -119,39 +125,56 @@ final class CommercialReport {
     if (available==null) return missing();
     if (id!=null && closed()) return next();
     if (collaboration!=null) {
-      if (reads.pending(campaign,collaboration)) available=available.subtract((BigDecimal)deal.get("agreedFee"));
+      if (reads.pending(campaign,collaboration)) {
+        if (!(deal.get("agreedFee") instanceof BigDecimal fee)) return missing();
+        available=available.subtract(fee);
+      }
     } else if (id!=null) {
       if (offer.isEmpty()) return t("Chưa có đề xuất đã gửi để dự tính.","No published offer to simulate.");
       BigDecimal fee=(BigDecimal)offer.get("fee");
-      if (balance(false)==null) return missing();
+      if (fee==null || balance(false)==null) return missing();
       if (fee.compareTo(balance(false))>0) return affordability("DEAL_AFFORDABILITY","");
       available=available.subtract(fee);
     }
     List<List<String>> rows=new ArrayList<>();
+    int count=0;
+    String first="";
     for (var item:reads.activeOffers(campaign)) {
       if (item.id().equals(id)) continue;
+      if (item.fee().compareTo(available)>0) {
+        count++;
+        if (count==1) first=item.creator()+" ("+money(item.fee())+")"+t(" vượt mức dự kiến "," exceeds the projected limit by ")+money(item.fee().subtract(available))+". ";
+      }
       rows.add(List.of(item.creator(),money(item.fee()),item.fee().compareTo(available)>0
           ? t("Nguy cơ hết hạn","At risk") : t("Trong ngân sách","Within budget")));
     }
     if (!rows.isEmpty()) sections.add(CopilotSectionDto.table(t("Dự kiến","Projection"),
         List.of(t("Nhà sáng tạo","Creator"),t("Phí","Fee"),t("Đánh giá","Assessment")),rows));
-    return (id==null?t("Ngân sách để mời hiện tại","Current invitation budget"):
+    String summary=rows.isEmpty()?"":t("Dự kiến có ","Projected at risk ")+count+"/"+rows.size()
+        +t(" lời mời có nguy cơ hết hạn. "," invitations. ")+(count==1?first:"");
+    return summary+(id==null?t("Ngân sách để mời hiện tại","Current invitation budget"):
         t("Ngân sách để mời dự kiến sau khi ký","Projected invitation budget after signing"))+" · "+money(available)
         +(rows.isEmpty()?t(". Không còn lời mời khác cần xét.",". No other active invitations."):"");
   }
 
-  private String history(String intent) {
+  private String history(String intent,String question) {
     var data=map(deals.history(campaign,id));
-    var sent=((List<?>)data.get("proposals")).stream().map(CommercialReport::map)
+    var sent=((List<?>)data.getOrDefault("proposals",List.of())).stream().map(CommercialReport::map)
         .filter(p->p.get("sentAt")!=null).toList();
     action("deal",t("Xem đề xuất","View proposal"));
     action("history",t("Xem lịch sử","View history"));
     if (sent.isEmpty()) return t("Chưa có đề xuất đã gửi.","No published proposals yet.");
     var comparison=new ProposalComparison(this,deal);
-    if (intent.equals("PROPOSAL_DIFF")) return comparison.diff(sent,sections);
+    String field=CommercialIntentResolver.focus(question);
+    if (intent.equals("PROPOSAL_CURRENT")) return comparison.current(sent.getLast(),field,sections);
+    if (intent.equals("PROPOSAL_DIFF")) return comparison.diff(sent,sections,field);
     comparison.timeline(sent,sections);
-    return t("Lượt thương lượng · Thương hiệu ","Negotiation rounds · Brand ")+deal.get("brandResponseCount")+
-        t(" · Nhà sáng tạo "," · Creator ")+deal.get("creatorResponseCount")+". "+guidance();
+    if (CommercialIntentResolver.has(CommercialIntentResolver.fold(question),"ai vua phan hoi","last responded"))
+      return comparison.author(sent.getLast())+t(" đã gửi đề xuất gần nhất."," sent the latest proposal.");
+    if (!(deal.get("brandResponseCount") instanceof Number brand) || !(deal.get("creatorResponseCount") instanceof Number creator))
+      return t("Chưa đủ dữ liệu để tính số lượt thương lượng.","Negotiation counts are unavailable.");
+    return t("Hai bên đã thương lượng ","Total negotiation rounds ")+(brand.longValue()+creator.longValue())
+        +t(" lượt, gồm Thương hiệu "," (brand ")+brand+t(" lượt và Nhà sáng tạo ",", creator ")+creator+t(" lượt.",").");
   }
 
   private String guidance() {
@@ -170,10 +193,11 @@ final class CommercialReport {
     };
     if ("COUNTEROFFER".equals(offer.get("kind")) && Boolean.TRUE.equals(deal.get("proposalDraft")))
       return t("Có bản nháp chưa gửi. Hãy đối chiếu với đề xuất mới nhất từ nhà sáng tạo.","An unsent draft exists. Compare it with the last creator proposal.");
-    if (balance(false)!=null && ((BigDecimal)offer.get("fee")).compareTo(balance(false))>0)
-      return t("Chưa đủ ngân sách để chốt. Còn ","Insufficient budget to confirm. Available ")+money(balance(false));
-    if (Objects.equals(deal.get("acceptedRevision"),offer.get("revision")))
-      return t("Nhà sáng tạo đã đồng ý. Kiểm tra điều kiện chốt.","Creator accepted. Check confirmation requirements.");
+    boolean accepted=offer.get("revision")!=null && Objects.equals(deal.get("acceptedRevision"),offer.get("revision"));
+    if (balance(false)!=null && offer.get("fee") instanceof BigDecimal fee && fee.compareTo(balance(false))>0)
+      return (accepted?t("Nhà sáng tạo đã đồng ý. ","The creator accepted. "):"")
+          +t("Chưa đủ ngân sách để chốt. Còn ","Insufficient budget to confirm. Available ")+money(balance(false));
+    if (accepted) return t("Nhà sáng tạo đã đồng ý và đang chờ bạn xác nhận.","Creator accepted. Check confirmation requirements.");
     return "COUNTEROFFER".equals(offer.get("kind")) ? t("Hãy xem thay đổi từ nhà sáng tạo trước khi quyết định.","Review the creator’s changes before deciding.")
         : t("Chờ nhà sáng tạo phản hồi.","Waiting for the creator.");
   }
@@ -217,6 +241,6 @@ final class CommercialReport {
       return t("Yêu cầu ký đã dừng. Kiểm tra chi tiết hợp đồng.","Signing has stopped. Check the contract details.");
     if (!"SIGNING".equals(s.state())) return t("Kiểm tra trạng thái chuẩn bị hợp đồng.","Check contract preparation.");
     if (!s.brand()) return t("Chờ thương hiệu ký.","Waiting for the brand signature.");
-    return s.released()?t("Chờ nhà sáng tạo ký.","Waiting for the creator signature."):t("Chờ chuyển hợp đồng cho nhà sáng tạo.","Waiting for release to the creator.");
+    return s.released()?t("Thương hiệu đã ký, đang chờ nhà sáng tạo ký.","The brand has signed. Awaiting the creator signature."):t("Chờ chuyển hợp đồng cho nhà sáng tạo.","Waiting for release to the creator.");
   }
 }

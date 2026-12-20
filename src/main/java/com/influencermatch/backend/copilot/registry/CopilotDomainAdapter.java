@@ -25,6 +25,10 @@ public interface CopilotDomainAdapter {
       String workflow,
       String locale);
 
+  default String contextualize(String question, List<CopilotConversationTurn> history) {
+    return question;
+  }
+
   default CopilotIntent resolveIntent(String sanitizedQuestion) {
     return CopilotIntent.GENERAL_INQUIRY;
   }

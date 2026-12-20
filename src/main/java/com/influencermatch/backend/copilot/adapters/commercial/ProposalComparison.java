@@ -15,7 +15,7 @@ final class ProposalComparison {
 
   ProposalComparison(CommercialReport report, Map<String,Object> deal) {
     this.report=report;
-    for (Object raw:(List<?>)deal.get("channels")) {
+    for (Object raw:(List<?>)deal.getOrDefault("channels",List.of())) {
       var channel=CommercialReport.map(raw);
       channels.put(channel.get("creatorId").toString(),channel.get("platform")+" @"+channel.get("username"));
     }
@@ -23,7 +23,7 @@ final class ProposalComparison {
 
   private String t(String vi,String en) { return report.t(vi,en); }
 
-  private String author(Map<String,Object> p) {
+  String author(Map<String,Object> p) {
     return "OFFER".equals(p.get("kind"))?t("Thương hiệu","Brand"):t("Nhà sáng tạo","Creator");
   }
 
@@ -47,7 +47,8 @@ final class ProposalComparison {
   private Map<String,JsonNode> items(Map<String,Object> p) {
     Map<String,JsonNode> result=new LinkedHashMap<>();
     Map<String,Integer> counts=new HashMap<>();
-    for (JsonNode item:(JsonNode)p.get("deliverables")) {
+    if (!(p.get("deliverables") instanceof JsonNode items)) return result;
+    for (JsonNode item:items) {
       String channel=item.path("creatorId").asText();
       result.put(channel+"#"+counts.merge(channel,1,Integer::sum),item);
     }
@@ -107,15 +108,46 @@ final class ProposalComparison {
     return rows;
   }
 
-  String diff(List<Map<String,Object>> sent,List<CopilotSectionDto> sections) {
+  String current(Map<String,Object> p,String field,List<CopilotSectionDto> sections) {
+    if ("kpi".equals(field)) return p.get("kpiTarget")==null?t("Chưa có KPI cam kết.","No KPI commitment.")
+        : "KPI · "+p.get("kpiType")+" "+number(num(p.get("kpiTarget")));
+    if ("terms".equals(field)) return Objects.toString(p.get("terms"),t("Chưa có điều khoản.","Terms unavailable."));
+    if ("due".equals(field) || "items".equals(field)) {
+      var rows=items(p).values().stream().map(i->List.of(display(i,"contentType"),display(i,"quantity"),display(i,"dueAt"))).toList();
+      if (rows.isEmpty()) return t("Chưa có thông tin ấn phẩm.","No deliverable data.");
+      sections.add(CopilotSectionDto.table(t("Ấn phẩm","Deliverables"),
+          List.of(t("Định dạng","Format"),t("Số lượng","Quantity"),t("Hạn giao","Due")),rows));
+      return rows.stream().limit(3).map(r->r.getFirst()+" × "+r.get(1)+" · "+r.getLast()).collect(java.util.stream.Collectors.joining("\n"));
+    }
+    return p.get("fee")==null?t("Chưa có dữ liệu phí.","Fee unavailable."):
+        author(p)+t(" đã đề xuất "," proposed ")+report.money(num(p.get("fee")))+".";
+  }
+
+  private boolean matches(String label,String field) {
+    return switch(field) {
+      case "fee" -> label.equals(t("Thù lao","Fee"));
+      case "kpi" -> label.startsWith("KPI");
+      case "due" -> label.endsWith(t("Hạn giao","Due"));
+      case "terms" -> label.equals(t("Điều khoản","Terms"));
+      case "items" -> label.contains(" #");
+      default -> true;
+    };
+  }
+
+  String diff(List<Map<String,Object>> sent,List<CopilotSectionDto> sections,String field) {
     if (sent.size()<2) return t("Mới có một đề xuất đã gửi.","Only one proposal has been sent.");
     var a=sent.get(sent.size()-2);
     var b=sent.getLast();
-    var rows=changes(a,b);
+    var rows=changes(a,b).stream().filter(r->matches(r.getFirst(),field)).toList();
+    if (rows.isEmpty() && !field.isEmpty()) return t("Mục này không thay đổi giữa hai bản đã gửi.","This field has not changed between the two sent versions.");
     if (rows.isEmpty()) return t("Hai bản đã gửi có cùng nội dung.","The two published versions have identical content.");
     sections.add(CopilotSectionDto.table(t("Thay đổi","Changes"),
         List.of(t("Nội dung","Field"),"#"+a.get("revision"),"#"+b.get("revision")),rows));
-    return author(b)+t(" đã thay đổi "," changed ")+rows.size()+t(" mục."," fields.");
+    String summary=rows.stream().limit(3).map(r->{
+      if (r.getFirst().equals(t("Điều khoản","Terms"))) return t("Điều khoản đã thay đổi.","Terms changed.");
+      return r.getFirst()+" "+r.get(1)+" → "+r.getLast();
+    }).collect(java.util.stream.Collectors.joining("\n"));
+    return (field.isEmpty()?author(b)+t(" đã thay đổi "," changed ")+rows.size()+t(" mục."," fields.")+"\n":"")+summary;
   }
 
   void timeline(List<Map<String,Object>> sent,List<CopilotSectionDto> sections) {

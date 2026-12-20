@@ -112,6 +112,7 @@ public class CopilotService {
     AuthorizedCopilotContext context =
         adapter.resolveContext(actor, request.context(), request.workflow(), locale);
 
+    question = adapter.contextualize(question, boundedConversation);
     CopilotIntent intent = adapter.resolveIntent(question);
     var local = adapter.localAnswer(request.requestId(), context, intent, question);
     if (local.isPresent()) {
@@ -154,7 +155,7 @@ public class CopilotService {
           hit.limitations(),
           hit.suggestedQuestions(),
           hit.actions(),
-          hit.asOf());
+          hit.asOf(), hit.detailDisplay());
     }
 
     CopilotPromptContext promptContext =
@@ -268,7 +269,7 @@ public class CopilotService {
         fallback.limitations(),
         fallback.suggestedQuestions(),
         validator.filterSafeActions(fallback.actions()),
-        fallback.asOf());
+        fallback.asOf(), fallback.detailDisplay());
   }
 
   private CopilotChatResponse unsupportedResponse(

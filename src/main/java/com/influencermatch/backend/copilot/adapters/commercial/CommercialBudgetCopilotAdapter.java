@@ -49,7 +49,7 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
 
   @Override
   public Set<String> supportedIntents() {
-    return Set.of("BUDGET_INQUIRY", "GENERAL_INQUIRY", "BUDGET_SIMULATION", "DEAL_AFFORDABILITY",
+    return Set.of("BUDGET_INQUIRY", "BUDGET_EXPLANATION", "PROPOSAL_CURRENT", "DEAL_STATUS", "GENERAL_INQUIRY", "BUDGET_SIMULATION", "DEAL_AFFORDABILITY",
         "EXPIRY_RISK", "PROPOSAL_DIFF", "NEGOTIATION_HISTORY", "NEXT_ACTION", "CONTRACT_STATUS");
   }
 
@@ -101,6 +101,21 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
   }
 
   @Override
+  public String contextualize(String question, List<CopilotConversationTurn> history) {
+    String q=CommercialIntentResolver.fold(question);
+    if (CommercialIntentResolver.focus(q).isEmpty() &&
+        CommercialIntentResolver.has(q,"tang bao nhieu","giam bao nhieu","so voi truoc","how much did it","how much more")) {
+      for (var turn:history.reversed()) {
+        if (!"user".equalsIgnoreCase(turn.role())) continue;
+        String field=CommercialIntentResolver.focus(turn.content());
+        if (field.equals("fee") || field.equals("kpi")) return field+" changed "+question;
+        break;
+      }
+    }
+    return question;
+  }
+
+  @Override
   public CopilotIntent resolveIntent(String question) {
     return new CopilotIntent(CommercialIntentResolver.resolve(question));
   }
@@ -110,7 +125,7 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
       isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
   public java.util.Optional<CopilotChatResponse> localAnswer(
       String requestId, AuthorizedCopilotContext ctx, CopilotIntent intent, String question) {
-    if (intent.name().equals("BUDGET_INQUIRY")) {
+    if (intent.name().equals("BUDGET_INQUIRY") || intent.name().equals("BUDGET_EXPLANATION")) {
       if ("DEAL".equals(ctx.entityType())) dealService.get(ctx.campaignId(), UUID.fromString(ctx.entityId()));
       if ("COLLABORATION".equals(ctx.entityType())) reads.dealFor(ctx.campaignId(),UUID.fromString(ctx.entityId()));
       return java.util.Optional.empty();
@@ -118,47 +133,34 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
     return java.util.Optional.of(new CommercialReport(ctx,dealService,reads,clock).answer(requestId,intent.name(),question));
   }
 
-  // Only accept a bounded, verifiable interpretation. Model-provided tables and numbers
-  // must never override the full set of campaign facts or navigation.
-  private String summary(CopilotEvidence evidence) {
-    String value = findValue(evidence.facts(),"remaining_budget");
-    boolean en = "en".equals(evidence.context().locale());
-    if (value == null) return en ? "Remaining budget is unavailable." : "Chưa có dữ liệu ngân sách còn lại.";
-    String money = String.format(java.util.Locale.US,"%,.0f",new BigDecimal(value));
-    return en ? "Remaining campaign budget is " + money + " VND."
-        : "Ngân sách còn lại của chiến dịch là " + money + " VND.";
-  }
-
-  private List<String> headlines(CopilotEvidence evidence) {
-    boolean en = "en".equals(evidence.context().locale());
-    String base = summary(evidence);
-    return List.of(base,
-        base + (en ? " Pending signatures already count as commitments."
-                   : " Phí đang chờ ký đã được tính vào ngân sách cam kết."),
-        base + (en ? " Sending an invitation does not reserve funds."
-                   : " Gửi lời mời chưa làm phát sinh cam kết ngân sách."));
+  @Override
+  public boolean canAnswerDeterministically(CopilotEvidence evidence, String question) {
+    return "BUDGET_INQUIRY".equals(evidence.intent().name());
   }
 
   @Override
   public CopilotChatResponse verifyAnswer(CopilotChatResponse response, CopilotEvidence evidence) {
-    if (!headlines(evidence).contains(response.answer().trim()))
+    // Gemini identifies the relevant relationship. Render all claims from authorized amounts only.
+    var ids=response.sections().stream().filter(s->"FACTS".equals(s.type()) && s.factIds()!=null)
+        .flatMap(s->s.factIds().stream()).toList();
+    if (ids.size()!=3 || !ids.containsAll(List.of("available_to_invite","remaining_budget","pending_signature_budget"))
+        || !new BudgetAnswer(evidence).verified(response.answer(),ids))
       return buildFallback(response.requestId(), evidence, "");
-    boolean en = "en".equals(evidence.context().locale());
-    return new CopilotChatResponse(response.requestId(),response.contextKey(),response.domain(),
-        CopilotMode.AI,CopilotStatus.SUCCESS,localized(response.answer(),en),budgetSections(evidence,en),
-        evidence.facts(),evidence.limitations(),List.of(),response.actions(),evidence.asOf());
+    return budgetResponse(response.requestId(),evidence,ids.getFirst(),CopilotMode.AI);
   }
 
-  private String localized(String text, boolean en) {
-    return en ? text : text.replace(',','.');
-  }
-
-  private List<CopilotSectionDto> budgetSections(CopilotEvidence evidence, boolean en) {
-    return List.of(CopilotSectionDto.facts(en ? "Budget" : "Ngân sách",
-        evidence.facts().stream().map(CopilotFactDto::id).toList()),
-        CopilotSectionDto.text(en ? "Commitments" : "Khoản cam kết",
-            en ? "Confirmation reserves fees even while signatures are pending. Invitation capacity deducts only signed or recorded commitments. Neither amount proves payment."
-               : "Ngân sách để chốt đã trừ cả phí chờ ký. Ngân sách để mời chỉ trừ khoản đã ký hoặc ghi nhận. Các khoản này chưa chứng minh đã thanh toán."));
+  private CopilotChatResponse budgetResponse(String requestId,CopilotEvidence evidence,String question,CopilotMode mode) {
+    boolean en="en".equals(evidence.context().locale());
+    var notes=new ArrayList<>(evidence.limitations());
+    if (mode==CopilotMode.DETERMINISTIC && "BUDGET_EXPLANATION".equals(evidence.intent().name()))
+      notes.add(en?"AI unavailable or unverified. Using system data.":"Dùng dữ liệu hệ thống vì AI chưa trả về kết quả xác thực.");
+    var section=CopilotSectionDto.facts(en?"Budget":"Ngân sách",
+        evidence.facts().stream().map(CopilotFactDto::id).filter(id->!"budget_status".equals(id)).toList());
+    var display=CommercialIntentResolver.expanded(question) ? CopilotChatResponse.DetailDisplay.EXPANDED
+        : CopilotChatResponse.DetailDisplay.COLLAPSED;
+    return new CopilotChatResponse(requestId,evidence.context().contextKey(),domain().name(),mode,
+        CopilotStatus.SUCCESS,new BudgetAnswer(evidence).answer(question),List.of(section),evidence.facts(),
+        notes,List.of(),evidence.allowedActions(),evidence.asOf(),display);
   }
 
   @Override
@@ -210,10 +212,7 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
               ? "The campaign budget has not been set."
               : "Chiến dịch chưa thiết lập tổng ngân sách.");
     }
-    limitations.add(
-        en
-            ? "Read-only scope: Copilot cannot modify budgets, send invitations, or confirm deals."
-            : "Trợ lý chỉ đọc dữ liệu. Bạn quyết định khi nào gửi lời mời hoặc chốt hợp tác.");
+
 
     return CopilotEvidence.available(
         context,
@@ -229,18 +228,13 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
       CopilotEvidence evidence,
       String sanitizedQuestion,
       List<CopilotConversationTurn> boundedConversation) {
-    String instructions =
-        """
-        Domain: COMMERCIAL (WF-02 Campaign Budget & Commitments).
-        Explain the campaign's budget status, total budget, committed budget, pending signature budget, remaining budget, and available-to-invite balance.
-        Only cite facts provided in AUTHORIZED STRUCTURED FACTS. If a fact value is NULL_UNAVAILABLE, explicitly state it is not available.
-        """;
-    String topic = CommercialIntentResolver.fold(sanitizedQuestion);
-    String focus = CommercialIntentResolver.inviting(sanitizedQuestion) ? "invitations"
-        : topic.contains("ky") || topic.contains("commit") || topic.contains("sign") ? "commitments" : "balance";
     return new CopilotPromptContext(
-        instructions,
-        "Explain " + focus + ". Select the most relevant verified explanation verbatim for the answer field: " + headlines(evidence),
+        "Select the three relevant facts in the most useful order. Use one FACTS section with only "
+            + "available_to_invite, remaining_budget, pending_signature_budget. In answer return the same ordered "
+            + "ID=value pairs separated by | with exact raw values. The client localizes these claims. No extra text.",
+        CommercialIntentResolver.inviting(sanitizedQuestion)
+            ? "Explain why the invitation limit differs from confirmation capacity."
+            : "Explain how pending signatures affect confirmation capacity.",
         evidence.context().locale(),
         evidence.facts(),
         evidence.limitations(),
@@ -273,27 +267,7 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
           evidence.asOf());
     }
 
-    String answer = localized(summary(evidence),en);
-    var sections = budgetSections(evidence,en);
-    List<String> limitations = new ArrayList<>(evidence.limitations());
-    limitations.add(
-        en
-            ? "Deterministic fallback mode was used (AI interpretation unavailable)."
-            : "Đang dùng chế độ tổng hợp xác thực (AI diễn giải tạm thời không khả dụng).");
-
-    return new CopilotChatResponse(
-        requestId,
-        evidence.context().contextKey(),
-        domain().name(),
-        CopilotMode.DETERMINISTIC,
-        CopilotStatus.SUCCESS,
-        answer,
-        List.copyOf(sections),
-        evidence.facts(),
-        List.copyOf(limitations),
-        List.of(),
-        evidence.allowedActions(),
-        evidence.asOf());
+    return budgetResponse(requestId,evidence,sanitizedQuestion,CopilotMode.DETERMINISTIC);
   }
 
   private List<CopilotActionDto> defaultActions(AuthorizedCopilotContext context) {
@@ -331,12 +305,4 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
     return raw == null ? null : raw.toString();
   }
 
-  private static String findValue(List<CopilotFactDto> facts, String id) {
-    return facts.stream()
-        .filter(f -> id.equals(f.id()))
-        .map(CopilotFactDto::value)
-        .filter(java.util.Objects::nonNull)
-        .findFirst()
-        .orElse(null);
-  }
 }

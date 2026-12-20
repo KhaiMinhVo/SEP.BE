@@ -76,7 +76,7 @@ class CommercialDecisionCopilotTest {
     var result=new CommercialSimulationService(report).simulate("All creators",large,List.of(),m(10),m(10),List.of(),sections);
     assertThat(result).contains("11.000.000","thiếu 1.000.000","10 hồ sơ");
     assertThat(sections).hasSize(1);
-    var adapter=new CommercialBudgetCopilotAdapter(null,null,Clock.systemUTC());
+    var adapter=new CommercialBudgetCopilotAdapter(null,null,Clock.systemUTC(), null);
     var turns=List.of(new CopilotConversationTurn("user","Nếu chốt @km và @kv thì sao?"));
     assertThat(adapter.contextualize("Còn phương án nào?",turns)).contains("@km","@kv");
     assertThat(adapter.contextualize("Nếu ký với @nb thì ảnh hưởng đến ai?",turns)).doesNotContain("@km");

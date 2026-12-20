@@ -600,6 +600,25 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
   }
 
   @Test
+  void commercialCopilotScopesVerificationToClaimant() throws Exception {
+    var channel=channel(true);
+    UUID claim=UUID.randomUUID();
+    jdbc.update("""
+        insert into creator_claim(id,creator_id,claimant_id,evidence_urls,note,status,created_at,updated_at)
+        values(?,?,?,'["https://private.example"]'::jsonb,'private note','PENDING',now(),now())
+        """,claim,channel.getId(),creator.getId());
+    var request=Map.of("requestId","claim","domain","COMMERCIAL","workflow","WF-04","locale","vi",
+        "context",Map.of("entityType","CHANNEL_CLAIM","entityId",claim),"question","Hồ sơ của tôi đang ở bước nào?");
+    var answer=call(creator,post("/copilot/chat"),request,200).path("data");
+    assertThat(answer.toString()).contains("chờ xét duyệt").doesNotContain("private.example","private note");
+    call(account(Role.CREATOR),post("/copilot/chat"),request,403);
+    call(brand,post("/copilot/chat"),request,403);
+    call(creator,post("/copilot/chat"),Map.of("requestId","channel","domain","COMMERCIAL","workflow","WF-04",
+        "context",Map.of("entityType","CHANNEL","entityId",channel.getId()),"question","Verify channel"),200);
+    assertThat(jdbc.queryForObject("select status from creator_claim where id=?",String.class,claim)).isEqualTo("PENDING");
+  }
+
+  @Test
   void commercialCopilotUsesPublishedOffersWithoutWriting() throws Exception {
     var channel = channel(true);
     UUID id = prepared(List.of(channel), 100000);
@@ -609,6 +628,14 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
     call(brand,post(root()+"/"+id+"/proposals/prepare-signature").header("Idempotency-Key","prepare"),
         proposal(3,List.of(channel),180000),200);
     var before = call(brand,get(root()+"/"+id),null,200).path("data");
+    var ownContext=Map.of("entityType","CREATOR_DEAL","entityId",id);
+    for (String query:List.of("Lời mời này có gì cần lưu ý?", "Brand vừa thay đổi những gì?", "Kiểm tra trùng lịch", "So sánh bảng giá")) {
+      var answer=call(creator,post("/copilot/chat"),Map.of("requestId",UUID.randomUUID(),"domain","COMMERCIAL",
+          "workflow","WF-02","context",ownContext,"question",query,"locale","vi"),200).path("data");
+      assertThat(answer.path("mode").asText()).isEqualTo("DETERMINISTIC");
+      assertThat(answer.toString()).doesNotContain("180.000","180000","remainingBudget","committedBudget");
+      if(query.startsWith("Brand")) assertThat(answer.toString()).contains("150.000","100.000");
+    }
     for (String question:List.of("Creator vừa thay đổi những gì?", "Lịch sử thương lượng", "Tôi có đủ ngân sách để chốt không?", "Lời mời nào có nguy cơ hết hạn?")) {
       var body = Map.of("requestId",UUID.randomUUID(),"domain","COMMERCIAL","workflow","WF-02",
           "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",id),"question",question,"locale","vi");

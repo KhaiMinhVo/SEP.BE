@@ -95,7 +95,7 @@ class CommercialCopilotTest {
     assertThat(ask("KPI thay đổi thế nào?").answer()).contains("100%").doesNotContain("₫");
     assertThat(ask("Creator vừa thay đổi những gì?").answer()).contains("16,67%","100%");
     assertThat(ask("Thương lượng bao nhiêu lần?").answer()).contains("3 lượt","1 lượt","2 lượt");
-    var adapter=new CommercialBudgetCopilotAdapter(reads,deals,Clock.systemUTC());
+    var adapter=new CommercialBudgetCopilotAdapter(reads,deals,Clock.systemUTC(), null);
     String follow=adapter.contextualize("Tăng bao nhiêu so với trước?",List.of(
         new CopilotConversationTurn("user","Creator này đề xuất bao nhiêu?"),
         new CopilotConversationTurn("assistant","999")));

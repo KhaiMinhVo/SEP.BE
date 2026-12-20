@@ -35,6 +35,9 @@ final class CommercialIntentResolver {
 
   static String resolve(String text) {
     String q=fold(text);
+    if (has(q,"bang gia","rate card","ratecard","price list")) return "RATE_CARD";
+    if (has(q,"ban dau","dau tien","original proposal","first offer","first proposal","nhuong bo","concessions")) return "BASELINE";
+    if (has(q,"chua the bat dau","chua bat dau","bi chan","can tro","blocking this deal","can't start","cannot start","why can't we","not started")) return "READINESS";
     if (has(q,"hom nay","uu tien","bo sot","cho toi phan hoi","hop dong nao","chien dich chua the",
         "rui ro nao trong","chien dich dang co rui ro","today","priorit","overlook","waiting for my response",
         "which contracts","campaign risks","risks in this campaign","blocking this campaign")) return "PRIORITIES";

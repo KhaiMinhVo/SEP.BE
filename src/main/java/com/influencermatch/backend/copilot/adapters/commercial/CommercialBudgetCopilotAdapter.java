@@ -41,6 +41,7 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
 
   private final DealService dealService;
   private final Clock clock;
+  private final CommercialPortalReads portal;
 
   @Override
   public CopilotDomain domain() {
@@ -49,7 +50,7 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
 
   @Override
   public Set<String> supportedIntents() {
-    return Set.of("ANALYSIS","GROUP","PRIORITIES","BUDGET_INQUIRY", "BUDGET_EXPLANATION", "PROPOSAL_CURRENT", "DEAL_STATUS", "GENERAL_INQUIRY", "BUDGET_SIMULATION", "DEAL_AFFORDABILITY",
+    return Set.of("RATE_CARD","READINESS","BASELINE","ANALYSIS","GROUP","PRIORITIES","BUDGET_INQUIRY", "BUDGET_EXPLANATION", "PROPOSAL_CURRENT", "DEAL_STATUS", "GENERAL_INQUIRY", "BUDGET_SIMULATION", "DEAL_AFFORDABILITY",
         "EXPIRY_RISK", "PROPOSAL_DIFF", "NEGOTIATION_HISTORY", "NEXT_ACTION", "CONTRACT_STATUS");
   }
 
@@ -80,6 +81,8 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
       CopilotContextRequest request,
       String workflow,
       String locale) {
+    if (actor.isCreator()) return CreatorCommercialReport.authorize(actor,request,workflow,locale);
+    if (workflow!=null && !workflow.equals("WF-02")) throw CommercialPortalReads.denied();
     if (!actor.isBrand() || !actor.hasPermission(Permission.MANAGE_OWN_RELATIONSHIP)) {
       throw new ForbiddenException("Commercial budget inquiry requires an authorized Brand account");
     }
@@ -113,6 +116,8 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
   @Override
   public String contextualize(String question, List<CopilotConversationTurn> history) {
     String q=CommercialIntentResolver.fold(question);
+    if (CommercialIntentResolver.has(q,"con bang gia","what about my rates","what about their rates")) return "rate card "+question;
+    if (CommercialIntentResolver.has(q,"con lich","what about my schedule")) return "schedule "+question;
     if (CommercialIntentResolver.has(q,"neu ky thi","con neu ky","anh huong den ai","what if we sign","who would be affected",
         "con phuong an nao","other combinations","neu chot ho","if we confirm them") && !CommercialIntentResolver.has(q,"@","ky voi ","ky hop dong voi ","sign with ",","," va "," and ")) {
       for (var turn:history.reversed()) {
@@ -151,6 +156,12 @@ public class CommercialBudgetCopilotAdapter implements CopilotDomainAdapter {
   public java.util.Optional<CopilotChatResponse> localAnswer(
       String requestId, AuthorizedCopilotContext ctx, CopilotIntent intent, String question) {
     String q=CommercialIntentResolver.fold(question);
+    if (ctx.actor().isCreator())
+      return java.util.Optional.of(new CreatorCommercialReport(ctx,dealService,portal,clock)
+          .answer(requestId,intent.name(),question));
+    if (Set.of("RATE_CARD","BASELINE","READINESS").contains(intent.name()))
+      return java.util.Optional.of(new CommercialReport(ctx,dealService,reads,clock)
+          .brandReview(requestId,intent.name(),question,portal));
     if ("ANALYSIS".equals(intent.name())) {
       if (!"CAMPAIGN".equals(ctx.entityType())) return java.util.Optional.empty();
       return java.util.Optional.of(new CommercialReport(ctx,dealService,reads,clock).answer(requestId,"PROPOSAL_DIFF",question));

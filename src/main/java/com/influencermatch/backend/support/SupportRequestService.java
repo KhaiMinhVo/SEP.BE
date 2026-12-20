@@ -194,29 +194,45 @@ public class SupportRequestService {
       helper.setSubject(safeSubject);
 
       StringBuilder html = new StringBuilder();
-      html.append("<h3>InfluencerMatch Support Request</h3>");
-      html.append("<p><strong>Request ID:</strong> ").append(HtmlUtils.htmlEscape(req.getId().toString())).append("</p>");
-      html.append("<p><strong>Requester:</strong> ").append(HtmlUtils.htmlEscape(req.getRequesterId().toString()))
-          .append(" (").append(HtmlUtils.htmlEscape(req.getRequesterRole())).append(")</p>");
-      html.append("<p><strong>Email:</strong> ")
-          .append(HtmlUtils.htmlEscape(req.getRequesterEmail() != null ? req.getRequesterEmail() : "N/A"))
-          .append("</p>");
-      html.append("<p><strong>Category:</strong> ").append(HtmlUtils.htmlEscape(req.getCategory())).append("</p>");
-      html.append("<p><strong>Subject:</strong> ").append(HtmlUtils.htmlEscape(req.getSubject())).append("</p>");
-      html.append("<p><strong>Description:</strong><br/>")
-          .append(HtmlUtils.htmlEscape(req.getDescription()).replace("\n", "<br/>"))
-          .append("</p>");
+      html.append("<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;background:#f5f3ff;padding:24px 16px;color:#1e293b;\">");
+      html.append("<div style=\"max-width:600px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;box-shadow:0 4px 12px rgba(15,23,42,0.06);\">");
+      html.append("<div style=\"background:linear-gradient(135deg,#5b21b6,#7c3aed);padding:20px 24px;color:#ffffff;\">");
+      html.append("<div style=\"font-size:12px;opacity:0.85;letter-spacing:0.4px;text-transform:uppercase;\">InfluencerMatch Support</div>");
+      html.append("<h2 style=\"margin:6px 0 0;font-size:18px;font-weight:600;\">")
+          .append(HtmlUtils.htmlEscape(req.getSubject()))
+          .append("</h2>");
+      html.append("</div>");
+      html.append("<div style=\"padding:20px 24px;\">");
+      html.append("<table style=\"width:100%;border-collapse:collapse;font-size:14px;\">");
+      html.append("<tr><td style=\"padding:8px 0;color:#64748b;width:130px;\">Mã yêu cầu</td><td style=\"padding:8px 0;font-weight:600;\">#")
+          .append(HtmlUtils.htmlEscape(req.getId().toString().substring(0, 8))).append("</td></tr>");
+      html.append("<tr><td style=\"padding:8px 0;color:#64748b;\">Người gửi</td><td style=\"padding:8px 0;\">")
+          .append(HtmlUtils.htmlEscape(req.getRequesterEmail() != null ? req.getRequesterEmail() : req.getRequesterId().toString()))
+          .append(" <span style=\"background:#ede9fe;color:#5b21b6;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600;\">")
+          .append(HtmlUtils.htmlEscape(req.getRequesterRole())).append("</span></td></tr>");
+      html.append("<tr><td style=\"padding:8px 0;color:#64748b;\">Danh mục</td><td style=\"padding:8px 0;font-weight:500;\">")
+          .append(HtmlUtils.htmlEscape(req.getCategory())).append("</td></tr>");
       if (req.getCampaignId() != null) {
-        html.append("<p><strong>Campaign ID:</strong> ").append(HtmlUtils.htmlEscape(req.getCampaignId().toString())).append("</p>");
+        html.append("<tr><td style=\"padding:8px 0;color:#64748b;\">Chiến dịch</td><td style=\"padding:8px 0;font-family:monospace;font-size:13px;\">")
+            .append(HtmlUtils.htmlEscape(req.getCampaignId().toString())).append("</td></tr>");
       }
       if (req.getEntityType() != null || req.getEntityId() != null) {
-        html.append("<p><strong>Entity:</strong> ")
-            .append(HtmlUtils.htmlEscape(String.valueOf(req.getEntityType())))
-            .append(" / ")
-            .append(HtmlUtils.htmlEscape(String.valueOf(req.getEntityId())))
-            .append("</p>");
+        html.append("<tr><td style=\"padding:8px 0;color:#64748b;\">Đối tượng</td><td style=\"padding:8px 0;font-size:13px;\">")
+            .append(HtmlUtils.htmlEscape(String.valueOf(req.getEntityType()))).append(" / ")
+            .append(HtmlUtils.htmlEscape(String.valueOf(req.getEntityId()))).append("</td></tr>");
       }
-      html.append("<p><strong>Submitted At:</strong> ").append(HtmlUtils.htmlEscape(req.getCreatedAt().toString())).append("</p>");
+      html.append("<tr><td style=\"padding:8px 0;color:#64748b;\">Thời gian gửi</td><td style=\"padding:8px 0;font-size:13px;\">")
+          .append(HtmlUtils.htmlEscape(req.getCreatedAt().toString())).append("</td></tr>");
+      html.append("</table>");
+      html.append("<div style=\"margin-top:16px;padding:14px 16px;background:#f8fafc;border-left:3px solid #7c3aed;border-radius:6px;\">");
+      html.append("<div style=\"font-size:12px;color:#64748b;margin-bottom:6px;font-weight:600;\">Nội dung chi tiết</div>");
+      html.append("<div style=\"font-size:14px;line-height:1.55;color:#0f172a;\">")
+          .append(HtmlUtils.htmlEscape(req.getDescription()).replace("\n", "<br/>"))
+          .append("</div></div>");
+      html.append("</div>");
+      html.append("<div style=\"padding:12px 24px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;color:#64748b;\">")
+          .append("Email được gửi tự động từ hệ thống InfluencerMatch.")
+          .append("</div></div></div>");
 
       helper.setText(html.toString(), true);
       mailSender.send(message);

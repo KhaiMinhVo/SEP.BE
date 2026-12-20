@@ -12,4 +12,10 @@ public record AuthorizedCopilotContext(
     String entityId,
     UUID recommendationRunId,
     String locale,
-    AuthenticatedActor actor) {}
+    AuthenticatedActor actor,
+    java.util.List<UUID> selectedDealIds) {
+  public AuthorizedCopilotContext(String key,CopilotDomain domain,String workflow,UUID campaignId,
+      String type,String entityId,UUID runId,String locale,AuthenticatedActor actor) {
+    this(key,domain,workflow,campaignId,type,entityId,runId,locale,actor,java.util.List.of());
+  }
+}

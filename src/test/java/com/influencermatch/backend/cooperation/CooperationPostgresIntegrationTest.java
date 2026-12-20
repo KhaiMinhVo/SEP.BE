@@ -600,6 +600,45 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
   }
 
   @Test
+  void commercialCopilotUsesPublishedOffersWithoutWriting() throws Exception {
+    var channel = channel(true);
+    UUID id = prepared(List.of(channel), 100000);
+    published(id,2);
+    String path = "/creators/portal/cooperation-deals/"+id+"/counteroffers";
+    call(creator,post(path).header("Idempotency-Key","copilot-change"),proposal(2,List.of(channel),150000),200);
+    call(brand,post(root()+"/"+id+"/proposals/prepare-signature").header("Idempotency-Key","prepare"),
+        proposal(3,List.of(channel),180000),200);
+    var before = call(brand,get(root()+"/"+id),null,200).path("data");
+    for (String question:List.of("Creator vừa thay đổi những gì?", "Lịch sử thương lượng", "Tôi có đủ ngân sách để chốt không?", "Lời mời nào có nguy cơ hết hạn?")) {
+      var body = Map.of("requestId",UUID.randomUUID(),"domain","COMMERCIAL","workflow","WF-02",
+          "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",id),"question",question,"locale","vi");
+      var response=call(brand,post("/copilot/chat"),body,200).path("data");
+      assertThat(response.path("mode").asText()).isEqualTo("DETERMINISTIC");
+      assertThat(response.toString()).doesNotContain("180.000");
+      if (question.startsWith("Creator")) assertThat(response.toString()).contains("150.000","100.000");
+    }
+    assertThat(call(brand,get(root()+"/"+id),null,200).path("data")).isEqualTo(before);
+    var analysis=call(brand,post("/copilot/chat"),Map.of("requestId","analysis","domain","COMMERCIAL",
+        "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",id),
+        "question","Tôi có nên chấp nhận đề xuất này không?","locale","vi"),200).path("data");
+    assertThat(analysis.path("answer").asText()).contains("50.000").doesNotContain("180.000");
+    var selection=Map.of("campaignId",campaign,"selectedDealIds",List.of(id,id));
+    var scenario=call(brand,post("/copilot/chat"),Map.of("requestId","simulate","domain","COMMERCIAL",
+        "context",selection,"question","Nếu chốt tất cả thì còn bao nhiêu?","locale","vi"),200).path("data");
+    assertThat(scenario.path("answer").asText()).contains("150.000").doesNotContain("180.000");
+    var priorities=call(brand,post("/copilot/chat"),Map.of("requestId","priorities","domain","COMMERCIAL",
+        "context",selection,"question","Hôm nay tôi cần ưu tiên việc gì?","locale","vi"),200).path("data");
+    assertThat(priorities.path("answer").asText()).contains("đề xuất mới");
+    call(brand,post("/copilot/chat"),Map.of("requestId","foreign","domain","COMMERCIAL",
+        "context",Map.of("campaignId",campaign,"selectedDealIds",List.of(id,UUID.randomUUID())),
+        "question","Nếu chốt tất cả?","locale","vi"),403);
+    assertThat(call(brand,get(root()+"/"+id),null,200).path("data")).isEqualTo(before);
+    call(brand,post("/copilot/chat"),Map.of("requestId","other","domain","COMMERCIAL",
+        "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",UUID.randomUUID()),
+        "question","Lịch sử thương lượng"),404);
+  }
+
+  @Test
   void onlyChangedPublishedOffersCount() throws Exception {
     var c = channel(true);
     UUID id = prepared(List.of(c), 100000);

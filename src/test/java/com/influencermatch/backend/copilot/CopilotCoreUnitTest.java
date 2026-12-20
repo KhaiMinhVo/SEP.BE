@@ -61,7 +61,7 @@ class CopilotCoreUnitTest {
   void setUp() {
     dealService = mock(DealService.class);
     aiGateway = mock(AiProviderGateway.class);
-    var adapter = new CommercialBudgetCopilotAdapter(dealService, clock);
+    var adapter = new CommercialBudgetCopilotAdapter(mock(com.influencermatch.backend.cooperation.CommercialReadService.class), dealService, clock);
     var registry = new CopilotDomainRegistry(List.of(adapter));
     copilotService =
         new CopilotService(
@@ -113,8 +113,8 @@ class CopilotCoreUnitTest {
     when(aiGateway.generate(any(), any()))
         .thenReturn(
             CopilotProviderResult.success(
-                "Ngân sách còn lại của chiến dịch là 15,000,000 VND.",
-                List.of(CopilotSectionDto.facts("Số liệu", List.of("total_budget", "remaining_budget"))),
+                "remaining_budget=15000000|available_to_invite=17000000|pending_signature_budget=2000000",
+                List.of(CopilotSectionDto.facts("Số liệu", List.of("remaining_budget", "available_to_invite", "pending_signature_budget"))),
                 List.of(),
                 List.of("Ngân sách chờ ký là bao nhiêu?"),
                 120L));
@@ -125,7 +125,7 @@ class CopilotCoreUnitTest {
             "COMMERCIAL",
             "WF-02",
             new CopilotContextRequest(campaignId, null, null, null),
-            "Ngân sách còn lại là bao nhiêu?",
+            "Tại sao ngân sách để mời và chốt khác nhau?",
             "vi",
             List.of());
 
@@ -244,7 +244,7 @@ class CopilotCoreUnitTest {
             "COMMERCIAL",
             "WF-02",
             new CopilotContextRequest(campaignId, null, null, null),
-            "Ngân sách?",
+            "Tại sao ngân sách để mời và chốt khác nhau?",
             "vi",
             List.of());
 
@@ -252,7 +252,7 @@ class CopilotCoreUnitTest {
 
     assertThat(res.mode()).isEqualTo(CopilotMode.DETERMINISTIC);
     assertThat(res.status()).isEqualTo(CopilotStatus.SUCCESS);
-    assertThat(res.answer()).contains("10000000");
+    assertThat(res.answer()).contains("10.000.000");
   }
 
   @Test
@@ -282,7 +282,7 @@ class CopilotCoreUnitTest {
             "COMMERCIAL",
             "WF-02",
             new CopilotContextRequest(campaignId, null, null, null),
-            "Ngân sách?",
+            "Tại sao ngân sách để mời và chốt khác nhau?",
             "vi",
             List.of());
 
@@ -317,7 +317,7 @@ class CopilotCoreUnitTest {
             "COMMERCIAL",
             "WF-02",
             new CopilotContextRequest(campaignId, null, null, null),
-            "Ngân sách?",
+            "Tại sao ngân sách để mời và chốt khác nhau?",
             "vi",
             List.of());
 
@@ -382,5 +382,51 @@ class CopilotCoreUnitTest {
     limiter.check(userId);
     limiter.check(userId);
     assertThatThrownBy(() -> limiter.check(userId)).isInstanceOf(BusinessException.class);
+  }
+  @Test
+  void validReferencesCannotOverrideAmountsOrStatus() {
+    authenticate(Role.BRAND, Permission.MANAGE_OWN_RELATIONSHIP);
+    UUID campaign = UUID.randomUUID();
+    when(dealService.budget(campaign)).thenReturn(Map.of("status","AVAILABLE","currency","VND",
+        "totalBudget", BigDecimal.TEN, "availableToInvite", BigDecimal.TEN, "pendingSignatureBudget", BigDecimal.TEN, "remainingBudget", BigDecimal.ZERO));
+    when(aiGateway.generate(any(),any())).thenReturn(CopilotProviderResult.success(
+        "remaining_budget=999|available_to_invite=10|pending_signature_budget=10", List.of(CopilotSectionDto.facts("Budget",List.of("remaining_budget","available_to_invite","pending_signature_budget"))),
+        List.of(),List.of(),10L));
+    var result=copilotService.chat(new CopilotChatRequest("invalid","COMMERCIAL","WF-02",
+        new CopilotContextRequest(campaign,null,null,null),"Why do invitation and confirmation budgets differ?","en",List.of()));
+    assertThat(result.mode()).isEqualTo(CopilotMode.DETERMINISTIC);
+    assertThat(result.answer()).contains("₫0").doesNotContain("999","confirmed");
+  }
+  @Test
+  void targetedQuestionsNeverDelegateAmountsAndReadCurrentValues() {
+    authenticate(Role.BRAND, Permission.MANAGE_OWN_RELATIONSHIP);
+    UUID campaign=UUID.randomUUID();
+    Map<String,Object> data=new LinkedHashMap<>();
+    data.put("currency","VND");
+    data.put("status","AVAILABLE");
+    data.put("remainingBudget",new BigDecimal("30000000"));
+    data.put("pendingSignatureBudget",BigDecimal.ZERO);
+    data.put("availableToInvite",new BigDecimal("31000000"));
+    data.put("committedBudget",new BigDecimal("5000000"));
+    when(dealService.budget(campaign)).thenReturn(data);
+    java.util.function.Function<String,com.influencermatch.backend.copilot.dto.CopilotChatResponse> ask =
+        q->copilotService.chat(new CopilotChatRequest(UUID.randomUUID().toString(),"COMMERCIAL","WF-02",
+            new CopilotContextRequest(campaign,null,null,null),q,"vi",List.of()));
+    var pending=ask.apply("Bao nhiêu tiền đang chờ ký?");
+    assertThat(pending.answer()).contains("0 ₫").doesNotContain("30.000.000");
+    assertThat(pending.detailDisplay().name()).isEqualTo("COLLAPSED");
+    data.put("pendingSignatureBudget",new BigDecimal("1000000"));
+    assertThat(ask.apply("bao nhieu tien dang cho ky").answer()).contains("1.000.000 ₫");
+    var english=copilotService.chat(new CopilotChatRequest("en","COMMERCIAL","WF-02",
+        new CopilotContextRequest(campaign,null,null,null),"How much budget is pending contract signature?","en",List.of()));
+    assertThat(english.answer()).contains("₫1,000,000");
+    data.remove("pendingSignatureBudget");
+    assertThat(ask.apply("Bao nhiêu tiền đang chờ ký?").answer()).contains("Chưa có dữ liệu").doesNotContain("0 ₫");
+    assertThat(ask.apply("Tôi còn bao nhiêu ngân sách?").answer()).contains("30.000.000 ₫");
+    assertThat(ask.apply("Tôi có thể mời tối đa bao nhiêu?").answer()).contains("31.000.000 ₫");
+    assertThat(ask.apply("Đã cam kết bao nhiêu?").answer()).contains("5.000.000 ₫");
+    assertThat(ask.apply("Tổng hợp ngân sách").detailDisplay().name()).isEqualTo("EXPANDED");
+    assertThat(ask.apply("Tôi đã thanh toán bao nhiêu?").answer()).contains("Chưa có dữ liệu thanh toán");
+    verify(aiGateway,never()).generate(any(),any());
   }
 }

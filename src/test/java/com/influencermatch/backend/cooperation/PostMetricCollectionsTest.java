@@ -30,6 +30,17 @@ class PostMetricCollectionsTest {
         """));
     assertThat(result.path("views").asInt()).isZero();
     assertThat(result.has("likes")).isFalse();
+
+    // WF-03 Example 4: views=12000, true likes=0, missing shares -> keeps views & likes=0, never turns missing shares into 0
+    var partialExample = PostMetricCollections.normalize(json.readTree("""
+        {"status":"success","schemaVersion":"1.1","metrics":{"views":12000,"likes":0,"shares":null},
+         "metricStatus":{"views":"AVAILABLE","likes":"AVAILABLE","shares":"NOT_AVAILABLE"}}
+        """));
+    assertThat(partialExample.path("views").asLong()).isEqualTo(12000L);
+    assertThat(partialExample.has("likes")).isTrue();
+    assertThat(partialExample.path("likes").asLong()).isZero();
+    assertThat(partialExample.has("shares")).isFalse();
+
     var invalid = json.readTree("""
         {"status":"success","metrics":{"views":5,"likes":0},"metricStatus":{"likes":"NOT_SUPPORTED"}}
         """ );

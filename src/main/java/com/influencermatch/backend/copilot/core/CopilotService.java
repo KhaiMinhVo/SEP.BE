@@ -112,7 +112,13 @@ public class CopilotService {
     AuthorizedCopilotContext context =
         adapter.resolveContext(actor, request.context(), request.workflow(), locale);
 
+    question = adapter.contextualize(question, boundedConversation);
     CopilotIntent intent = adapter.resolveIntent(question);
+    var local = adapter.localAnswer(request.requestId(), context, intent, question);
+    if (local.isPresent()) {
+      usageTracker.recordDeterministic();
+      return withSafeActions(local.get());
+    }
     CopilotEvidence evidence = adapter.collectEvidence(context, intent);
     if (!evidence.available()) {
       usageTracker.recordFallback();
@@ -149,7 +155,7 @@ public class CopilotService {
           hit.limitations(),
           hit.suggestedQuestions(),
           hit.actions(),
-          hit.asOf());
+          hit.asOf(), hit.detailDisplay());
     }
 
     CopilotPromptContext promptContext =
@@ -216,6 +222,11 @@ public class CopilotService {
             suggestedQuestions,
             safeActions,
             evidence.asOf());
+    aiResponse = withSafeActions(adapter.verifyAnswer(aiResponse, evidence));
+    if (aiResponse.mode() != CopilotMode.AI) {
+      usageTracker.recordFallback();
+      return aiResponse;
+    }
     usageTracker.putCache(cacheKey, aiResponse);
     return aiResponse;
   }
@@ -258,7 +269,7 @@ public class CopilotService {
         fallback.limitations(),
         fallback.suggestedQuestions(),
         validator.filterSafeActions(fallback.actions()),
-        fallback.asOf());
+        fallback.asOf(), fallback.detailDisplay());
   }
 
   private CopilotChatResponse unsupportedResponse(

@@ -1460,12 +1460,11 @@ public class DealService {
     }
   }
 
-  Map<String, Object> budgetRows(UUID campaign) {
-    var c = store.one("select total_budget,currency from campaign where id=?", campaign);
-    var rows =
+  List<Map<String, Object>> commitmentRows(UUID campaign) {
+    return
         store.db.queryForList(
             """
-            select agreed_fee,currency, (
+            select c.id,agreed_fee,currency, (
               c.status='PLANNED' and (
                 exists (select 1 from cooperation_econtract e where e.collaboration_id=c.id)
                 or exists (select 1 from collaboration_contract cc
@@ -1476,6 +1475,11 @@ public class DealService {
             from collaboration c where c.campaign_id=? and c.status<>'CANCELLED'
             """,
             campaign);
+  }
+
+  Map<String, Object> budgetRows(UUID campaign) {
+    var c = store.one("select total_budget,currency from campaign where id=?", campaign);
+    var rows = commitmentRows(campaign);
     boolean available =
         rows.stream()
             .allMatch(

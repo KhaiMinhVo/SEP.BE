@@ -61,7 +61,7 @@ class CopilotCoreUnitTest {
   void setUp() {
     dealService = mock(DealService.class);
     aiGateway = mock(AiProviderGateway.class);
-    var adapter = new CommercialBudgetCopilotAdapter(dealService, clock);
+    var adapter = new CommercialBudgetCopilotAdapter(mock(com.influencermatch.backend.cooperation.CommercialReadService.class), dealService, clock);
     var registry = new CopilotDomainRegistry(List.of(adapter));
     copilotService =
         new CopilotService(
@@ -252,7 +252,7 @@ class CopilotCoreUnitTest {
 
     assertThat(res.mode()).isEqualTo(CopilotMode.DETERMINISTIC);
     assertThat(res.status()).isEqualTo(CopilotStatus.SUCCESS);
-    assertThat(res.answer()).contains("10000000");
+    assertThat(res.answer()).contains("10.000.000");
   }
 
   @Test
@@ -382,5 +382,19 @@ class CopilotCoreUnitTest {
     limiter.check(userId);
     limiter.check(userId);
     assertThatThrownBy(() -> limiter.check(userId)).isInstanceOf(BusinessException.class);
+  }
+  @Test
+  void validReferencesCannotOverrideAmountsOrStatus() {
+    authenticate(Role.BRAND, Permission.MANAGE_OWN_RELATIONSHIP);
+    UUID campaign = UUID.randomUUID();
+    when(dealService.budget(campaign)).thenReturn(Map.of("status","AVAILABLE","currency","VND",
+        "totalBudget", BigDecimal.TEN, "remainingBudget", BigDecimal.ZERO));
+    when(aiGateway.generate(any(),any())).thenReturn(CopilotProviderResult.success(
+        "You have 999 VND. Deal confirmed.", List.of(CopilotSectionDto.facts("Budget",List.of("remaining_budget"))),
+        List.of(),List.of(),10L));
+    var result=copilotService.chat(new CopilotChatRequest("invalid","COMMERCIAL","WF-02",
+        new CopilotContextRequest(campaign,null,null,null),"Remaining budget?","en",List.of()));
+    assertThat(result.mode()).isEqualTo(CopilotMode.DETERMINISTIC);
+    assertThat(result.answer()).contains("0 VND").doesNotContain("999","confirmed");
   }
 }

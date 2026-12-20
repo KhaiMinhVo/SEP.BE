@@ -600,6 +600,30 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
   }
 
   @Test
+  void commercialCopilotUsesPublishedOffersWithoutWriting() throws Exception {
+    var channel = channel(true);
+    UUID id = prepared(List.of(channel), 100000);
+    published(id,2);
+    String path = "/creators/portal/cooperation-deals/"+id+"/counteroffers";
+    call(creator,post(path).header("Idempotency-Key","copilot-change"),proposal(2,List.of(channel),150000),200);
+    call(brand,post(root()+"/"+id+"/proposals/prepare-signature").header("Idempotency-Key","prepare"),
+        proposal(3,List.of(channel),180000),200);
+    var before = call(brand,get(root()+"/"+id),null,200).path("data");
+    for (String question:List.of("Creator vừa thay đổi những gì?", "Lịch sử thương lượng", "Tôi có đủ ngân sách để chốt không?", "Lời mời nào có nguy cơ hết hạn?")) {
+      var body = Map.of("requestId",UUID.randomUUID(),"domain","COMMERCIAL","workflow","WF-02",
+          "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",id),"question",question,"locale","vi");
+      var response=call(brand,post("/copilot/chat"),body,200).path("data");
+      assertThat(response.path("mode").asText()).isEqualTo("DETERMINISTIC");
+      assertThat(response.toString()).doesNotContain("180.000");
+      if (question.startsWith("Creator")) assertThat(response.toString()).contains("150.000","100.000");
+    }
+    assertThat(call(brand,get(root()+"/"+id),null,200).path("data")).isEqualTo(before);
+    call(brand,post("/copilot/chat"),Map.of("requestId","other","domain","COMMERCIAL",
+        "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",UUID.randomUUID()),
+        "question","Lịch sử thương lượng"),404);
+  }
+
+  @Test
   void onlyChangedPublishedOffersCount() throws Exception {
     var c = channel(true);
     UUID id = prepared(List.of(c), 100000);

@@ -47,6 +47,10 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
 
   private static final CopilotIntent CAMPAIGN_READINESS = new CopilotIntent("CAMPAIGN_READINESS");
   private static final CopilotIntent RECOMMENDATION_RUNS = new CopilotIntent("RECOMMENDATION_RUNS");
+  private static final CopilotIntent RECOMMENDATION_RESULTS = new CopilotIntent("RECOMMENDATION_RESULTS");
+  private static final CopilotIntent DISCOVERY_INQUIRY = new CopilotIntent("DISCOVERY_INQUIRY");
+  private static final CopilotIntent SHORTLIST_READINESS = new CopilotIntent("SHORTLIST_READINESS");
+  private static final CopilotIntent BUDGET_CONTACT_READINESS = new CopilotIntent("BUDGET_CONTACT_READINESS");
 
   private final CampaignService campaignService;
   private final AiRecommendationService aiRecommendationService;
@@ -59,7 +63,22 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
 
   @Override
   public Set<String> supportedIntents() {
-    return Set.of("CAMPAIGN_READINESS", "RECOMMENDATION_RUNS", "GENERAL_INQUIRY");
+    return Set.of(
+        "CAMPAIGN_READINESS",
+        "DISCOVERY_INQUIRY",
+        "SHORTLIST_READINESS",
+        "RECOMMENDATION_RESULTS",
+        "RECOMMENDATION_RUNS",
+        "BUDGET_CONTACT_READINESS",
+        "GENERAL_INQUIRY");
+  }
+
+  @Override
+  public boolean canAnswerDeterministically(CopilotEvidence evidence, String sanitizedQuestion) {
+    if (evidence == null || !evidence.available() || evidence.intent() == null) {
+      return false;
+    }
+    return !CopilotIntent.GENERAL_INQUIRY.equals(evidence.intent());
   }
 
   @Override
@@ -116,10 +135,56 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
       return CopilotIntent.GENERAL_INQUIRY;
     }
     String lower = sanitizedQuestion.toLowerCase(Locale.ROOT);
+    if (lower.contains("budget")
+        || lower.contains("ngân sách")
+        || lower.contains("fee")
+        || lower.contains("chi phí")
+        || lower.contains("báo giá")
+        || lower.contains("contact")
+        || lower.contains("liên hệ")
+        || lower.contains("mời hợp tác")) {
+      return BUDGET_CONTACT_READINESS;
+    }
+    if (lower.contains("shortlist")
+        || lower.contains("danh sách chọn")
+        || lower.contains("preflight")
+        || lower.contains("cold-start")
+        || lower.contains("cold start")
+        || lower.contains("đủ điều kiện")) {
+      return SHORTLIST_READINESS;
+    }
+    if (lower.contains("discovery")
+        || lower.contains("tìm kiếm")
+        || lower.contains("bộ lọc")
+        || lower.contains("filter")
+        || lower.contains("ít kết quả")) {
+      return DISCOVERY_INQUIRY;
+    }
+    if (lower.contains("matchscore")
+        || lower.contains("match score")
+        || lower.contains("confidence")
+        || lower.contains("primary")
+        || lower.contains("provisional")
+        || lower.contains("excluded")
+        || lower.contains("tại sao")
+        || lower.contains("why")
+        || lower.contains("m1")
+        || lower.contains("m2")
+        || lower.contains("m3")
+        || lower.contains("m4")
+        || lower.contains("loại trừ")
+        || lower.contains("gợi ý")) {
+      return RECOMMENDATION_RESULTS;
+    }
     if (lower.contains("run") || lower.contains("lượt chạy") || lower.contains("lịch sử") || lower.contains("history")) {
       return RECOMMENDATION_RUNS;
     }
-    if (lower.contains("ready") || lower.contains("sẵn sàng") || lower.contains("embedding") || lower.contains("status")) {
+    if (lower.contains("ready")
+        || lower.contains("sẵn sàng")
+        || lower.contains("embedding")
+        || lower.contains("status")
+        || lower.contains("mục tiêu")
+        || lower.contains("objective")) {
       return CAMPAIGN_READINESS;
     }
     return CopilotIntent.GENERAL_INQUIRY;
@@ -260,20 +325,68 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
     String status = findValue(evidence.facts(), "campaign_status");
     String embedding = findValue(evidence.facts(), "embedding_status");
     String runCount = findValue(evidence.facts(), "recommendation_run_count");
+    String latestRunStatus = findValue(evidence.facts(), "latest_run_status");
+    String latestRunCandidates = findValue(evidence.facts(), "latest_run_candidates");
+    String platforms = findValue(evidence.facts(), "platforms");
+    String niches = findValue(evidence.facts(), "niches");
     String na = en ? "Not available" : "Chưa có dữ liệu";
 
-    String answer =
-        en
-            ? String.format(
-                "Campaign status: %s | Embedding status: %s | Recommendation runs: %s.",
-                status != null ? status : na,
-                embedding != null ? embedding : na,
-                runCount != null ? runCount : na)
-            : String.format(
-                "Trạng thái chiến dịch: %s | Trạng thái Embedding: %s | Số lượt chạy AI Recommendation: %s.",
-                status != null ? status : na,
-                embedding != null ? embedding : na,
-                runCount != null ? runCount : na);
+    CopilotIntent intent = evidence.intent();
+    String answer;
+    if (DISCOVERY_INQUIRY.equals(intent)) {
+      answer =
+          en
+              ? String.format(
+                  "Discovery uses your campaign criteria (Platforms: %s | Niches: %s). If results are limited, relax soft filters such as follower range or location rather than mandatory platform/status eligibility.",
+                  platforms != null ? platforms : na,
+                  niches != null ? niches : na)
+              : String.format(
+                  "Tìm kiếm Creator đang lọc theo tiêu chí chiến dịch (Nền tảng: %s | Ngành hàng: %s). Nếu kết quả ít, bạn có thể nới lỏng bộ lọc mềm như khoảng follower hoặc khu vực thay vì bỏ điều kiện nền tảng bắt buộc.",
+                  platforms != null ? platforms : na,
+                  niches != null ? niches : na);
+    } else if (SHORTLIST_READINESS.equals(intent)) {
+      answer =
+          en
+              ? String.format(
+                  "Shortlist & Preflight readiness: Campaign status is %s and embedding is %s. Creators without prior collaboration history (cold-start) remain eligible if they have valid public metrics.",
+                  status != null ? status : na,
+                  embedding != null ? embedding : na)
+              : String.format(
+                  "Mức độ sẵn sàng Shortlist: Trạng thái chiến dịch là %s và embedding là %s. Creator chưa có lịch sử hợp tác trước đó (cold-start) vẫn hợp lệ nếu có dữ liệu công khai đầy đủ.",
+                  status != null ? status : na,
+                  embedding != null ? embedding : na);
+    } else if (RECOMMENDATION_RESULTS.equals(intent)) {
+      answer =
+          en
+              ? String.format(
+                  "Recommendation Results (%s runs, latest: %s, %s candidates): MatchScore reflects overall fit across M1–M4, while Confidence reflects evidence completeness. Primary = strong fit & evidence; Provisional = promising fit with limited evidence; Excluded = failed mandatory policy/eligibility.",
+                  runCount != null ? runCount : "0",
+                  latestRunStatus != null ? latestRunStatus : na,
+                  latestRunCandidates != null ? latestRunCandidates : "0")
+              : String.format(
+                  "Kết quả gợi ý AI (%s lượt chạy, gần nhất: %s, %s ứng viên): MatchScore thể hiện độ phù hợp tổng thể qua 4 nhóm M1–M4, còn Độ tin cậy (Confidence) phản ánh độ đầy đủ bằng chứng. Primary = phù hợp & đủ dữ liệu; Provisional = tiềm năng nhưng thiếu một phần dữ liệu; Excluded = không đạt điều kiện bắt buộc.",
+                  runCount != null ? runCount : "0",
+                  latestRunStatus != null ? latestRunStatus : na,
+                  latestRunCandidates != null ? latestRunCandidates : "0");
+    } else if (BUDGET_CONTACT_READINESS.equals(intent)) {
+      answer =
+          en
+              ? "Budget & Contact Readiness: Estimated fees are reference ranges only and differ from confirmed quotations. You can contact Creators evaluated in a valid Recommendation Run or Shortlist subject to Recommendation Contact Policy."
+              : "Ngân sách & Sẵn sàng liên hệ: Phí ước tính chỉ mang tính tham khảo, khác với báo giá đã chốt. Bạn có thể gửi lời mời tới Creator đã được đánh giá trong lượt chạy gợi ý hoặc Shortlist theo chính sách liên hệ.";
+    } else {
+      answer =
+          en
+              ? String.format(
+                  "Campaign status: %s | Embedding status: %s | Recommendation runs: %s.",
+                  status != null ? status : na,
+                  embedding != null ? embedding : na,
+                  runCount != null ? runCount : na)
+              : String.format(
+                  "Trạng thái chiến dịch: %s | Trạng thái Embedding: %s | Số lượt chạy AI Recommendation: %s.",
+                  status != null ? status : na,
+                  embedding != null ? embedding : na,
+                  runCount != null ? runCount : na);
+    }
 
     List<CopilotSectionDto> sections = new ArrayList<>();
     sections.add(CopilotSectionDto.text(en ? "Campaign & AI Readiness" : "Mức độ sẵn sàng Chiến dịch & AI", answer));

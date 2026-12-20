@@ -90,12 +90,12 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
         true,
         "Chiến dịch & Gợi ý AI (WF-01)",
         "Campaign & AI Discovery (WF-01)",
-        "Hỏi về mức độ sẵn sàng của chiến dịch, trạng thái embedding và lịch sử chạy gợi ý AI.",
+        "Hỏi về mức độ sẵn sàng của chiến dịch, dữ liệu phân tích và lịch sử gợi ý AI.",
         "Ask about campaign readiness, embedding status, and AI recommendation run history.",
         List.of(
-            "Chiến dịch này đã sẵn sàng chạy AI Recommendation chưa?",
-            "Trạng thái embedding hiện tại của chiến dịch là gì?",
-            "Chiến dịch đã có bao nhiêu lượt chạy AI Recommendation?"),
+            "Chiến dịch này đã sẵn sàng chạy Gợi ý AI chưa?",
+            "Dữ liệu phân tích chiến dịch đã sẵn sàng chưa?",
+            "Chiến dịch đã có bao nhiêu lượt chạy Gợi ý AI?"),
         List.of(
             "Is this campaign ready to run AI Recommendation?",
             "What is the current campaign embedding status?",
@@ -374,6 +374,7 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
               ? "Budget & Contact Readiness: Estimated fees are reference ranges only and differ from confirmed quotations. You can contact Creators evaluated in a valid Recommendation Run or Shortlist subject to Recommendation Contact Policy."
               : "Ngân sách & Sẵn sàng liên hệ: Phí ước tính chỉ mang tính tham khảo, khác với báo giá đã chốt. Bạn có thể gửi lời mời tới Creator đã được đánh giá trong lượt chạy gợi ý hoặc Shortlist theo chính sách liên hệ.";
     } else {
+      boolean embedReady = "READY".equalsIgnoreCase(embedding);
       answer =
           en
               ? String.format(
@@ -381,11 +382,14 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
                   status != null ? status : na,
                   embedding != null ? embedding : na,
                   runCount != null ? runCount : na)
-              : String.format(
-                  "Trạng thái chiến dịch: %s | Trạng thái Embedding: %s | Số lượt chạy AI Recommendation: %s.",
-                  status != null ? status : na,
-                  embedding != null ? embedding : na,
-                  runCount != null ? runCount : na);
+              : embedReady
+                  ? String.format(
+                      "Chiến dịch đã sẵn sàng chạy Gợi ý AI (dữ liệu phân tích đã hoàn tất, đã có %s lượt chạy gợi ý).",
+                      runCount != null ? runCount : "0")
+                  : String.format(
+                      "Chiến dịch hiện chưa sẵn sàng chạy Gợi ý AI vì dữ liệu phân tích đang ở trạng thái %s (đã có %s lượt chạy).",
+                      embedding != null ? embedding : na,
+                      runCount != null ? runCount : "0");
     }
 
     List<CopilotSectionDto> sections = new ArrayList<>();

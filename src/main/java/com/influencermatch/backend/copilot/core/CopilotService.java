@@ -114,6 +114,9 @@ public class CopilotService {
 
     question = adapter.contextualize(question, boundedConversation);
     CopilotIntent intent = adapter.resolveIntent(question);
+    if (CopilotIntent.GENERAL_INQUIRY.equals(intent) && isClearlyOffTopic(question)) {
+      return unsupportedResponse(request.requestId(), domain, locale, actor);
+    }
     var local = adapter.localAnswer(request.requestId(), context, intent, question);
     if (local.isPresent()) {
       usageTracker.recordDeterministic();
@@ -175,6 +178,12 @@ public class CopilotService {
       providerResult = aiProviderGateway.generate(promptContext, timeout);
     } finally {
       usageTracker.releaseAiSlot(actor.userId());
+    }
+
+    if (providerResult != null
+        && providerResult.answer() != null
+        && "OUT_OF_SCOPE".equalsIgnoreCase(providerResult.answer().trim())) {
+      return unsupportedResponse(request.requestId(), domain, locale, actor);
     }
 
     CopilotResponseValidator.ValidationResult validation =
@@ -270,6 +279,13 @@ public class CopilotService {
         fallback.suggestedQuestions(),
         validator.filterSafeActions(fallback.actions()),
         fallback.asOf(), fallback.detailDisplay());
+  }
+
+  private static boolean isClearlyOffTopic(String question) {
+    if (question == null || question.isBlank()) return true;
+    String lower = question.toLowerCase(java.util.Locale.ROOT);
+    return lower.matches(
+        ".*(số điện thoại|phone number|thời tiết|weather|giá vàng|bóng đá|xổ số|ăn cơm|tán gẫu|kể chuyện|làm thơ).*");
   }
 
   private CopilotChatResponse unsupportedResponse(

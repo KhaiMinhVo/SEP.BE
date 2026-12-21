@@ -52,6 +52,7 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
   private static final CopilotIntent SHORTLIST_READINESS = new CopilotIntent("SHORTLIST_READINESS");
   private static final CopilotIntent BUDGET_CONTACT_READINESS = new CopilotIntent("BUDGET_CONTACT_READINESS");
   private static final CopilotIntent CREATOR_COLLECTION_HELP = new CopilotIntent("CREATOR_COLLECTION_HELP");
+  private static final CopilotIntent ADMIN_SUPPORT_HELP = new CopilotIntent("ADMIN_SUPPORT_HELP");
 
   private final CampaignService campaignService;
   private final AiRecommendationService aiRecommendationService;
@@ -72,6 +73,7 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
         "RECOMMENDATION_RUNS",
         "BUDGET_CONTACT_READINESS",
         "CREATOR_COLLECTION_HELP",
+        "ADMIN_SUPPORT_HELP",
         "GENERAL_INQUIRY");
   }
 
@@ -137,6 +139,21 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
       return CopilotIntent.GENERAL_INQUIRY;
     }
     String lower = sanitizedQuestion.toLowerCase(Locale.ROOT);
+    if (lower.contains("admin")
+        || lower.contains("quản trị")
+        || lower.contains("hỗ trợ")
+        || lower.contains("khiếu nại")
+        || lower.contains("support")
+        || lower.contains("ticket")
+        || ((lower.contains("liên hệ") || lower.contains("contact"))
+            && (lower.contains("không được")
+                || lower.contains("ko được")
+                || lower.contains("không liên hệ")
+                || lower.contains("ko liên hệ")
+                || lower.contains("báo lỗi")
+                || lower.contains("đội ngũ")))) {
+      return ADMIN_SUPPORT_HELP;
+    }
     if (lower.contains("crawl")
         || lower.contains("thu thập")
         || lower.contains("ngoài hệ thống")
@@ -171,6 +188,21 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
         || lower.contains("ít kết quả")) {
       return DISCOVERY_INQUIRY;
     }
+    if (lower.contains("ready")
+        || lower.contains("sẵn sàng")
+        || lower.contains("chạy gợi ý")
+        || lower.contains("embedding")
+        || lower.contains("status")
+        || lower.contains("mục tiêu")
+        || lower.contains("objective")) {
+      return CAMPAIGN_READINESS;
+    }
+    if (lower.contains("run")
+        || lower.contains("lượt chạy")
+        || lower.contains("lịch sử")
+        || lower.contains("history")) {
+      return RECOMMENDATION_RUNS;
+    }
     if (lower.contains("matchscore")
         || lower.contains("match score")
         || lower.contains("confidence")
@@ -186,17 +218,6 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
         || lower.contains("loại trừ")
         || lower.contains("gợi ý")) {
       return RECOMMENDATION_RESULTS;
-    }
-    if (lower.contains("run") || lower.contains("lượt chạy") || lower.contains("lịch sử") || lower.contains("history")) {
-      return RECOMMENDATION_RUNS;
-    }
-    if (lower.contains("ready")
-        || lower.contains("sẵn sàng")
-        || lower.contains("embedding")
-        || lower.contains("status")
-        || lower.contains("mục tiêu")
-        || lower.contains("objective")) {
-      return CAMPAIGN_READINESS;
     }
     return CopilotIntent.GENERAL_INQUIRY;
   }
@@ -376,6 +397,24 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
                   latestRunCandidates != null ? latestRunCandidates : "0")
               : String.format(
                   "Kết quả gợi ý AI (%s lượt chạy, gần nhất: %s, %s ứng viên): MatchScore thể hiện độ phù hợp tổng thể qua 4 nhóm M1–M4, còn Độ tin cậy (Confidence) phản ánh độ đầy đủ bằng chứng. Primary = phù hợp & đủ dữ liệu; Provisional = tiềm năng nhưng thiếu một phần dữ liệu; Excluded = không đạt điều kiện bắt buộc.",
+                  runCount != null ? runCount : "0",
+                  latestRunStatus != null ? latestRunStatus : na,
+                  latestRunCandidates != null ? latestRunCandidates : "0");
+    } else if (ADMIN_SUPPORT_HELP.equals(intent)) {
+      answer =
+          en
+              ? "To contact Admin or report an issue, click the \"Support\" tab (headset icon) at the top of the Match Assistant drawer to submit a request with your campaign context. If you still cannot reach support, email influencermatch.sep491@gmail.com directly."
+              : "Để liên hệ Admin hoặc báo lỗi/khiếu nại, bạn hãy bấm vào tab \"Hỗ trợ\" (biểu tượng tai nghe) ở góc trên khung Trợ lý Match để gửi yêu cầu trực tiếp kèm mã chiến dịch. Nếu vẫn không gửi được hoặc cần hỗ trợ gấp, bạn có thể gửi email tới influencermatch.sep491@gmail.com.";
+    } else if (RECOMMENDATION_RUNS.equals(intent)) {
+      answer =
+          en
+              ? String.format(
+                  "This campaign has %s AI Recommendation run(s) (latest: %s, %s candidates).",
+                  runCount != null ? runCount : "0",
+                  latestRunStatus != null ? latestRunStatus : na,
+                  latestRunCandidates != null ? latestRunCandidates : "0")
+              : String.format(
+                  "Chiến dịch hiện có %s lượt chạy Gợi ý AI (lượt gần nhất: %s, %s ứng viên).",
                   runCount != null ? runCount : "0",
                   latestRunStatus != null ? latestRunStatus : na,
                   latestRunCandidates != null ? latestRunCandidates : "0");

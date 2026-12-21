@@ -292,4 +292,41 @@ class MarketingRecommendationCopilotTest {
     assertThat(secRes.answer()).doesNotContain("TOPSIS").doesNotContain("CRITIC");
     verify(aiGateway, never()).generate(any(), any());
   }
+
+  @Test
+  void readinessAndAdminSupportQuestionsRouteToCorrectDeterministicIntents() {
+    authenticate(Role.BRAND, Permission.VIEW_OWN_CAMPAIGN, Permission.VIEW_OWN_RECOMMENDATION);
+    UUID campaignId = UUID.randomUUID();
+    when(campaignService.get(eq(campaignId), any())).thenReturn(sampleCampaign(campaignId, "READY"));
+    when(aiRecommendationService.runs(campaignId)).thenReturn(List.of());
+
+    var readinessReq =
+        new CopilotChatRequest(
+            "req-mkt-ready",
+            "MARKETING_RECOMMENDATION",
+            "WF-01",
+            new CopilotContextRequest(campaignId, null, null, null),
+            "Chiến dịch này đã sẵn sàng chạy Gợi ý AI chưa?",
+            "vi",
+            List.of());
+
+    var readinessRes = copilotService.chat(readinessReq);
+    assertThat(readinessRes.mode()).isEqualTo(CopilotMode.DETERMINISTIC);
+    assertThat(readinessRes.answer()).contains("đã sẵn sàng chạy Gợi ý AI");
+
+    var adminReq =
+        new CopilotChatRequest(
+            "req-mkt-admin",
+            "MARKETING_RECOMMENDATION",
+            "WF-01",
+            new CopilotContextRequest(campaignId, null, null, null),
+            "mik ko liên hệ được với admin",
+            "vi",
+            List.of());
+
+    var adminRes = copilotService.chat(adminReq);
+    assertThat(adminRes.mode()).isEqualTo(CopilotMode.DETERMINISTIC);
+    assertThat(adminRes.answer()).contains("Hỗ trợ").contains("influencermatch.sep491@gmail.com");
+    verify(aiGateway, never()).generate(any(), any());
+  }
 }

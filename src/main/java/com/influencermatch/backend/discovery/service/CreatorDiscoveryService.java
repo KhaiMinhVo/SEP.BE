@@ -114,10 +114,10 @@ public class CreatorDiscoveryService {
         var locations = DiscoveryLocations.expand(campaign.getLocations());
         boolean hasLocations = !locations.isEmpty();
         // Restore progressive retrieval: preserve exact matches, then supplement a sparse
-        // pool (<5) with increasingly relaxed campaign preferences. UI filters remain hard.
+        // pool (<10) with increasingly relaxed campaign preferences. UI filters remain hard.
         int maxStage = req.getScope() == DiscoveryScope.CAMPAIGN_MATCHED ? 0 : 3;
         var selected = new LinkedHashMap<String, HybridDiscoveryCreatorProjection>();
-        for (int stage = 0; stage <= maxStage && (stage == 0 || selected.size() < 5); stage++) {
+        for (int stage = 0; stage <= maxStage && (stage == 0 || selected.size() < 10); stage++) {
             if (stage == 1 && !hasLocations) continue;
             if (stage == 2 && campaign.getFollowerMin() == null && campaign.getFollowerMax() == null) continue;
             boolean similar = stage == 3;

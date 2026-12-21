@@ -39,7 +39,12 @@ public class PriceStatusResolver {
   }
 
   public static PriceStatus resolve(BigDecimal candidatePrice, Boolean isConfirmed, Campaign campaign) {
-    BigDecimal budgetMax = (campaign != null) ? campaign.getBudgetMax() : null;
+    BigDecimal budgetMax = null;
+    if (campaign != null) {
+      budgetMax = (campaign.getBudgetMax() != null && campaign.getBudgetMax().compareTo(BigDecimal.ZERO) > 0)
+          ? campaign.getBudgetMax()
+          : campaign.getTotalBudget();
+    }
     return resolve(candidatePrice, isConfirmed, budgetMax);
   }
 }

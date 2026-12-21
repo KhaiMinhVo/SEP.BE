@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import org.springframework.context.i18n.LocaleContextHolder;
+import org.springframework.web.context.request.RequestContextHolder;
 
 /**
  * Phase 6: Deterministic XAI Reasoning Card Generator. Provides transparent, data-backed
@@ -24,7 +25,11 @@ public class DeterministicReasoningGenerator {
       ScoreBreakdownDto breakdown,
       ConfidenceAssessment confidence) {
     boolean isEn =
-        LocaleContextHolder.getLocale().getLanguage().toLowerCase(Locale.ROOT).startsWith("en");
+        RequestContextHolder.getRequestAttributes() != null
+            && LocaleContextHolder.getLocale()
+                .getLanguage()
+                .toLowerCase(Locale.ROOT)
+                .startsWith("en");
     return generate(cand, campaign, breakdown, confidence, isEn);
   }
 

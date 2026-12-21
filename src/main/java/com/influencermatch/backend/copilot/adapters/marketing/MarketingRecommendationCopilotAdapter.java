@@ -51,6 +51,7 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
   private static final CopilotIntent DISCOVERY_INQUIRY = new CopilotIntent("DISCOVERY_INQUIRY");
   private static final CopilotIntent SHORTLIST_READINESS = new CopilotIntent("SHORTLIST_READINESS");
   private static final CopilotIntent BUDGET_CONTACT_READINESS = new CopilotIntent("BUDGET_CONTACT_READINESS");
+  private static final CopilotIntent CREATOR_COLLECTION_HELP = new CopilotIntent("CREATOR_COLLECTION_HELP");
 
   private final CampaignService campaignService;
   private final AiRecommendationService aiRecommendationService;
@@ -70,6 +71,7 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
         "RECOMMENDATION_RESULTS",
         "RECOMMENDATION_RUNS",
         "BUDGET_CONTACT_READINESS",
+        "CREATOR_COLLECTION_HELP",
         "GENERAL_INQUIRY");
   }
 
@@ -135,6 +137,15 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
       return CopilotIntent.GENERAL_INQUIRY;
     }
     String lower = sanitizedQuestion.toLowerCase(Locale.ROOT);
+    if (lower.contains("crawl")
+        || lower.contains("thu thập")
+        || lower.contains("ngoài hệ thống")
+        || lower.contains("thêm creator")
+        || lower.contains("không lấy được")
+        || lower.contains("ko lấy được")
+        || lower.contains("không tìm thấy creator")) {
+      return CREATOR_COLLECTION_HELP;
+    }
     if (lower.contains("budget")
         || lower.contains("ngân sách")
         || lower.contains("fee")
@@ -368,6 +379,11 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
                   runCount != null ? runCount : "0",
                   latestRunStatus != null ? latestRunStatus : na,
                   latestRunCandidates != null ? latestRunCandidates : "0");
+    } else if (CREATOR_COLLECTION_HELP.equals(intent)) {
+      answer =
+          en
+              ? "If an external channel cannot be crawled, it's usually due to an incorrect @handle/URL, a private account, or temporary platform limits. Failed attempts do not count toward your 5-creator campaign limit — you can retry or click Support above to report to Admin."
+              : "Nếu hệ thống chưa thu thập được kênh ngoài, thường do sai @username/link, kênh đang để riêng tư hoặc nền tảng tạm giới hạn. Lượt thu thập lỗi không tính vào giới hạn 5 kênh của chiến dịch — bạn có thể thử lại hoặc bấm Hỗ trợ ở trên để báo Admin kiểm tra.";
     } else if (BUDGET_CONTACT_READINESS.equals(intent)) {
       answer =
           en

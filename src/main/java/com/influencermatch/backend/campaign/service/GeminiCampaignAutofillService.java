@@ -12,11 +12,19 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -28,30 +36,78 @@ public class GeminiCampaignAutofillService {
 
   private final GeminiProperties geminiProperties;
   private final ObjectMapper objectMapper;
-  private final HttpClient httpClient = HttpClient.newHttpClient();
+  private final HttpClient httpClient =
+      HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+  private final ConcurrentHashMap<String, CachedAutofill> cache = new ConcurrentHashMap<>();
+
+  private record CachedAutofill(CampaignAutofillResponse response, Instant expiresAt) {}
+
+  private static final Pattern BUDGET_MILLION_RE =
+      Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*(?:triệu|trieu|tr|m)\\b", Pattern.CASE_INSENSITIVE);
+  private static final Pattern BUDGET_VND_RE =
+      Pattern.compile("(\\d{1,3}(?:[.,]\\d{3})+)\\s*(?:đ|vnd|vnđ)?\\b", Pattern.CASE_INSENSITIVE);
+  private static final Pattern CREATOR_COUNT_RE =
+      Pattern.compile("(\\d+)\\s*(?:nhà sáng tạo|creator|kol|koc|bạn|người|kênh)\\b", Pattern.CASE_INSENSITIVE);
+  private static final Pattern DURATION_WEEKS_RE =
+      Pattern.compile("(\\d+)\\s*(?:tuần|tuan|weeks?)\\b", Pattern.CASE_INSENSITIVE);
+  private static final Pattern DURATION_DAYS_RE =
+      Pattern.compile("(\\d+)\\s*(?:ngày|ngay|days?)\\b", Pattern.CASE_INSENSITIVE);
+
+  private record ExtractedTruth(
+      BigDecimal totalBudget,
+      List<Platform> platforms,
+      CampaignObjective objective,
+      Integer targetCreatorCount,
+      com.influencermatch.backend.campaign.enums.CreatorMode creatorMode,
+      Integer durationDays,
+      List<String> niches) {}
 
   // ───────────────────────────────────────────────────────────────────────────
   //  Public API
   // ───────────────────────────────────────────────────────────────────────────
 
   /**
-   * Given a short natural-language brand prompt, calls Gemini to generate a fully populated
-   * CampaignAutofillResponse that the frontend can use to pre-fill the campaign creation form.
+   * Given a short natural-language brand prompt, calls Gemini (with Truth Mode pre/post-validation,
+   * TTL caching, and deterministic rule-based fallback if Gemini is unavailable).
    */
   public CampaignAutofillResponse autofill(CampaignAutofillRequest request) {
-    String prompt = buildPrompt(request.prompt());
-    String rawJson = callGemini(prompt);
-    return parseResponse(rawJson);
+    boolean isEn = request.lang() != null && request.lang().toLowerCase(Locale.ROOT).startsWith("en");
+    String normalizedPrompt = request.prompt().trim();
+    String cacheKey = (isEn ? "en:" : "vi:") + normalizedPrompt.toLowerCase(Locale.ROOT);
+
+    CachedAutofill cached = cache.get(cacheKey);
+    if (cached != null && cached.expiresAt().isAfter(Instant.now())) {
+      return cached.response();
+    }
+
+    ExtractedTruth truth = extractTruth(normalizedPrompt);
+    CampaignAutofillResponse result;
+    try {
+      String prompt = buildPrompt(normalizedPrompt, isEn);
+      String rawJson = callGemini(prompt);
+      CampaignAutofillResponse parsed = parseResponse(rawJson);
+      result = applyTruthMode(parsed, truth);
+    } catch (Exception ex) {
+      log.warn("Gemini autofill unavailable ({}), using rule-based fallback", ex.getMessage());
+      result = buildRuleFallback(normalizedPrompt, truth, isEn);
+    }
+
+    if (cache.size() > 200) {
+      cache.clear();
+    }
+    cache.put(cacheKey, new CachedAutofill(result, Instant.now().plus(Duration.ofMinutes(15))));
+    return result;
   }
 
   // ───────────────────────────────────────────────────────────────────────────
   //  Prompt Engineering
   // ───────────────────────────────────────────────────────────────────────────
 
-  private String buildPrompt(String userInput) {
+  private String buildPrompt(String userInput, boolean isEn) {
     LocalDate today = LocalDate.now();
     LocalDate defaultStart = today.plusDays(7);
     LocalDate defaultEnd = today.plusDays(37);
+    String outputLang = isEn ? "English" : "Vietnamese";
 
     return """
         You are an expert marketing campaign assistant for an influencer marketing platform.
@@ -102,7 +158,7 @@ AWARENESS, ENGAGEMENT, TRAFFIC, CONVERSION
           "creatorFeeMax":null,
           "extractedFields": ["array of field names provided directly by the user"],
           "inferredFields": ["array of field names inferred by AI because user omitted them"],
-          "aiExplanation": "string in Vietnamese – concise explanation clearly stating which parameters were extracted directly from the user and why missing parameters were inferred as suggested"
+          "aiExplanation": "string in %s – concise explanation clearly stating which parameters were extracted directly from the user and why missing parameters were inferred as suggested"
         }
 
         === INFERENCE & BUDGET GUIDELINES ===
@@ -127,7 +183,7 @@ AWARENESS, ENGAGEMENT, TRAFFIC, CONVERSION
         %s
 
         Remember: Return ONLY the JSON object, no markdown code block fences if possible, strictly valid JSON.
-        """.formatted(defaultStart, defaultEnd, userInput);
+        """.formatted(defaultStart, defaultEnd, outputLang, userInput);
   }
 
   // ───────────────────────────────────────────────────────────────────────────
@@ -191,6 +247,7 @@ AWARENESS, ENGAGEMENT, TRAFFIC, CONVERSION
       httpRequest =
           HttpRequest.newBuilder()
               .uri(URI.create(url))
+              .timeout(Duration.ofSeconds(20))
               .header("Content-Type", "application/json")
               .POST(HttpRequest.BodyPublishers.ofString(requestBody))
               .build();
@@ -399,5 +456,206 @@ AWARENESS, ENGAGEMENT, TRAFFIC, CONVERSION
       }
     }
     return result.isEmpty() ? List.of(Platform.INSTAGRAM, Platform.TIKTOK) : result;
+  }
+
+  // ───────────────────────────────────────────────────────────────────────────
+  //  Truth Mode Pre-extraction, Post-validation & Rule-based Fallback
+  // ───────────────────────────────────────────────────────────────────────────
+
+  private ExtractedTruth extractTruth(String text) {
+    String lower = text.toLowerCase(Locale.ROOT);
+
+    BigDecimal budget = null;
+    Matcher mMillion = BUDGET_MILLION_RE.matcher(text);
+    if (mMillion.find()) {
+      try {
+        double millions = Double.parseDouble(mMillion.group(1).replace(',', '.'));
+        budget = BigDecimal.valueOf(Math.round(millions * 1_000_000d));
+      } catch (NumberFormatException ignored) {
+      }
+    } else {
+      Matcher mVnd = BUDGET_VND_RE.matcher(text);
+      if (mVnd.find()) {
+        try {
+          long val = Long.parseLong(mVnd.group(1).replace(".", "").replace(",", ""));
+          if (val >= 500_000L) budget = BigDecimal.valueOf(val);
+        } catch (NumberFormatException ignored) {
+        }
+      }
+    }
+
+    List<Platform> platforms = new ArrayList<>();
+    if (lower.contains("tiktok")) platforms.add(Platform.TIKTOK);
+    if (lower.contains("instagram") || lower.contains("ig")) platforms.add(Platform.INSTAGRAM);
+    if (lower.contains("facebook") || lower.contains("fb")) platforms.add(Platform.FACEBOOK);
+
+    CampaignObjective objective = null;
+    if (lower.contains("doanh số") || lower.contains("bán hàng") || lower.contains("chuyển đổi")
+        || lower.contains("sales") || lower.contains("conversion")) {
+      objective = CampaignObjective.CONVERSION;
+    } else if (lower.contains("tương tác") || lower.contains("engagement")) {
+      objective = CampaignObjective.ENGAGEMENT;
+    } else if (lower.contains("truy cập") || lower.contains("traffic")) {
+      objective = CampaignObjective.TRAFFIC;
+    } else if (lower.contains("nhận diện") || lower.contains("awareness")) {
+      objective = CampaignObjective.AWARENESS;
+    }
+
+    Integer creatorCount = null;
+    com.influencermatch.backend.campaign.enums.CreatorMode creatorMode = null;
+    Matcher mCreators = CREATOR_COUNT_RE.matcher(text);
+    if (mCreators.find()) {
+      try {
+        int count = Integer.parseInt(mCreators.group(1));
+        if (count >= 1 && count <= 500) {
+          creatorCount = count;
+          creatorMode = count > 1
+              ? com.influencermatch.backend.campaign.enums.CreatorMode.MULTI
+              : com.influencermatch.backend.campaign.enums.CreatorMode.SINGLE;
+        }
+      } catch (NumberFormatException ignored) {
+      }
+    }
+
+    Integer durationDays = null;
+    Matcher mWeeks = DURATION_WEEKS_RE.matcher(text);
+    if (mWeeks.find()) {
+      try {
+        int weeks = Integer.parseInt(mWeeks.group(1));
+        if (weeks >= 1 && weeks <= 52) durationDays = weeks * 7;
+      } catch (NumberFormatException ignored) {
+      }
+    } else {
+      Matcher mDays = DURATION_DAYS_RE.matcher(text);
+      if (mDays.find()) {
+        try {
+          int days = Integer.parseInt(mDays.group(1));
+          if (days >= 1 && days <= 365) durationDays = days;
+        } catch (NumberFormatException ignored) {
+        }
+      }
+    }
+
+    List<String> niches = new ArrayList<>();
+    if (lower.contains("chống nắng") || lower.contains("skincare") || lower.contains("da") || lower.contains("mỹ phẩm") || lower.contains("beauty") || lower.contains("son")) {
+      niches.add("beauty");
+      niches.add("skincare");
+    }
+    if (lower.contains("thời trang") || lower.contains("fashion")) niches.add("fashion");
+    if (lower.contains("ẩm thực") || lower.contains("đồ ăn") || lower.contains("food")) niches.add("food");
+    if (lower.contains("công nghệ") || lower.contains("tech")) niches.add("technology");
+    if (lower.contains("sinh viên") || lower.contains("lifestyle")) niches.add("lifestyle");
+
+    return new ExtractedTruth(budget, platforms, objective, creatorCount, creatorMode, durationDays, niches);
+  }
+
+  private CampaignAutofillResponse applyTruthMode(CampaignAutofillResponse res, ExtractedTruth truth) {
+    Set<String> extracted = new LinkedHashSet<>(res.extractedFields() != null ? res.extractedFields() : List.of());
+    Set<String> inferred = new LinkedHashSet<>(res.inferredFields() != null ? res.inferredFields() : List.of());
+
+    BigDecimal totalBudget = res.totalBudget();
+    if (truth.totalBudget() != null) {
+      totalBudget = truth.totalBudget();
+      extracted.add("totalBudget");
+      inferred.remove("totalBudget");
+    }
+
+    List<Platform> platforms = res.platforms();
+    if (!truth.platforms().isEmpty()) {
+      platforms = truth.platforms();
+      extracted.add("platforms");
+      inferred.remove("platforms");
+    }
+
+    CampaignObjective objective = res.objective();
+    if (truth.objective() != null) {
+      objective = truth.objective();
+      extracted.add("objective");
+      inferred.remove("objective");
+    }
+
+    Integer creatorCount = truth.targetCreatorCount() != null ? truth.targetCreatorCount() : res.targetCreatorCount();
+    var creatorMode = truth.creatorMode() != null ? truth.creatorMode() : res.creatorMode();
+
+    return new CampaignAutofillResponse(
+        res.name(),
+        res.productService(),
+        objective,
+        res.targetAudiences(),
+        res.contentType(),
+        res.startDate(),
+        res.endDate(),
+        platforms,
+        res.niches(),
+        res.locations(),
+        res.followerMin(),
+        res.followerMax(),
+        res.budgetMin(),
+        res.budgetMax(),
+        List.copyOf(extracted),
+        List.copyOf(inferred),
+        res.brief(),
+        creatorMode,
+        creatorCount,
+        res.deliverables(),
+        totalBudget,
+        res.currency(),
+        res.creatorFeeMin(),
+        res.creatorFeeMax(),
+        res.aiExplanation());
+  }
+
+  private CampaignAutofillResponse buildRuleFallback(String prompt, ExtractedTruth truth, boolean isEn) {
+    LocalDate start = LocalDate.now().plusDays(7);
+    int days = truth.durationDays() != null ? truth.durationDays() : 28;
+    LocalDate end = start.plusDays(days);
+    List<Platform> platforms = truth.platforms().isEmpty() ? List.of(Platform.TIKTOK, Platform.INSTAGRAM) : truth.platforms();
+    CampaignObjective objective = truth.objective() != null ? truth.objective() : CampaignObjective.AWARENESS;
+    BigDecimal totalBudget = truth.totalBudget() != null ? truth.totalBudget() : BigDecimal.valueOf(15_000_000L);
+    int count = truth.targetCreatorCount() != null ? truth.targetCreatorCount() : 3;
+    var mode = truth.creatorMode() != null
+        ? truth.creatorMode()
+        : (count > 1
+            ? com.influencermatch.backend.campaign.enums.CreatorMode.MULTI
+            : com.influencermatch.backend.campaign.enums.CreatorMode.SINGLE);
+    List<String> niches = truth.niches().isEmpty() ? List.of("lifestyle") : truth.niches();
+
+    String shortName = prompt.length() > 60 ? prompt.substring(0, 57) + "..." : prompt;
+    String explanation = isEn
+        ? "Pre-filled directly from your description using smart rule extraction (AI service temporarily unavailable)."
+        : "Đã tự động điền từ mô tả của bạn bằng bộ phân tích thông minh (AI tạm thời bận).";
+
+    var deliverables = List.of(
+        new com.influencermatch.backend.campaign.dto.CampaignDeliverable(
+            platforms.get(0),
+            isEn ? "Review video" : "Video đánh giá",
+            Math.max(1, count)));
+
+    return new CampaignAutofillResponse(
+        shortName,
+        shortName,
+        objective,
+        List.of(isEn ? "18-24" : "18-24"),
+        isEn ? "Short review video" : "Video đánh giá ngắn",
+        start,
+        end,
+        platforms,
+        niches,
+        List.of("Vietnam"),
+        10_000L,
+        50_000L,
+        totalBudget,
+        totalBudget,
+        List.of("productService", "platforms", "objective", "totalBudget"),
+        List.of("startDate", "endDate", "followerMin", "followerMax", "deliverables"),
+        prompt,
+        mode,
+        count,
+        deliverables,
+        totalBudget,
+        "VND",
+        null,
+        null,
+        explanation);
   }
 }

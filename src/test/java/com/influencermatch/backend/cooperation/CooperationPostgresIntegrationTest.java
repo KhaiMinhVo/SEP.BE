@@ -121,6 +121,34 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
   }
 
   @Test
+  void invitationRechecksOwnerBeforeBindingAnUnsentDraft() throws Exception {
+    var channel = channel(false);
+    UUID id = UUID.fromString(create(List.of(relationship(channel))).path("id").asText());
+    String check = "/cooperation/deals/" + id + "/ownership";
+    String send = root() + "/" + id + "/connect-request";
+    var original = call(brand, get(check), null, 200).path("data");
+    assertThat(original.path("linked").asBoolean()).isFalse();
+    jdbc.update("update creator set master_id=?,source_type='AUTHORIZED',authorized_at=now() where id=?",
+        master.getId(), channel.getId());
+    var current = call(brand, get(check), null, 200).path("data");
+    assertThat(current.path("changed").asBoolean()).isTrue();
+    assertThat(current.path("blocked").asBoolean()).isFalse();
+    var body = new java.util.HashMap<String,Object>();
+    body.put("expectedRevision", 1);
+    body.put("deliveryMethod", "PORTAL_ONLY");
+    body.put("recipientVersion", original.path("recipientVersion").asText());
+    call(brand, post(send).header("Idempotency-Key", UUID.randomUUID().toString()), body, 409);
+    assertThat(jdbc.queryForList("select id from cooperation_invitation where deal_id=?", id)).isEmpty();
+    body.put("recipientVersion", current.path("recipientVersion").asText());
+    call(brand, post(send).header("Idempotency-Key", UUID.randomUUID().toString()), body, 200);
+    assertThat(jdbc.queryForObject("select master_id from cooperation_deal where id=?", UUID.class, id))
+        .isEqualTo(master.getId());
+    var next = masters.saveAndFlush(CreatorMaster.builder().user(account(Role.CREATOR)).canonicalName("Next").build());
+    jdbc.update("update creator set master_id=? where id=?", next.getId(), channel.getId());
+    assertThat(call(brand, get(check), null, 200).path("data").path("blocked").asBoolean()).isTrue();
+  }
+
+  @Test
   void connectRequestPersistsWithoutProposalAndRetriesOnce() throws Exception {
     var channel = channel(true);
     UUID id = UUID.fromString(create(List.of(relationship(channel))).path("id").asText());

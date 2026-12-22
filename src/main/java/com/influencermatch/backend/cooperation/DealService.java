@@ -119,6 +119,66 @@ public class DealService {
       throw conflict("Deal is no longer negotiable");
   }
 
+  record Recipient(UUID master, String key, String version, boolean changed, boolean blocked,
+                   List<String> methods) {}
+
+  @Transactional(readOnly = true)
+  public Map<String,Object> ownership(UUID id) {
+    brand();
+    var deal = store.deal(id);
+    if (!actor().equals(deal.get("brand_user_id"))) throw new NotFoundException("Deal not found");
+    var r = recipient(deal);
+    return Map.of("recipientVersion", r.version(), "changed", r.changed(), "blocked", r.blocked(),
+        "linked", r.master() != null, "availableDeliveryMethods", r.methods());
+  }
+
+  private Recipient recipient(Map<String,Object> deal) {
+    UUID id = uuid(deal.get("id"));
+    var members = store.members(id);
+    if (members.isEmpty()) throw conflict("Deal has no channels");
+    UUID master = uuid(members.getFirst().get("master_id"));
+    String key = master == null ? "CHANNEL:" + members.getFirst().get("creator_id") : "MASTER:" + master;
+    boolean changed = !Objects.equals(master, deal.get("master_id"));
+    boolean blocked = members.stream().anyMatch(m -> !Objects.equals(master, m.get("master_id"))
+        || (members.size() > 1 && (master == null || !"AUTHORIZED".equals(m.get("source_type")))));
+    var candidate = new HashMap<>(deal);
+    candidate.put("master_id", master);
+    if (master != null && store.optional("select id from creator_master where id=? and status='ACTIVE'", master).isEmpty())
+      blocked = true;
+    if (changed && !blocked) {
+      blocked = hasHandContract(id) || deal.get("accepted_revision") != null
+          || store.optional("select id from cooperation_invitation where deal_id=? limit 1", id).isPresent()
+          || proposalRows(id).stream().anyMatch(p -> p.get("sent_at") != null)
+          || store.optional("""
+              select d.id from cooperation_deal d where d.campaign_id=? and d.id<>?
+                and d.status<>'CANCELLED' and (d.recipient_key=? or exists (
+                  select 1 from cooperation_member m join creator c on c.id=m.creator_id
+                  where m.deal_id=d.id and c.master_id=?::uuid)) limit 1
+              """, deal.get("campaign_id"), id, key, master).isPresent();
+    }
+    List<String> methods = blocked ? List.of() : delivery.availableDeliveryMethods(candidate);
+    String version = hash(id + ":" + store.revision(deal) + ":" + key + ":" + methods + ":"
+        + members.stream().map(m -> m.get("creator_id") + ":" + m.get("user_name")).toList());
+    return new Recipient(master, key, version, changed, blocked || methods.isEmpty(), methods);
+  }
+
+  // Called after locking the campaign, member channels and deal, and after idempotency replay.
+  private void checkRecipient(Map<String,Object> deal, String version, String method) {
+    if (version == null) {
+      currentOwnership(deal);
+      return;
+    }
+    var r = recipient(deal);
+    if (r.blocked() || !r.version().equals(version) || (method != null && !r.methods().contains(method)))
+      throw new BusinessException(ErrorCode.DEAL_OWNERSHIP_CHANGED, "Channel ownership changed");
+    if (!r.changed()) return;
+    mutable(deal);
+    UUID id = uuid(deal.get("id"));
+    store.db.update("update cooperation_deal set master_id=?, recipient_key=? where id=?", r.master(), r.key(), id);
+    deal.put("master_id", r.master());
+    deal.put("recipient_key", r.key());
+  }
+
   void currentOwnership(Map<String, Object> d) {
     if (d.get("brand_user_id") == null) throw conflict("Brand account has been deleted");
     var members = store.members(uuid(d.get("id")));
@@ -135,7 +195,7 @@ public class DealService {
             .isEmpty()) throw conflict("Master account is unavailable");
     for (var m : members)
       if (!Objects.equals(master, m.get("master_id")))
-        throw conflict("Channel ownership changed; recreate the deal");
+        throw new BusinessException(ErrorCode.DEAL_OWNERSHIP_CHANGED, "Channel ownership changed");
   }
 
   void record(UUID id, String action, long revision, Object metadata) {
@@ -647,6 +707,7 @@ public class DealService {
     if (!"CONTACTED".equals(d.get("status"))) {
       throw conflict("Chỉ có thể gửi lời mời kết nối khi hồ sơ đang ở trạng thái Liên hệ (CONTACTED).");
     }
+    checkRecipient(d, request.recipientVersion(), request.deliveryMethod());
     currentOwnership(d);
     if (store.optional("select id from cooperation_proposal where deal_id=? limit 1", id).isPresent()) {
       throw conflict("Hồ sơ đã có đề xuất hợp tác; không thể gửi lời mời kết nối.");
@@ -826,6 +887,7 @@ public class DealService {
           "Đề xuất đã được gửi trước đó. Bạn có thể chỉnh sửa và gửi đề xuất mới để tiếp tục thương lượng.");
     rev(d, request.expectedRevision());
     mutable(d);
+    checkRecipient(d, request.recipientVersion(), null);
     currentOwnership(d);
     validateProposal(id, request);
     contactPolicy.requirePreviouslyEvaluated(uuid(d.get("campaign_id")), store.members(id).stream().map(row -> uuid(row.get("creator_id"))).toList());
@@ -866,6 +928,7 @@ public class DealService {
     String scope = "send:" + id;
     var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
+    checkRecipient(d, request.recipientVersion(), request.deliveryMethod());
     var result = sendLocked(campaign, d, request);
     return remembered(scope, key, request, result);
   }

@@ -47,7 +47,11 @@ public final class CooperationDtos {
       @Min(1)
           @com.fasterxml.jackson.databind.annotation.JsonDeserialize(
               using = com.influencermatch.backend.collaboration.dto.StrictNumbers.LongValue.class)
-          Long kpiTarget) {
+          Long kpiTarget, @Size(max=64) String recipientVersion) {
+    public Proposal(long revision, BigDecimal fee, String currency, List<Deliverable> items,
+        String terms, String type, Long target) {
+      this(revision, fee, currency, items, terms, type, target, null);
+    }
     public Proposal(
         long expectedRevision,
         BigDecimal fee,
@@ -62,7 +66,8 @@ public final class CooperationDtos {
 
   public record Send(@Min(1) long expectedRevision,
       @Pattern(regexp = "PORTAL_EMAIL|PORTAL_ONLY|EMAIL_ONLY|MANUAL_LINK") String deliveryMethod,
-      UUID signedDocumentId) {
+      UUID signedDocumentId, @Size(max=64) String recipientVersion) {
+    public Send(long revision, String method, UUID document) { this(revision, method, document, null); }
     public Send(long expectedRevision) { this(expectedRevision, null, null); }
     public Send(long expectedRevision, String deliveryMethod) { this(expectedRevision, deliveryMethod, null); }
   }
@@ -94,7 +99,9 @@ public final class CooperationDtos {
   public record ConnectRequest(
       @Min(1) long expectedRevision,
       @Pattern(regexp = "PORTAL_EMAIL|PORTAL_ONLY|EMAIL_ONLY|MANUAL_LINK") String deliveryMethod,
-      @Size(max = 1000) String message) {}
+      @Size(max = 1000) String message, @Size(max=64) String recipientVersion) {
+    public ConnectRequest(long revision, String method, String message) { this(revision, method, message, null); }
+  }
 
   public record ConnectResponse(
       @Min(1) long expectedRevision,

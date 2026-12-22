@@ -17,6 +17,12 @@ import org.springframework.web.bind.annotation.*;
     description = "Channel-grouped proposals, consent and budget-safe confirmation")
 @SecurityRequirement(name = "BearerAuth")
 public class DealController {
+  @GetMapping("/cooperation/deals/{dealId}/ownership")
+  @PreAuthorize("hasAuthority('MANAGE_OWN_RELATIONSHIP')")
+  public ApiResponse<?> ownership(@PathVariable UUID dealId) {
+    return ApiResponse.ok(deals.ownership(dealId));
+  }
+
   final DealService deals;
   final CooperationDelivery delivery;
 

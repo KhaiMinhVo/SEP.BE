@@ -82,11 +82,22 @@ public class CopilotService {
         new CopilotUsageTracker(new CopilotAssistantProperties(), clock));
   }
 
+  private static boolean containsOtp(String text) {
+    if (text == null) return false;
+    String value = text.trim().replaceAll("(?<=\\d)[ -](?=\\d)", "");
+    return value.matches("[0-9]{6}") || value.matches("(?is).*(otp|mã xác thực|verification code).*")
+        && value.matches("(?s).*[0-9]{6}.*");
+  }
+
   public CopilotChatResponse chat(CopilotChatRequest request) {
     AuthenticatedActor actor = AuthenticatedActor.fromSecurityContext();
     rateLimiter.check(actor.userId());
 
     String locale = sanitizer.normalizeLocale(request.locale());
+    if ("COMMERCIAL".equalsIgnoreCase(request.domain()) &&
+        (containsOtp(request.question()) || request.conversation()!=null && request.conversation().stream()
+          .anyMatch(turn -> turn!=null && "user".equalsIgnoreCase(turn.role()) && containsOtp(turn.content()))))
+      throw new com.influencermatch.backend.exception.ValidationException("Enter verification codes only in the contract dialog.");
     String question = sanitizer.sanitizeQuestion(request.question());
     List<CopilotConversationTurn> boundedConversation =
         sanitizer.sanitizeConversation(request.conversation());

@@ -188,7 +188,7 @@ public class ContractService {
     List<String> channelLabels = new ArrayList<>();
     String creatorDisplay = "—";
     for (var channel:db.queryForList("""
-        select cr.platform,cr.user_name,coalesce(nullif(trim(cr.full_name),''), '@'||cr.user_name) as display_name
+        select cr.platform,cr.user_name,coalesce(nullif(trim(cr.display_name),''), '@'||cr.user_name) as display_name
         from creator cr join collaboration_channel ch on ch.creator_id=cr.id
         where ch.collaboration_id=? order by cr.platform,cr.user_name
         """,collaboration)) {

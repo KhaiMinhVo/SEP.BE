@@ -16,7 +16,12 @@ public class CommercialReadService {
   private final EContractWorkflow contracts;
 
   public record Offer(UUID id, String creator, BigDecimal fee) {}
-  public record Signing(boolean brand, boolean creator, boolean ready, String state, boolean released) {}
+  public record Signing(boolean brand, boolean creator, boolean ready, String state, boolean released,
+                        boolean brandOtpPending, boolean creatorOtpPending) {
+    public Signing(boolean brand, boolean creator, boolean ready, String state, boolean released) {
+      this(brand,creator,ready,state,released,false,false);
+    }
+  }
 
   public UUID dealFor(UUID campaign, UUID collaboration) {
     var row = store.one("""
@@ -35,7 +40,9 @@ public class CommercialReadService {
 
   public Optional<Signing> signingStatus(UUID collaboration) {
     return contracts.detail(collaboration).map(s ->
-        new Signing(s.brandSigned(),s.creatorSigned(),s.finalReady(),s.state(),s.released()));
+        new Signing(s.brandSigned(),s.creatorSigned(),s.finalReady(),s.state(),s.released(),
+            s.otpRequired() && "SIGNING".equals(s.state()) && s.brandSigned() && !s.brandOtpVerified(),
+            s.otpRequired() && "SIGNING".equals(s.state()) && s.brandOtpVerified() && s.creatorSigned() && !s.creatorOtpVerified()));
   }
 
   public boolean pending(UUID campaign, UUID collaboration) {

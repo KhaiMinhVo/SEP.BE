@@ -270,6 +270,14 @@ final class CommercialReport {
   String signing(CommercialReadService.Signing s) {
     if ("DECLINED".equals(s.state())) return t("Hợp đồng đã bị từ chối.","Contract declined.");
     String done=t("Hoàn tất","Done"), waiting=t("Chưa hoàn tất","Pending");
+    if (s.brandOtpPending() || s.creatorOtpPending()) {
+      if (ctx.actor().isCreator() == s.creatorOtpPending())
+        return t("Bạn đã ký nhưng chưa xác thực OTP. Mở hợp đồng để nhập mã từ email. Nếu chưa nhận được, hãy kiểm tra thư rác và gửi lại khi hết thời gian chờ. Không chia sẻ mã trong chat.",
+            "You signed but still need email verification. Enter the OTP in the contract. Check spam or resend after the countdown. Never share the code in chat.");
+      return s.brandOtpPending()
+          ? t("Chờ Thương hiệu xác thực OTP trước khi chuyển hợp đồng cho Nhà sáng tạo.","Waiting for the brand to verify its signature before creator signing.")
+          : t("Nhà sáng tạo chưa xác thực OTP nên chưa thể mở bàn giao.","Creator OTP verification is pending. Delivery is not available yet.");
+    }
     boolean ready=s.brand() && s.creator() && s.ready();
     sections.add(CopilotSectionDto.table(t("Tiến trình ký","Signing progress"),List.of(t("Bước","Step"),t("Trạng thái","Status")),
         List.of(List.of(t("Xác nhận","Confirmation"),done),List.of(t("Thương hiệu ký","Brand signature"),s.brand()?done:waiting),

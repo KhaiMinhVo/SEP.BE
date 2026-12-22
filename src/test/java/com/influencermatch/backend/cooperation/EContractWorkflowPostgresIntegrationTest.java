@@ -27,9 +27,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.context.TestPropertySource;
 
-@TestPropertySource(properties="ECONTRACT_WEBHOOK_SECRET=integration-test-only")
+@TestPropertySource(properties={"ECONTRACT_WEBHOOK_SECRET=integration-test-only",
+    "CONTRACT_OTP_HMAC_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="})
 class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport {
   @Override boolean confirmImmediately() { return false; }
+  @MockBean com.influencermatch.backend.auth.service.VerificationEmailSender mail;
   @MockBean EContractClient provider;
   @MockBean CollaborationVideoStorage storage;
   @Autowired ContractStorageService pdf;
@@ -75,8 +77,9 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
         "locale","vi","question",question),200).path("data");
   }
 
-  @Test
-  void confirmsBeforeSigningAndRequiresTheCurrentPdfAndBothSignatures() throws Exception {
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(booleans = {true,false})
+  void confirmsBeforeSigningAndRequiresTheCurrentPdfAndBothSignatures(boolean otpRequired) throws Exception {
     when(provider.enabled()).thenReturn(true);
     when(provider.template()).thenReturn("sys_test");
     UUID signedKey = UUID.randomUUID();
@@ -119,14 +122,15 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
         "contractor_bank_account","Test Bank - 000001 - Creator test","contractor_tax_code","000000000001"));
     call(owner,put(path+"/party"),Map.of("revision",2,"fields",creatorFields),200);
 
-    when(provider.post(eq("/contracts/send"),any(),anyString())).thenReturn(json.readTree("{\"id\":\"remote-one\"}"),
-        json.readTree("{\"id\":\"remote-two\"}"));
+    String firstRemote = UUID.randomUUID().toString(), secondRemote = UUID.randomUUID().toString();
+    when(provider.post(eq("/contracts/send"),any(),anyString())).thenReturn(
+        json.createObjectNode().put("id",firstRemote), json.createObjectNode().put("id",secondRemote));
     var draft=json.readTree("{\"processingStatus\":\"ready\",\"status\":\"draft\"}");
-    when(provider.get("/contracts/{id}","remote-one")).thenReturn(draft);
-    when(provider.get("/contracts/{id}","remote-two")).thenReturn(draft);
+    when(provider.get("/contracts/{id}",firstRemote)).thenReturn(draft);
+    when(provider.get("/contracts/{id}",secondRemote)).thenReturn(draft);
     byte[] original=pdf.render("Bản hợp đồng",List.of("Thông tin demo"));
-    when(provider.pdf("remote-one",false)).thenReturn(original);
-    when(provider.pdf("remote-two",false)).thenReturn(original);
+    when(provider.pdf(firstRemote,false)).thenReturn(original);
+    when(provider.pdf(secondRemote,false)).thenReturn(original);
     var attempt=request(brand,path+"/draft",Map.of("revision",3),200).path("attemptId").asText();
     request(brand,path+"/refresh",null,200);
     var payload = json.readTree(jdbc.queryForObject(
@@ -152,15 +156,57 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     assertThat(next).isNotEqualTo(attempt);
     request(brand,path+"/refresh",null,200);
     preview(path,next);
+    if (!otpRequired) jdbc.update("update cooperation_econtract_attempt set otp_required=false where id=?",UUID.fromString(next));
     request(brand,path+"/submit",Map.of("revision",3,"attemptId",next),200);
     call(owner,put(path+"/party"),Map.of("revision",3,"fields",creatorFields),409);
     request(owner,path+"/signing-link",null,409);
-    when(provider.get("/contracts/{id}","remote-two")).thenReturn(json.createObjectNode().put("status","in_signing"));
+    when(provider.get("/contracts/{id}",secondRemote)).thenReturn(json.createObjectNode().put("status","in_signing"));
     var listed = json.createObjectNode();
     var brandSigner = listed.putArray("data").addObject().put("status","signed");
     brandSigner.putObject("externalSigner").put("email",brand.getEmail());
-    when(provider.get("/contracts/{id}/signers","remote-two")).thenReturn(listed);
+    when(provider.get("/contracts/{id}/signers",secondRemote)).thenReturn(listed);
     var released = request(brand,path+"/refresh",null,200);
+    var capture = org.mockito.ArgumentCaptor.forClass(String.class);
+    if (otpRequired) {
+      assertThat(released.path("released").asBoolean()).isFalse();
+      assertThat(released.path("otpRequired").asBoolean()).isTrue();
+      String otpAttempt = next;
+      assertThat(askAboutContract(id,"Tôi ký rồi sao chưa hoàn tất?").path("answer").asText()).contains("OTP");
+      verify(mail).sendSignatureCode(eq(brand.getEmail()),capture.capture(),anyString(),anyString(),anyString(),anyString());
+      String firstCode = capture.getValue();
+      var wrong = Map.of("attemptId",otpAttempt,"code",firstCode.equals("111111")?"222222":"111111");
+      request(owner,path+"/signing-link",null,409);
+      request(brand,path+"/release",null,409);
+      request(owner,path+"/otp/verify",wrong,409);
+      request(brand,path+"/otp/verify",Map.of("attemptId",UUID.randomUUID(),"code","123456"),409);
+      for (int j=4;j>=0;j--) {
+        var bad = request(brand,path+"/otp/verify",wrong,j==0 ? 429 : 422);
+        assertThat(bad.path("remainingAttempts").asInt(-1)).isEqualTo(j);
+        assertThat(bad.path("released").asBoolean()).isFalse();
+      }
+      var locked = request(brand,path+"/otp/send",Map.of("attemptId",otpAttempt),200);
+      assertThat(locked.path("otpStatus").asText()).isEqualTo("LOCKED");
+      jdbc.update("update cooperation_econtract_otp set locked_until=now()-interval '1 minute',otp_sent_at=now()-interval '16 minutes',otp_expires_at=now()-interval '11 minutes' where attempt_id=?",UUID.fromString(otpAttempt));
+      var expired = request(brand,path+"/otp/verify",Map.of("attemptId",otpAttempt,"code",firstCode),422);
+      assertThat(expired.path("otpStatus").asText()).isEqualTo("EXPIRED");
+      request(brand,path+"/otp/send",Map.of("attemptId",otpAttempt),200);
+      verify(mail,times(2)).sendSignatureCode(eq(brand.getEmail()),capture.capture(),anyString(),anyString(),anyString(),anyString());
+      var valid = Map.of("attemptId",otpAttempt,"code",capture.getValue());
+      if (!firstCode.equals(capture.getValue())) request(brand,path+"/otp/verify",Map.of("attemptId",otpAttempt,"code",firstCode),422);
+      jdbc.update("""
+          update cooperation_econtract_otp set otp_sent_at=now()-interval '2 minutes',
+          send_history=array(select now()-n*interval '2 minutes' from generate_series(5,1,-1) n)
+          where attempt_id=?
+          """,UUID.fromString(otpAttempt));
+      // Rolling rate limit also applies to manual resends.
+      var limited = request(brand,path+"/otp/send",Map.of("attemptId",otpAttempt),200);
+      assertThat(java.time.Instant.parse(limited.path("resendAvailableAt").asText()))
+          .isAfter(java.time.Instant.parse(limited.path("serverTime").asText()).plusSeconds(900));
+      verify(mail,times(2)).sendSignatureCode(eq(brand.getEmail()),anyString(),anyString(),anyString(),anyString(),anyString());
+      released = request(brand,path+"/otp/verify",valid,200);
+      assertThat(released.path("brandOtpVerified").asBoolean()).isTrue();
+      request(brand,path+"/otp/verify",valid,409);
+    } else verify(mail,never()).sendSignatureCode(anyString(),anyString(),anyString(),anyString(),anyString(),anyString());
     assertThat(released.path("brandSigned").asBoolean()).isTrue();
     assertThat(released.path("released").asBoolean()).isTrue();
     var previewRisk=askAboutContract(id,"Những lời mời nào có nguy cơ hết hạn?");
@@ -187,17 +233,36 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
         .addObject().put("email",brand.getEmail()).put("signingUrl","https://econtract.online/sign/brand");
     ((com.fasterxml.jackson.databind.node.ArrayNode)links.get("data")).addObject()
         .put("email",owner.getEmail()).put("signingUrl","https://econtract.online/sign/creator");
-    when(provider.post(eq("/contracts/{id}/signing-links"),any(),anyString(),eq("remote-two"))).thenReturn(links);
+    when(provider.post(eq("/contracts/{id}/signing-links"),any(),anyString(),eq(secondRemote))).thenReturn(links);
     assertThat(request(owner,path+"/signing-link",null,200).path("url").asText()).endsWith("/creator");
-    when(provider.get("/contracts/{id}","remote-two")).thenReturn(remote("completed","signed","signed"));
+    when(provider.get("/contracts/{id}",secondRemote)).thenReturn(remote("completed","signed","signed"));
+    if (otpRequired) {
+      String otpAttempt = next;
+      String early=json.writeValueAsString(Map.of("id", UUID.randomUUID(), "event","contract.completed", "data",Map.of("contractId",secondRemote)));
+      submitCompletionEvent(early);
+      submitCompletionEvent(early);
+      var pending = request(brand,path+"/refresh",null,200);
+      assertThat(pending.hasNonNull("maskedEmail")).isFalse();
+      assertThat(pending.path("finalReady").asBoolean()).isFalse();
+      verify(provider,never()).pdf(secondRemote,true);
+      verify(mail).sendSignatureCode(eq(owner.getEmail()),capture.capture(),anyString(),anyString(),anyString(),anyString());
+      assertThat(askAboutContract(id,"Cả hai ký rồi sao chưa bàn giao được?").path("answer").asText()).contains("OTP");
+      var invalidCreator = Map.of("attemptId",otpAttempt,"code",capture.getValue().equals("111111") ? "222222" : "111111");
+      request(owner,path+"/otp/verify",invalidCreator,422);
+      verify(provider,never()).pdf(secondRemote,true);
+      var creatorCode = Map.of("attemptId",otpAttempt,"code",capture.getValue());
+      var verified = request(owner,path+"/otp/verify",creatorCode,200);
+      request(owner,path+"/otp/verify",creatorCode,409);
+      assertThat(verified.path("creatorOtpVerified").asBoolean()).isTrue();
+    }
     byte[] signed=pdf.render("Hợp đồng đã ký",List.of("Bản demo"));
     when(storage.readContractPdf(signedKey)).thenReturn(signed);
-    when(provider.pdf("remote-two",true)).thenReturn(signed);
-    when(provider.get("/contracts/{id}/audit-trail","remote-two"))
+    when(provider.pdf(secondRemote,true)).thenReturn(signed);
+    when(provider.get("/contracts/{id}/audit-trail",secondRemote))
         .thenReturn(json.createObjectNode().put("documentSha256","wrong-hash"),
             json.createObjectNode().put("documentSha256",ContractStorageService.hash(signed)));
 
-    String event="{\"id\":\"test-event\",\"event\":\"contract.completed\",\"data\":{\"contractId\":\"remote-two\"}}";
+    String event=json.writeValueAsString(Map.of("id", UUID.randomUUID(), "event","contract.completed", "data",Map.of("contractId",secondRemote)));
     mvc.perform(post("/webhooks/econtract").contentType("application/json").content(event)
         .header("X-Econtract-Signature","invalid")).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.status().isForbidden());
     mvc.perform(post("/webhooks/econtract").contentType("application/json").content(event)

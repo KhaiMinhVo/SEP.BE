@@ -3,6 +3,7 @@ package com.influencermatch.backend.copilot.provider;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.influencermatch.backend.config.GeminiProperties;
+import com.influencermatch.backend.admin.service.AiUsageService;
 import com.influencermatch.backend.copilot.dto.CopilotConversationTurn;
 import com.influencermatch.backend.copilot.dto.CopilotFactDto;
 import com.influencermatch.backend.copilot.dto.CopilotSectionDto;
@@ -29,6 +30,8 @@ public class GeminiAiProviderGateway implements AiProviderGateway {
   private final GeminiProperties geminiProperties;
   private final ObjectMapper objectMapper;
   private final HttpClient httpClient;
+  @Autowired(required = false)
+  private AiUsageService aiUsageService;
 
   @Autowired
   public GeminiAiProviderGateway(GeminiProperties geminiProperties, ObjectMapper objectMapper) {
@@ -118,6 +121,10 @@ public class GeminiAiProviderGateway implements AiProviderGateway {
       }
 
       CopilotProviderResult parsed = parseGeminiBody(response.body(), latencyMs);
+      if (aiUsageService != null) {
+        try { aiUsageService.record(model, "COPILOT", objectMapper.readTree(response.body())); }
+        catch (Exception ignored) { log.warn("Could not parse AI usage metadata"); }
+      }
       log.info(
           "Copilot provider completed model={} available={} latencyMs={}",
           model,

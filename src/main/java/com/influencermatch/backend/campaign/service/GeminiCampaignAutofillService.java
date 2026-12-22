@@ -7,6 +7,7 @@ import com.influencermatch.backend.campaign.dto.CampaignAutofillRequest;
 import com.influencermatch.backend.campaign.dto.CampaignAutofillResponse;
 import com.influencermatch.backend.campaign.enums.CampaignObjective;
 import com.influencermatch.backend.config.GeminiProperties;
+import com.influencermatch.backend.admin.service.AiUsageService;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -28,6 +29,7 @@ import java.util.regex.Pattern;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 @RequiredArgsConstructor
@@ -61,6 +63,8 @@ public class GeminiCampaignAutofillService {
       com.influencermatch.backend.campaign.enums.CreatorMode creatorMode,
       Integer durationDays,
       List<String> niches) {}
+  @Autowired(required = false)
+  private AiUsageService aiUsageService;
 
   // ───────────────────────────────────────────────────────────────────────────
   //  Public API
@@ -275,6 +279,7 @@ AWARENESS, ENGAGEMENT, TRAFFIC, CONVERSION
     // Extract the text content from Gemini response
     try {
       JsonNode root = objectMapper.readTree(response.body());
+      if (aiUsageService != null) aiUsageService.record(geminiProperties.getModel(), "CAMPAIGN_AUTOFILL", root);
       return root.path("candidates")
           .path(0)
           .path("content")

@@ -16,6 +16,15 @@ import org.junit.jupiter.api.Test;
 class CreatorPortalProfilePostgresIntegrationTest extends ExecutionScenarioSupport {
   static final String PROFILE = "/creators/portal/profile";
 
+  @Test
+  void accountAvatarIsScopedToTheCreator() throws Exception {
+    String path = "/creators/portal/avatar";
+    String url = "https://example.test/account.jpg";
+    jdbc.update("update \"user\" set creator_avatar_url=? where id=?", url, owner.getId());
+    assertThat(call(owner, get(path), null, 200).at("/data/url").asText()).isEqualTo(url);
+    call(brand, get(path), null, 403);
+  }
+
   JsonNode profile(User actor) throws Exception {
     return call(actor, get(PROFILE), null, 200).path("data");
   }

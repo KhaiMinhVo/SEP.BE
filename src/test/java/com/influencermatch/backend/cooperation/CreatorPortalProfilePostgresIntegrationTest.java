@@ -35,6 +35,20 @@ class CreatorPortalProfilePostgresIntegrationTest extends ExecutionScenarioSuppo
     return call(actor, get("/creators/" + channel + "/contacts"), null, 200).path("data");
   }
 
+  @Test
+  void publicRatesRequireVerifiedChannelAndBrand() throws Exception {
+    jdbc.update("delete from creator_account_verification where creator_id=?", channel);
+    String path = "/creators/" + channel + "/rate-cards";
+    edit(owner, """
+        {"rateCards":[{"name":"Review","platform":"TIKTOK","format":"REVIEW",
+          "priceVnd":6000000,"turnaroundDays":7,"usageRightsDays":30}]}
+        """, 0L, 200);
+    assertThat(call(brand, get(path), null, 200).path("data").size()).isZero();
+    proof(channel, owner, "TIKTOK_OAUTH_SANDBOX");
+    assertThat(call(brand, get(path), null, 200).at("/data/0/priceVnd").asLong()).isEqualTo(6000000);
+    call(owner, get(path), null, 403);
+  }
+
   void proof(UUID creator, User actor, String method) {
     jdbc.update(
         "insert into"

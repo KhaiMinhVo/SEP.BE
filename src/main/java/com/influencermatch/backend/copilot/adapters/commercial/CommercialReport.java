@@ -107,7 +107,7 @@ final class CommercialReport {
     id="DEAL".equals(ctx.entityType())?UUID.fromString(ctx.entityId()):reads.dealFor(campaign,UUID.fromString(ctx.entityId()));
     deal=map(deals.get(campaign,id));
     var review=new OfferReview(this,portal);
-    String text="RATE_CARD".equals(intent)?review.rate(deal):review.baseline(deal,map(deals.history(campaign,id)));
+    String text="RATE_CARD".equals(intent)?review.rate(deal,true):review.baseline(deal,map(deals.history(campaign,id)));
     return response(requestId,question,text);
   }
 

@@ -32,7 +32,17 @@ record OfferReview(CommercialReport report, CommercialPortalReads reads) {
     return String.join(" ",facts.stream().limit(3).map(CopilotFactDto::value).toList());
   }
 
+  private static String rateFormat(String format) {
+    String value = format.strip();
+    return value.equalsIgnoreCase("Video đánh giá") || value.equalsIgnoreCase("Video review")
+        ? "REVIEW" : value;
+  }
+
   String rate(Map<String,Object> deal) {
+    return rate(deal, false);
+  }
+
+  String rate(Map<String,Object> deal, boolean singleItemOnly) {
     var p=map(deal.get("lastSentProposal"));
     String missing=t("Chưa có bảng giá tương ứng đủ rõ để so sánh.","No unambiguous matching rate is available.");
     if (!(p.get("fee") instanceof BigDecimal fee) || !"VND".equals(p.get("currency"))
@@ -43,10 +53,11 @@ record OfferReview(CommercialReport report, CommercialPortalReads reads) {
       var channel=((List<?>)deal.getOrDefault("channels",List.of())).stream().map(CommercialReport::map)
           .filter(c->item.path("creatorId").asText().equals(String.valueOf(c.get("creatorId")))).findFirst().orElse(Map.of());
       int quantity=item.path("quantity").asInt();
-      if (!(channel.get("creatorId") instanceof UUID id) || quantity<=0 || !reads.verified(id)) return missing;
+      if (!(channel.get("creatorId") instanceof UUID id) || quantity<=0 || (singleItemOnly && (quantity!=1 || items.size()!=1)) || !reads.verified(id)) return missing;
       var cards=reads.cards(id).stream().filter(card->card.priceVnd()>0
+          && !"COMBO".equalsIgnoreCase(card.format()) && !"MULTI_PLATFORM".equalsIgnoreCase(card.platform())
           && String.valueOf(channel.get("platform")).equalsIgnoreCase(card.platform())
-          && item.path("contentType").asText().strip().equalsIgnoreCase(card.format())).toList();
+          && rateFormat(item.path("contentType").asText()).equalsIgnoreCase(card.format())).toList();
       if (cards.size()!=1) return missing;
       var card=cards.getFirst();
       BigDecimal amount=BigDecimal.valueOf(card.priceVnd()).multiply(BigDecimal.valueOf(quantity));

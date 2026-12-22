@@ -347,6 +347,8 @@ and not exists(select 1 from cooperation_member mm join creator c on c.id=mm.cre
   }
 
   public List<RateCardItem> rateCards(UUID creatorId) {
+    var channel = project(List.of(creatorId), false).get(creatorId);
+    if (channel == null || !channel.verification().verified()) return List.of();
     var masters =
         db.queryForList(
             "select master_id from creator where id=? and master_id is not null", creatorId);
@@ -357,14 +359,17 @@ and not exists(select 1 from cooperation_member mm join creator c on c.id=mm.cre
     if (rows.isEmpty()) return List.of();
     try {
       var node = json.readTree(rows.getFirst().get("data").toString()).path("rateCards");
-      if (!node.isArray() || node.isEmpty()) return List.of();
+      if (node.isMissingNode() || node.isNull()) return List.of();
+      if (!node.isArray()) throw new IllegalStateException("Invalid stored rate cards");
       List<RateCardItem> out = new ArrayList<>();
       for (var item : node) {
+        if (!item.isObject() || !item.path("priceVnd").isIntegralNumber())
+          throw new IllegalStateException("Invalid stored rate card");
         out.add(json.treeToValue(item, RateCardItem.class));
       }
       return out;
     } catch (Exception e) {
-      return List.of();
+      throw new IllegalStateException("Invalid stored rate cards", e);
     }
   }
 }

@@ -49,6 +49,36 @@ class EContractController {
   @PostMapping(BASE + "/refresh")
   ApiResponse<?> refresh(@PathVariable UUID id) { return ApiResponse.ok(workflow.refresh(id)); }
 
+  record SendOtp(@NotNull UUID attemptId) {}
+  record VerifyOtp(@NotNull UUID attemptId, @NotNull @Pattern(regexp="[0-9]{6}") String code) {
+    @Override public String toString() { return "VerifyOtp[redacted]"; }
+  }
+
+  @PostMapping(BASE + "/otp/send")
+  ApiResponse<?> sendOtp(@PathVariable UUID id, @Valid @RequestBody SendOtp body) {
+    workflow.challenge(id,body.attemptId(),null);
+    return ApiResponse.ok(workflow.detail(id).orElseThrow());
+  }
+
+  @PostMapping(BASE + "/otp/verify")
+  ResponseEntity<?> verifyOtp(@PathVariable UUID id, @Valid @RequestBody VerifyOtp body) {
+    var status = workflow.challenge(id,body.attemptId(),body.code());
+    if (status.otp() != null) {
+      // The failed-attempt counter has committed before the HTTP error is returned.
+      var rejected = ApiResponse.ok(status);
+      return ResponseEntity.status("LOCKED".equals(status.otp().otpStatus()) ? 429 : 422)
+          .cacheControl(CacheControl.noStore()).body(new ApiResponse<>(false,status,rejected.meta()));
+    }
+    // Commit verification before contacting the provider. Polling can safely retry finalization.
+    if (status.creatorOtpVerified()) {
+      try { return ResponseEntity.ok(ApiResponse.ok(workflow.refresh(id))); }
+      catch (com.influencermatch.backend.exception.BusinessException unavailable) {
+        if (unavailable.code() != com.influencermatch.backend.exception.ErrorCode.ECONTRACT_UNAVAILABLE) throw unavailable;
+      }
+    }
+    return ResponseEntity.ok(ApiResponse.ok(status));
+  }
+
   @GetMapping(BASE + "/draft/{attempt}/file")
   ResponseEntity<byte[]> preview(@PathVariable UUID id,@PathVariable UUID attempt) {
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(MediaType.APPLICATION_PDF)

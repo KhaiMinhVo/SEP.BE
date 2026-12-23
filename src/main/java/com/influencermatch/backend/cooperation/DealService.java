@@ -119,6 +119,66 @@ public class DealService {
       throw conflict("Deal is no longer negotiable");
   }
 
+  record Recipient(UUID master, String key, String version, boolean changed, boolean blocked,
+                   List<String> methods) {}
+
+  @Transactional(readOnly = true)
+  public Map<String,Object> ownership(UUID id) {
+    brand();
+    var deal = store.deal(id);
+    if (!actor().equals(deal.get("brand_user_id"))) throw new NotFoundException("Deal not found");
+    var r = recipient(deal);
+    return Map.of("recipientVersion", r.version(), "changed", r.changed(), "blocked", r.blocked(),
+        "linked", r.master() != null, "availableDeliveryMethods", r.methods());
+  }
+
+  private Recipient recipient(Map<String,Object> deal) {
+    UUID id = uuid(deal.get("id"));
+    var members = store.members(id);
+    if (members.isEmpty()) throw conflict("Deal has no channels");
+    UUID master = uuid(members.getFirst().get("master_id"));
+    String key = master == null ? "CHANNEL:" + members.getFirst().get("creator_id") : "MASTER:" + master;
+    boolean changed = !Objects.equals(master, deal.get("master_id"));
+    boolean blocked = members.stream().anyMatch(m -> !Objects.equals(master, m.get("master_id"))
+        || (members.size() > 1 && (master == null || !"AUTHORIZED".equals(m.get("source_type")))));
+    var candidate = new HashMap<>(deal);
+    candidate.put("master_id", master);
+    if (master != null && store.optional("select id from creator_master where id=? and status='ACTIVE'", master).isEmpty())
+      blocked = true;
+    if (changed && !blocked) {
+      blocked = hasHandContract(id) || deal.get("accepted_revision") != null
+          || store.optional("select id from cooperation_invitation where deal_id=? limit 1", id).isPresent()
+          || proposalRows(id).stream().anyMatch(p -> p.get("sent_at") != null)
+          || store.optional("""
+              select d.id from cooperation_deal d where d.campaign_id=? and d.id<>?
+                and d.status<>'CANCELLED' and (d.recipient_key=? or exists (
+                  select 1 from cooperation_member m join creator c on c.id=m.creator_id
+                  where m.deal_id=d.id and c.master_id=?::uuid)) limit 1
+              """, deal.get("campaign_id"), id, key, master).isPresent();
+    }
+    List<String> methods = blocked ? List.of() : delivery.availableDeliveryMethods(candidate);
+    String version = hash(id + ":" + store.revision(deal) + ":" + key + ":" + methods + ":"
+        + members.stream().map(m -> m.get("creator_id") + ":" + m.get("user_name")).toList());
+    return new Recipient(master, key, version, changed, blocked || methods.isEmpty(), methods);
+  }
+
+  // Called after locking the campaign, member channels and deal, and after idempotency replay.
+  private void checkRecipient(Map<String,Object> deal, String version, String method) {
+    if (version == null) {
+      currentOwnership(deal);
+      return;
+    }
+    var r = recipient(deal);
+    if (r.blocked() || !r.version().equals(version) || (method != null && !r.methods().contains(method)))
+      throw new BusinessException(ErrorCode.DEAL_OWNERSHIP_CHANGED, "Channel ownership changed");
+    if (!r.changed()) return;
+    mutable(deal);
+    UUID id = uuid(deal.get("id"));
+    store.db.update("update cooperation_deal set master_id=?, recipient_key=? where id=?", r.master(), r.key(), id);
+    deal.put("master_id", r.master());
+    deal.put("recipient_key", r.key());
+  }
+
   void currentOwnership(Map<String, Object> d) {
     if (d.get("brand_user_id") == null) throw conflict("Brand account has been deleted");
     var members = store.members(uuid(d.get("id")));
@@ -135,7 +195,7 @@ public class DealService {
             .isEmpty()) throw conflict("Master account is unavailable");
     for (var m : members)
       if (!Objects.equals(master, m.get("master_id")))
-        throw conflict("Channel ownership changed; recreate the deal");
+        throw new BusinessException(ErrorCode.DEAL_OWNERSHIP_CHANGED, "Channel ownership changed");
   }
 
   void record(UUID id, String action, long revision, Object metadata) {
@@ -255,7 +315,7 @@ public class DealService {
   public JsonNode create(UUID campaign, CooperationDtos.Create request, String key) {
     owned(campaign);
     String scope = "create:" + campaign;
-    var cached = replay(scope, key, request);
+    var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
     var ids = request.relationshipIds();
     if (ids == null
@@ -339,7 +399,9 @@ public class DealService {
           r.get("creator_id"));
     stages(id, "CONTACTED");
     record(id, "DEAL_CREATED", 1, Map.of("channelCount", channels.size(), "recommendationRunId", evaluatedRun));
-    return remembered(scope, key, request, view(store.deal(id)));
+    return key == null
+        ? store.json.valueToTree(view(store.deal(id)))
+        : remembered(scope, key, request, view(store.deal(id)));
   }
 
   @Transactional(readOnly = true)
@@ -367,11 +429,55 @@ public class DealService {
         .toList();
   }
 
+
+  // A saved OFFER is private until issued. Old deals may only retain the audit event.
+  private List<Map<String,Object>> proposalRows(Object id) {
+    var rows = store.db.queryForList("""
+        select p.*, case when p.kind='COUNTEROFFER' then p.created_at else coalesce(
+          (select min(i.created_at) from cooperation_invitation i where i.deal_id=p.deal_id
+            and i.kind='COLLABORATION_OFFER' and i.proposal_revision=p.revision),
+          (select min(h.created_at) from cooperation_history h where h.deal_id=p.deal_id
+            and ((h.action in ('INVITATION_CREATED','PROPOSAL_ACCEPTED') and h.revision=p.revision)
+              or (h.action='DEAL_CONFIRMED' and h.metadata->>'proposalRevision'=p.revision::text)))
+        ) end as sent_at
+        from cooperation_proposal p where p.deal_id=? order by p.revision
+        """, id);
+    // Ownership changes and unpublished drafts advance the deal revision only.
+    int published = 0;
+    for (var row : rows) {
+      if (row.get("sent_at") != null) row.put("display_version", ++published);
+    }
+    return rows;
+  }
+
+  private static boolean changed(Map<String,Object> before, Map<String,Object> after) {
+    for (String field : List.of("fee","currency","terms","kpi_type","kpi_target","deliverables")) {
+      Object a = before.get(field), b = after.get(field);
+      if (a instanceof BigDecimal x && b instanceof BigDecimal y) {
+        if (x.compareTo(y) != 0) return true;
+      } else if (!Objects.equals(a,b)) return true;
+    }
+    return false;
+  }
+
+  private void requirePublished(UUID id, Map<String,Object> proposal) {
+    if (currentInvitation(id, proposal).filter(i -> "TIMEOUT".equals(i.get("expiration_reason"))).isPresent())
+      throw conflict("Lời mời đã hết hạn. Hãy liên hệ thương hiệu để nhận lời mời mới.");
+    if (proposalRows(id).stream().noneMatch(row -> row.get("sent_at") != null
+        && row.get("id").equals(proposal.get("id"))))
+      throw conflict("Đề xuất này chưa được gửi. Hãy chờ thương hiệu gửi phiên bản mới.");
+  }
+
   Map<String, Object> view(Map<String, Object> d) {
+    return view(d, false);
+  }
+
+  private Map<String, Object> view(Map<String, Object> d, boolean portal) {
     var v = new LinkedHashMap<String, Object>();
-    var info = store.one("select c.name,c.status,b.business_name from campaign c join brand_profile b on b.id=c.brand_profile_id where c.id=?", d.get("campaign_id"));
+    var info = store.one("select c.name,c.status,c.image_url,b.business_name from campaign c join brand_profile b on b.id=c.brand_profile_id where c.id=?", d.get("campaign_id"));
     v.put("campaignName", info.get("name"));
     v.put("campaignStatus", info.get("status"));
+    v.put("campaignImageUrl", info.get("image_url"));
     v.put("brandName", info.get("business_name"));
     v.put("plannedContactChannel", delivery.plannedContactChannel(d));
     v.put("availableDeliveryMethods", delivery.availableDeliveryMethods(d));
@@ -382,6 +488,8 @@ public class DealService {
     v.put("econtractInvitation", Boolean.TRUE.equals(d.get("econtract_invitation")));
     v.put("econtractAvailable", Boolean.TRUE.equals(d.get("econtract_invitation"))
         || (!hasHandContract && eContract != null && eContract.enabled()));
+    var connection = connectRequestView(uuid(d.get("id")));
+    v.put("connectRequest", connection);
     for (String k :
         List.of(
             "id",
@@ -410,31 +518,34 @@ public class DealService {
                         "username",
                         m.get("user_name")))
             .toList());
-    var p =
-        store.optional(
-            "select * from cooperation_proposal where deal_id=? order by revision desc limit 1",
-            d.get("id"));
-    v.put("proposal", p.map(this::proposalView).orElse(null));
-    v.put("invitationExpirationReason", p.flatMap(proposal -> currentInvitation(d.get("id"), proposal))
+    var rows = proposalRows(d.get("id"));
+    Map<String,Object> last = null, previous = null;
+    int brand = 0, creator = 0;
+    v.put("offeredFee", null);
+    v.put("counterofferFee", null);
+    for (var row : rows) {
+      if (row.get("sent_at") == null) continue;
+      boolean offer = "OFFER".equals(row.get("kind"));
+      if (last != null && changed(last, row)) {
+        if (offer) brand++;
+        else creator++;
+      }
+      v.put(offer ? "offeredFee" : "counterofferFee", row.get("fee"));
+      previous = last;
+      last = row;
+    }
+    var latest = rows.isEmpty() ? null : rows.getLast();
+    if (portal && last == null && "NONE".equals(connection.get("status")))
+      throw new NotFoundException("Deal not found");
+    v.put("brandResponseCount", brand);
+    v.put("creatorResponseCount", creator);
+    v.put("lastSentProposal", last == null ? null : proposalView(last));
+    v.put("previousSentProposal", previous == null ? null : proposalView(previous));
+    v.put("proposalDraft", latest != last);
+    var visible = portal ? last : latest;
+    v.put("proposal", visible == null ? null : proposalView(visible));
+    v.put("invitationExpirationReason", visible == null ? null : currentInvitation(d.get("id"), visible)
         .map(invitation -> invitation.get("expiration_reason")).orElse(null));
-    v.put(
-        "offeredFee",
-        store
-            .optional(
-                "select fee from cooperation_proposal where deal_id=? and kind='OFFER' order by"
-                    + " revision desc limit 1",
-                d.get("id"))
-            .map(r -> r.get("fee"))
-            .orElse(null));
-    v.put(
-        "counterofferFee",
-        store
-            .optional(
-                "select fee from cooperation_proposal where deal_id=? and kind='COUNTEROFFER' order"
-                    + " by revision desc limit 1",
-                d.get("id"))
-            .map(r -> r.get("fee"))
-            .orElse(null));
     v.put(
         "agreedFee",
         d.get("collaboration_id") == null
@@ -472,6 +583,7 @@ public class DealService {
     var view = new LinkedHashMap<String, Object>();
     view.put("id", p.get("id"));
     view.put("revision", p.get("revision"));
+    view.put("displayVersion", p.get("display_version"));
     view.put("kind", p.get("kind"));
     view.put("fee", p.get("fee"));
     view.put("currency", p.get("currency"));
@@ -480,6 +592,7 @@ public class DealService {
     view.put("kpiType", p.get("kpi_type"));
     view.put("kpiTarget", p.get("kpi_target"));
     view.put("createdAt", p.get("created_at"));
+    view.put("sentAt", p.get("sent_at"));
     return view;
   }
 
@@ -490,8 +603,15 @@ public class DealService {
   }
 
   Object historyRows(UUID id) {
+    return historyRows(id, false);
+  }
+
+  private Object historyRows(UUID id, boolean portal) {
+    var rows = proposalRows(id).stream().filter(p -> !portal || p.get("sent_at") != null).toList();
     var events =
         historyReader.dealEvents(id).stream()
+            .filter(e -> !portal || !"OFFER".equals(e.get("action")) || rows.stream()
+                .anyMatch(p -> p.get("revision").equals(e.get("revision"))))
             .map(
                 r -> {
                   var m = new LinkedHashMap<String, Object>();
@@ -503,12 +623,7 @@ public class DealService {
                   return m;
                 })
             .toList();
-    var proposals =
-        store
-            .db
-            .queryForList(
-                "select * from cooperation_proposal where deal_id=? order by revision", id)
-            .stream()
+    var proposals = rows.stream()
             .map(this::proposalView)
             .toList();
     return Map.of("events", events, "proposals", proposals);
@@ -517,8 +632,8 @@ public class DealService {
   void validateProposal(UUID id, CooperationDtos.Proposal p) {
     if (p.fee() == null
         || p.fee().signum() <= 0
-        || p.fee().scale() > 2
-        || p.fee().precision() - p.fee().scale() > 17
+        || p.fee().stripTrailingZeros().scale() > 0
+        || p.fee().compareTo(new java.math.BigDecimal("999999999999999")) > 0
         || !"VND".equals(p.currency())
         || p.terms() == null
         || p.terms().isBlank()
@@ -565,20 +680,221 @@ public class DealService {
       throw new ValidationException("Every channel needs a deliverable");
   }
 
+  private Map<String, Object> connectRequestView(UUID dealId) {
+    var row = store.optional(
+        "select id,status,message,response_note,expires_at,created_at,responded_at"
+            + " from cooperation_invitation where deal_id=? and kind='CONNECT_REQUEST'"
+            + " order by created_at desc limit 1",
+        dealId);
+    if (row.isEmpty()) return Map.of("status", "NONE");
+    var i = row.get();
+    String rawStatus = Objects.toString(i.get("status"), "PENDING");
+    String status = "PENDING".equals(rawStatus)
+        ? (CooperationDelivery.instant(i.get("expires_at")).isAfter(store.now()) ? "SENT" : "EXPIRED")
+        : rawStatus;
+    var out = new LinkedHashMap<String, Object>();
+    out.put("status", status);
+    out.put("invitationId", i.get("id"));
+    out.put("message", i.get("message"));
+    out.put("responseNote", i.get("response_note"));
+    out.put("sentAt", i.get("created_at"));
+    out.put("respondedAt", i.get("responded_at"));
+    out.put("expiresAt", i.get("expires_at"));
+    return out;
+  }
+
+  @Transactional
+  public JsonNode sendConnectRequest(
+      UUID campaign, UUID id, CooperationDtos.ConnectRequest request, String key) {
+    var d = locked(campaign, id);
+    String scope = "connect-request:" + id;
+    var cached = key == null ? null : replay(scope, key, request);
+    if (cached != null) return cached;
+    rev(d, request.expectedRevision());
+    if (!"CONTACTED".equals(d.get("status"))) {
+      throw conflict("Chỉ có thể gửi lời mời kết nối khi hồ sơ đang ở trạng thái Liên hệ (CONTACTED).");
+    }
+    checkRecipient(d, request.recipientVersion(), request.deliveryMethod());
+    currentOwnership(d);
+    if (store.optional("select id from cooperation_proposal where deal_id=? limit 1", id).isPresent()) {
+      throw conflict("Hồ sơ đã có đề xuất hợp tác; không thể gửi lời mời kết nối.");
+    }
+    contactPolicy.requirePreviouslyEvaluated(
+        campaign, store.members(id).stream().map(row -> uuid(row.get("creator_id"))).toList());
+    var result = delivery.enqueueConnect(d, request.message(), request.deliveryMethod());
+    store.db.update(
+        "update cooperation_deal set revision=revision+1,updated_at=? where id=?",
+        store.time(),
+        id);
+    record(
+        id,
+        "CONNECT_REQUEST_SENT",
+        store.revision(d) + 1,
+        Map.of("invitationId", result.get("invitationId")));
+    var out = new LinkedHashMap<String, Object>(result);
+    out.put("deal", view(store.deal(id)));
+    return remembered(scope, key, request, out);
+  }
+
+  @Transactional
+  public JsonNode withdrawConnectRequest(
+      UUID campaign, UUID id, CooperationDtos.Revision request, String key) {
+    var d = locked(campaign, id);
+    String scope = "connect-withdraw:" + id;
+    var cached = key == null ? null : replay(scope, key, request);
+    if (cached != null) return cached;
+    rev(d, request.expectedRevision());
+    if (!"CONTACTED".equals(d.get("status"))) {
+      throw conflict("Chỉ có thể thu hồi lời mời kết nối khi đang ở trạng thái CONTACTED.");
+    }
+    var pending = store.optional(
+        "select id from cooperation_invitation where deal_id=? and kind='CONNECT_REQUEST'"
+            + " and status='PENDING' order by created_at desc limit 1",
+        id);
+    if (pending.isEmpty()) {
+      throw conflict("Không có lời mời kết nối đang chờ để thu hồi.");
+    }
+    UUID invitationId = uuid(pending.get().get("id"));
+    store.db.update(
+        "update cooperation_invitation set status='WITHDRAWN',responded_at=? where id=?",
+        store.time(),
+        invitationId);
+    store.db.update(
+        "update cooperation_email_job set status='CANCELLED',lease_until=null,processing_token=null"
+            + " where invitation_id=? and status in ('QUEUED','PROCESSING','MANUAL_REQUIRED','NOT_REQUESTED')",
+        invitationId);
+    store.db.update(
+        "update cooperation_deal set revision=revision+1,updated_at=? where id=?",
+        store.time(),
+        id);
+    record(id, "CONNECT_REQUEST_WITHDRAWN", store.revision(d) + 1, Map.of("invitationId", invitationId));
+    return key == null
+        ? store.json.valueToTree(view(store.deal(id)))
+        : remembered(scope, key, request, view(store.deal(id)));
+  }
+
+  @Transactional
+  public Object respondConnectRequest(UUID id, CooperationDtos.ConnectResponse request) {
+    var d = portalLocked(id);
+    rev(d, request.expectedRevision());
+    if (!"CONTACTED".equals(d.get("status"))) {
+      throw conflict("Lời mời kết nối không còn ở trạng thái chờ phản hồi.");
+    }
+    if (store.optional("select id from cooperation_proposal where deal_id=? limit 1", id).isPresent()) {
+      throw conflict("Thương hiệu đã phát hành đề xuất hợp tác chính thức; hãy phản hồi đề xuất.");
+    }
+    var inviteRow = store.optional(
+        "select * from cooperation_invitation where deal_id=? and kind='CONNECT_REQUEST'"
+            + " order by created_at desc limit 1 for update",
+        id);
+    if (inviteRow.isEmpty()) {
+      throw conflict("Không tìm thấy lời mời kết nối.");
+    }
+    var invite = inviteRow.get();
+    if (!"PENDING".equals(invite.get("status"))) {
+      throw conflict("Lời mời kết nối đã được phản hồi, thu hồi hoặc thay thế.");
+    }
+    if (!CooperationDelivery.instant(invite.get("expires_at")).isAfter(store.now())) {
+      store.db.update("update cooperation_invitation set status='EXPIRED' where id=?", invite.get("id"));
+      throw conflict("Lời mời kết nối đã hết hạn.");
+    }
+    boolean interested = "INTERESTED".equals(request.response());
+    String note = request.note() == null || request.note().isBlank() ? null : request.note().trim();
+    store.db.update(
+        "update cooperation_invitation set status=?,response_note=?,responded_at=? where id=?",
+        interested ? "INTERESTED" : "DECLINED",
+        note,
+        store.time(),
+        invite.get("id"));
+    if (interested) {
+      store.db.update(
+          "update cooperation_deal set revision=revision+1,updated_at=? where id=?",
+          store.time(),
+          id);
+    } else {
+      store.db.update(
+          "update cooperation_deal set status='DECLINED',revision=revision+1,updated_at=? where id=?",
+          store.time(),
+          id);
+      stages(id, "DECLINED");
+    }
+    record(
+        id,
+        interested ? "CONNECT_INTERESTED" : "CONNECT_DECLINED",
+        store.revision(d) + 1,
+        Map.of("invitationId", invite.get("id")));
+    if (notificationService != null && d.get("brand_user_id") != null) {
+      UUID brandUserId = uuid(d.get("brand_user_id"));
+      notificationService.createAndDispatch(
+          brandUserId,
+          interested
+              ? com.influencermatch.backend.notification.enums.NotificationType.COOPERATION_INVITATION
+              : com.influencermatch.backend.notification.enums.NotificationType.COLLABORATION_REJECTED,
+          interested ? "Nhà sáng tạo quan tâm lời mời kết nối" : "Nhà sáng tạo từ chối lời mời kết nối",
+          interested
+              ? "Nhà sáng tạo đã đồng ý kết nối. Hãy mở hồ sơ để soạn đề xuất hợp tác chính thức."
+              : "Nhà sáng tạo đã từ chối lời mời kết nối.",
+          "DEAL",
+          id);
+    }
+    return view(store.deal(id));
+  }
+
   @Transactional
   public JsonNode propose(UUID campaign, UUID id, CooperationDtos.Proposal request, String key) {
     var d = locked(campaign, id);
-    return proposeLocked(d, request, key, "OFFER");
+    return proposeLocked(d, request, key, "OFFER", true);
+  }
+
+  @Transactional
+  public JsonNode prepareSignature(UUID campaign, UUID id, CooperationDtos.Proposal request, String key) {
+    var d = locked(campaign, id);
+    if (Boolean.TRUE.equals(d.get("econtract_invitation")) || (!hasHandContract(id) && eContract.enabled()))
+      throw conflict("Thỏa thuận này sử dụng hợp đồng điện tử.");
+    String scope = "prepare-signature:" + id;
+    var cached = key == null ? null : replay(scope, key, request);
+    if (cached != null) return cached;
+    var result = proposeLocked(d, request, null, "OFFER");
+    return key == null ? result : remembered(scope, key, request, result);
+  }
+
+  @Transactional
+  public JsonNode proposeAndSend(
+      UUID campaign, UUID id, CooperationDtos.ProposeAndSend request, String key) {
+    var d = locked(campaign, id);
+    String scope = "propose-send:" + id;
+    var cached = key == null ? null : replay(scope, key, request);
+    if (cached != null) return cached;
+    proposeLocked(d, request.proposal(), null, "OFFER");
+    var updated = store.deal(id);
+    long newRev = store.revision(updated);
+    var deliveryResult = sendLocked(
+        campaign,
+        updated,
+        new CooperationDtos.Send(newRev, request.deliveryMethod(), null));
+    var out = new LinkedHashMap<String, Object>();
+    out.put("deal", view(store.deal(id)));
+    out.put("delivery", deliveryResult);
+    return remembered(scope, key, request, out);
   }
 
   JsonNode proposeLocked(
       Map<String, Object> d, CooperationDtos.Proposal request, String key, String kind) {
+    return proposeLocked(d, request, key, kind, false);
+  }
+
+  private JsonNode proposeLocked(Map<String, Object> d, CooperationDtos.Proposal request,
+      String key, String kind, boolean draft) {
     UUID id = uuid(d.get("id"));
     String scope = "proposal:" + id;
-    var cached = replay(scope, key, request);
+    var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
+    if (draft && proposalRows(id).stream().anyMatch(row -> row.get("sent_at") != null))
+      throw new BusinessException(ErrorCode.DEAL_DRAFT_NOT_ALLOWED,
+          "Đề xuất đã được gửi trước đó. Bạn có thể chỉnh sửa và gửi đề xuất mới để tiếp tục thương lượng.");
     rev(d, request.expectedRevision());
     mutable(d);
+    checkRecipient(d, request.recipientVersion(), null);
     currentOwnership(d);
     validateProposal(id, request);
     contactPolicy.requirePreviouslyEvaluated(uuid(d.get("campaign_id")), store.members(id).stream().map(row -> uuid(row.get("creator_id"))).toList());
@@ -608,15 +924,24 @@ public class DealService {
         id);
     stages(id, "NEGOTIATING");
     record(id, kind, revision, Map.of("proposalRevision", revision));
-    return remembered(scope, key, request, view(store.deal(id)));
+    return key == null
+        ? store.json.valueToTree(view(store.deal(id)))
+        : remembered(scope, key, request, view(store.deal(id)));
   }
 
   @Transactional
   public JsonNode send(UUID campaign, UUID id, CooperationDtos.Send request, String key) {
     var d = locked(campaign, id);
     String scope = "send:" + id;
-    var cached = replay(scope, key, request);
+    var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
+    checkRecipient(d, request.recipientVersion(), request.deliveryMethod());
+    var result = sendLocked(campaign, d, request);
+    return remembered(scope, key, request, result);
+  }
+
+  private Map<String, Object> sendLocked(UUID campaign, Map<String, Object> d, CooperationDtos.Send request) {
+    UUID id = uuid(d.get("id"));
     rev(d, request.expectedRevision());
     mutable(d);
     currentOwnership(d);
@@ -649,14 +974,16 @@ public class DealService {
         "INVITATION_CREATED",
         store.revision(d),
         Map.of("invitationId", result.get("invitationId")));
-    return remembered(scope, key, request, result);
+    return result;
   }
 
   private Optional<Map<String, Object>> currentInvitation(Object dealId, Map<String, Object> proposal) {
     return store.optional("""
-        select expiration_reason from cooperation_invitation
+        select case when expiration_reason is null and
+            (status='EXPIRED' or (status='PENDING' and expires_at <= ?)) then 'TIMEOUT'
+            else expiration_reason end as expiration_reason from cooperation_invitation
         where deal_id=? and proposal_revision=? order by created_at desc, id desc limit 1
-        """, dealId, proposal.get("revision"));
+        """, store.time(), dealId, proposal.get("revision"));
   }
 
   private void requireInvitationNotBudgetExpired(UUID dealId, Map<String, Object> proposal) {
@@ -708,7 +1035,7 @@ public class DealService {
             actor())) {
       try {
         portalAccess(d);
-        result.add(view(d));
+        result.add(view(d, true));
       } catch (NotFoundException | ForbiddenException ignored) {
       }
     }
@@ -719,7 +1046,7 @@ public class DealService {
   public Object portalGet(UUID id) {
     var d = store.deal(id);
     portalAccess(d);
-    return view(d);
+    return view(d, true);
   }
 
   @Transactional
@@ -731,6 +1058,7 @@ public class DealService {
     mutable(d);
     var p = store.latest(id);
     requireInvitationNotBudgetExpired(id, p);
+    requirePublished(id, p);
     if (action.equals("accept") && !"OFFER".equals(p.get("kind")))
       throw conflict("Brand must issue an offer before acceptance");
     if (action.equals("accept")) {
@@ -817,7 +1145,10 @@ public class DealService {
   @Transactional
   public JsonNode counter(UUID id, CooperationDtos.Proposal p, String key) {
     var d = portalLocked(id);
+    var cached = key == null ? null : replay("proposal:" + id, key, p);
+    if (cached != null) return cached;
     var proposal = store.latest(id);
+    requirePublished(id, proposal);
     requireInvitationNotBudgetExpired(id, proposal);
     if (!"OFFER".equals(proposal.get("kind")))
       throw conflict("Wait for a Brand offer before countering");
@@ -826,7 +1157,7 @@ public class DealService {
       notificationService.createAndDispatch(
           uuid(d.get("brand_user_id")),
           com.influencermatch.backend.notification.enums.NotificationType.COOPERATION_COUNTEROFFER,
-          "Creator gửi đề xuất thay đổi (Counter-offer)",
+          "Nhà sáng tạo gửi đề xuất thay đổi",
           "Creator vừa gửi đề xuất điều chỉnh ngân sách hoặc điều khoản hợp tác.",
           "DEAL",
           id);
@@ -840,7 +1171,7 @@ public class DealService {
     var d = locked(campaign, id);
     fresh(Permission.MANAGE_OWN_COLLABORATION);
     String scope = "confirm:" + id;
-    var cached = replay(scope, key, request);
+    var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
     rev(d, request.expectedRevision());
     mutable(d);
@@ -849,7 +1180,83 @@ public class DealService {
     if (Boolean.TRUE.equals(d.get("econtract_invitation")))
       throw conflict("Creator cần xác nhận hợp tác trong Creator Portal.");
     if (hasHandContract(id)) throw conflict("Creator cần nộp bản ký hai bên và xác nhận hợp tác.");
+    if ("DOCUMENT_REQUIRED".equals(request.contractPolicy())) {
+      throw new ValidationException("Vui lòng sử dụng quy trình hợp đồng điện tử hoặc tải lên hợp đồng ký tay.");
+    }
     return finalizeDeal(campaign, id, request, key, scope, d, p, null, request);
+  }
+
+  @Transactional
+  public JsonNode acceptCounteroffer(
+      UUID campaign, UUID id, CooperationDtos.Revision request, String key) {
+    Permissions.require(Permission.MANAGE_OWN_COLLABORATION);
+    var d = locked(campaign, id);
+    fresh(Permission.MANAGE_OWN_COLLABORATION);
+    String scope = "accept-counteroffer:" + id;
+    var cached = key == null ? null : replay(scope, key, request);
+    if (cached != null) return cached;
+    rev(d, request.expectedRevision());
+    mutable(d);
+    currentOwnership(d);
+    var p = store.latest(id);
+    if (!"COUNTEROFFER".equals(p.get("kind"))) {
+      throw conflict("Chỉ có thể chấp nhận khi bản mới nhất là đề xuất thay đổi của Creator.");
+    }
+    requireInvitationNotBudgetExpired(id, p);
+    if (hasHandContract(id)) {
+      throw conflict("Hồ sơ ký tay cần bản hợp đồng ký hai bên cho đề xuất hiện tại.");
+    }
+    UUID creatorUserId = uuid(p.get("author_id"));
+    if (creatorUserId == null) {
+      throw conflict("Không xác định được tác giả đề xuất thay đổi.");
+    }
+    store.db.update(
+        "update cooperation_deal set accepted_revision=?,accepted_by=?,accepted_at=?,updated_at=?"
+            + " where id=?",
+        p.get("revision"),
+        creatorUserId,
+        store.time(),
+        store.time(),
+        id);
+    boolean electronic = Boolean.TRUE.equals(d.get("econtract_invitation"))
+        || (eContract != null && eContract.enabled());
+    if (electronic) {
+      store.db.update("update cooperation_deal set econtract_invitation=true where id=?", id);
+    }
+    var result = finalizeDeal(
+        campaign,
+        id,
+        new CooperationDtos.Confirm(
+            request.expectedRevision(),
+            "PORTAL",
+            null,
+            null,
+            null,
+            null,
+            electronic ? "VERIFIED_SIGNATURE_REQUIRED" : "NONE"),
+        key,
+        scope,
+        store.deal(id),
+        p,
+        null,
+        request);
+    if (electronic) {
+      store.db.update(
+          "insert into cooperation_econtract(collaboration_id,proposal_id) values(?,?)",
+          UUID.fromString(result.path("collaborationId").asText()),
+          p.get("id"));
+    }
+    if (notificationService != null) {
+      notificationService.createAndDispatch(
+          creatorUserId,
+          com.influencermatch.backend.notification.enums.NotificationType.COOPERATION_PROPOSAL_ACCEPTED,
+          "Thương hiệu đã chấp nhận đề xuất thay đổi",
+          "Thương hiệu đã đồng ý bản đề xuất số " + p.get("revision")
+              + (electronic ? ". Chờ Thương hiệu chuẩn bị hợp đồng điện tử." : ". Hợp tác đã được xác nhận."),
+          "DEAL",
+          id);
+    }
+    return result;
   }
 
   private JsonNode finalizeDeal(UUID campaign, UUID id, CooperationDtos.Confirm request, String key,
@@ -1123,12 +1530,11 @@ public class DealService {
     }
   }
 
-  Map<String, Object> budgetRows(UUID campaign) {
-    var c = store.one("select total_budget,currency from campaign where id=?", campaign);
-    var rows =
+  List<Map<String, Object>> commitmentRows(UUID campaign) {
+    return
         store.db.queryForList(
             """
-            select agreed_fee,currency, (
+            select c.id,agreed_fee,currency, (
               c.status='PLANNED' and (
                 exists (select 1 from cooperation_econtract e where e.collaboration_id=c.id)
                 or exists (select 1 from collaboration_contract cc
@@ -1139,6 +1545,11 @@ public class DealService {
             from collaboration c where c.campaign_id=? and c.status<>'CANCELLED'
             """,
             campaign);
+  }
+
+  Map<String, Object> budgetRows(UUID campaign) {
+    var c = store.one("select total_budget,currency from campaign where id=?", campaign);
+    var rows = commitmentRows(campaign);
     boolean available =
         rows.stream()
             .allMatch(
@@ -1280,12 +1691,16 @@ public class DealService {
       if (!"PLANNED".equals(c.get("status")))
         throw conflict("Only PLANNED collaboration may start");
       if (!"NONE".equals(c.get("contract_policy"))) {
+        UUID collabId = uuid(d.get("collaboration_id"));
         var effective = store.db.queryForList(
-            "select status,verification_level from effective_collaboration_contract where collaboration_id=? for update",
-            d.get("collaboration_id"));
+            "select collaboration_id,status,verification_level,draft_key,draft_sha256,final_key,final_sha256 from effective_collaboration_contract where collaboration_id=? for update",
+            collabId);
         boolean satisfied = effective.stream().anyMatch(contract ->
             ("SIGNED".equals(contract.get("status")) &&
-                ("OTP_CONFIRMED".equals(contract.get("verification_level")) || "PROVIDER_VERIFIED".equals(contract.get("verification_level"))))
+                ("OTP_CONFIRMED".equals(contract.get("verification_level"))
+                    || "PROVIDER_VERIFIED".equals(contract.get("verification_level"))
+                    || ("HAND_SIGNED_UPLOAD".equals(contract.get("verification_level"))
+                        && handContracts.verifyFinalEvidence(collabId, contract))))
             || ("DOCUMENT_REQUIRED".equals(c.get("contract_policy")) && "EXTERNAL_UPLOADED".equals(contract.get("status"))));
         if (!satisfied) throw conflict("Collaboration contract requirement is not satisfied");
       }
@@ -1372,7 +1787,7 @@ public class DealService {
     locked(campaign, request.dealId());
     fresh(Permission.MANAGE_OWN_COLLABORATION);
     String scope = "legacy-confirm:" + request.dealId();
-    var cached = replay(scope, key, request);
+    var cached = key == null ? null : replay(scope, key, request);
     if (cached != null) return cached;
     store.one(
         "select id from relationship where id=? and campaign_id=?",
@@ -1407,7 +1822,11 @@ public class DealService {
     if (collaboration == null) return null;
     return store.optional("""
         select case when a.state='DECLINED' then 'DECLINED'
-          when a.state='COMPLETED' then 'SIGNED'
+          when a.state='COMPLETED' and exists (
+            select 1 from collaboration_contract cc where cc.collaboration_id=e.collaboration_id
+              and cc.proposal_id=e.proposal_id and cc.signing_method='ECONTRACT'
+              and cc.status='SIGNED' and cc.final_key is not null
+          ) then 'SIGNED'
           when a.state='SIGNING' and a.released then 'WAITING_CREATOR'
           else 'WAITING_BRAND' end as status
         from cooperation_econtract e left join cooperation_econtract_attempt a on a.id=e.current_attempt
@@ -1636,6 +2055,6 @@ public class DealService {
   public Object portalHistory(UUID id) {
     var d = store.deal(id);
     portalAccess(d);
-    return historyRows(id);
+    return historyRows(id, true);
   }
 }

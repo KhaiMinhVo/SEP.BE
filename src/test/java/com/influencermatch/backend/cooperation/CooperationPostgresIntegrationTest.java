@@ -120,6 +120,58 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
             .asText());
   }
 
+  @Test
+  void invitationRechecksOwnerBeforeBindingAnUnsentDraft() throws Exception {
+    var channel = channel(false);
+    UUID id = UUID.fromString(create(List.of(relationship(channel))).path("id").asText());
+    String check = "/cooperation/deals/" + id + "/ownership";
+    String send = root() + "/" + id + "/connect-request";
+    var original = call(brand, get(check), null, 200).path("data");
+    assertThat(original.path("linked").asBoolean()).isFalse();
+    jdbc.update("update creator set master_id=?,source_type='AUTHORIZED',authorized_at=now() where id=?",
+        master.getId(), channel.getId());
+    var current = call(brand, get(check), null, 200).path("data");
+    assertThat(current.path("changed").asBoolean()).isTrue();
+    assertThat(current.path("blocked").asBoolean()).isFalse();
+    var body = new java.util.HashMap<String,Object>();
+    body.put("expectedRevision", 1);
+    body.put("deliveryMethod", "PORTAL_ONLY");
+    body.put("recipientVersion", original.path("recipientVersion").asText());
+    call(brand, post(send).header("Idempotency-Key", UUID.randomUUID().toString()), body, 409);
+    assertThat(jdbc.queryForList("select id from cooperation_invitation where deal_id=?", id)).isEmpty();
+    body.put("recipientVersion", current.path("recipientVersion").asText());
+    call(brand, post(send).header("Idempotency-Key", UUID.randomUUID().toString()), body, 200);
+    assertThat(jdbc.queryForObject("select master_id from cooperation_deal where id=?", UUID.class, id))
+        .isEqualTo(master.getId());
+    var next = masters.saveAndFlush(CreatorMaster.builder().user(account(Role.CREATOR)).canonicalName("Next").build());
+    jdbc.update("update creator set master_id=? where id=?", next.getId(), channel.getId());
+    assertThat(call(brand, get(check), null, 200).path("data").path("blocked").asBoolean()).isTrue();
+  }
+
+  @Test
+  void connectRequestPersistsWithoutProposalAndRetriesOnce() throws Exception {
+    var channel = channel(true);
+    UUID id = UUID.fromString(create(List.of(relationship(channel))).path("id").asText());
+    var path = root() + "/" + id + "/connect-request";
+    var key = UUID.randomUUID().toString();
+    var body = Map.of("expectedRevision", 1, "message", "Hello", "deliveryMethod", "PORTAL_EMAIL");
+    var result = call(brand, post(path).header("Idempotency-Key", key), body, 200).path("data");
+    var retry = call(brand, post(path).header("Idempotency-Key", key), body, 200).path("data");
+    assertThat(retry.path("invitationId")).isEqualTo(result.path("invitationId"));
+    assertThat(jdbc.queryForList("""
+        select id from cooperation_invitation where deal_id=? and kind='CONNECT_REQUEST'
+        and message='Hello' and proposal_revision is null and status='PENDING'
+        """, UUID.class, id)).containsExactly(UUID.fromString(result.path("invitationId").asText()));
+    var draft = call(brand, post(root() + "/" + id + "/proposals").header("Idempotency-Key", "draft-after-connect"),
+        proposal(2, List.of(channel), 100000), 200).path("data");
+    assertThat(draft.path("proposalDraft").asBoolean()).isTrue();
+    assertThat(draft.path("brandResponseCount").asInt()).isZero();
+    assertThat(draft.hasNonNull("lastSentProposal")).isFalse();
+    assertThat(jdbc.queryForObject(
+        "select count(*) from cooperation_invitation where deal_id=? and kind='COLLABORATION_OFFER'",
+        Integer.class, id)).isZero();
+  }
+
   String root() {
     return "/campaigns/" + campaign + "/deals";
   }
@@ -161,6 +213,36 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
                         "maxRevisionRounds",
                         2))
             .toList());
+  }
+
+  @Test
+  void publishedVersionsIgnoreDealRevisionGapsAndUnsentDrafts() throws Exception {
+    var channel = channel(true);
+    var channels = List.of(channel);
+    UUID id = prepared(channels, 100000);
+    String brandPath = root() + "/" + id;
+    String creatorPath = "/creators/portal/cooperation-deals/" + id;
+    var draft = call(brand, get(brandPath), null, 200).path("data").path("proposal");
+    assertThat(draft.hasNonNull("displayVersion")).isFalse();
+    published(id, 2);
+    jdbc.update("update cooperation_deal set revision=3 where id=?", id);
+    call(creator, post(creatorPath + "/counteroffers").header("Idempotency-Key", "counter-version"),
+        proposal(3, channels, 150000), 200);
+    var detail = call(brand, get(brandPath), null, 200).path("data");
+    assertThat(detail.at("/previousSentProposal/displayVersion").asInt()).isEqualTo(1);
+    assertThat(detail.at("/lastSentProposal/displayVersion").asInt()).isEqualTo(2);
+    assertThat(detail.at("/proposal/revision").asInt()).isEqualTo(4);
+    call(brand, post(brandPath + "/proposals/prepare-signature").header("Idempotency-Key", "new-draft"),
+        proposal(4, channels, 170000), 200);
+    var history = call(brand, get(brandPath + "/history"), null, 200).at("/data/proposals");
+    var visible = call(creator, get(creatorPath + "/history"), null, 200).at("/data/proposals");
+    assertThat(history.size()).isEqualTo(3);
+    assertThat(history.get(2).hasNonNull("displayVersion")).isFalse();
+    assertThat(visible.size()).isEqualTo(2);
+    for (int i = 0; i < 2; i++) {
+      assertThat(history.get(i).path("displayVersion").asInt()).isEqualTo(i + 1);
+      assertThat(visible.get(i).path("displayVersion").asInt()).isEqualTo(i + 1);
+    }
   }
 
   UUID prepared(List<Creator> channels, int fee) throws Exception {
@@ -566,10 +648,120 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
     assertThat(count("collaboration")).isOne();
   }
 
+  // Simulate a legacy invitation whose delivery row is no longer available.
+  void published(UUID id, int revision) {
+    jdbc.update("""
+        insert into cooperation_history(id,deal_id,actor_id,action,revision,metadata,created_at)
+        select ?,deal_id,author_id,'INVITATION_CREATED',revision,'{}'::jsonb,created_at
+        from cooperation_proposal where deal_id=? and revision=?
+        """, UUID.randomUUID(), id, revision);
+  }
+
+  @Test
+  void commercialCopilotScopesVerificationToClaimant() throws Exception {
+    var channel=channel(true);
+    UUID claim=UUID.randomUUID();
+    jdbc.update("""
+        insert into creator_claim(id,creator_id,claimant_id,evidence_urls,note,status,created_at,updated_at)
+        values(?,?,?,'["https://private.example"]'::jsonb,'private note','PENDING',now(),now())
+        """,claim,channel.getId(),creator.getId());
+    var request=Map.of("requestId","claim","domain","COMMERCIAL","workflow","WF-04","locale","vi",
+        "context",Map.of("entityType","CHANNEL_CLAIM","entityId",claim),"question","Hồ sơ của tôi đang ở bước nào?");
+    var answer=call(creator,post("/copilot/chat"),request,200).path("data");
+    assertThat(answer.toString()).contains("chờ xét duyệt").doesNotContain("private.example","private note");
+    call(account(Role.CREATOR),post("/copilot/chat"),request,403);
+    call(brand,post("/copilot/chat"),request,403);
+    call(creator,post("/copilot/chat"),Map.of("requestId","channel","domain","COMMERCIAL","workflow","WF-04",
+        "context",Map.of("entityType","CHANNEL","entityId",channel.getId()),"question","Verify channel"),200);
+    assertThat(jdbc.queryForObject("select status from creator_claim where id=?",String.class,claim)).isEqualTo("PENDING");
+  }
+
+  @Test
+  void commercialCopilotUsesPublishedOffersWithoutWriting() throws Exception {
+    var channel = channel(true);
+    UUID id = prepared(List.of(channel), 100000);
+    published(id,2);
+    String path = "/creators/portal/cooperation-deals/"+id+"/counteroffers";
+    call(creator,post(path).header("Idempotency-Key","copilot-change"),proposal(2,List.of(channel),150000),200);
+    call(brand,post(root()+"/"+id+"/proposals/prepare-signature").header("Idempotency-Key","prepare"),
+        proposal(3,List.of(channel),180000),200);
+    var before = call(brand,get(root()+"/"+id),null,200).path("data");
+    var ownContext=Map.of("entityType","CREATOR_DEAL","entityId",id);
+    for (String query:List.of("Lời mời này có gì cần lưu ý?", "Brand vừa thay đổi những gì?", "Kiểm tra trùng lịch", "So sánh bảng giá")) {
+      var answer=call(creator,post("/copilot/chat"),Map.of("requestId",UUID.randomUUID(),"domain","COMMERCIAL",
+          "workflow","WF-02","context",ownContext,"question",query,"locale","vi"),200).path("data");
+      assertThat(answer.path("mode").asText()).isEqualTo("DETERMINISTIC");
+      assertThat(answer.toString()).doesNotContain("180.000","180000","remainingBudget","committedBudget");
+      if(query.startsWith("Brand")) assertThat(answer.toString()).contains("150.000","100.000");
+    }
+    for (String question:List.of("Creator vừa thay đổi những gì?", "Lịch sử thương lượng", "Tôi có đủ ngân sách để chốt không?", "Lời mời nào có nguy cơ hết hạn?")) {
+      var body = Map.of("requestId",UUID.randomUUID(),"domain","COMMERCIAL","workflow","WF-02",
+          "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",id),"question",question,"locale","vi");
+      var response=call(brand,post("/copilot/chat"),body,200).path("data");
+      assertThat(response.path("mode").asText()).isEqualTo("DETERMINISTIC");
+      assertThat(response.toString()).doesNotContain("180.000");
+      if (question.startsWith("Creator")) assertThat(response.toString()).contains("150.000","100.000");
+    }
+    assertThat(call(brand,get(root()+"/"+id),null,200).path("data")).isEqualTo(before);
+    var analysis=call(brand,post("/copilot/chat"),Map.of("requestId","analysis","domain","COMMERCIAL",
+        "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",id),
+        "question","Tôi có nên chấp nhận đề xuất này không?","locale","vi"),200).path("data");
+    assertThat(analysis.path("answer").asText()).contains("50.000").doesNotContain("180.000");
+    var selection=Map.of("campaignId",campaign,"selectedDealIds",List.of(id,id));
+    var scenario=call(brand,post("/copilot/chat"),Map.of("requestId","simulate","domain","COMMERCIAL",
+        "context",selection,"question","Nếu chốt tất cả thì còn bao nhiêu?","locale","vi"),200).path("data");
+    assertThat(scenario.path("answer").asText()).contains("150.000").doesNotContain("180.000");
+    var priorities=call(brand,post("/copilot/chat"),Map.of("requestId","priorities","domain","COMMERCIAL",
+        "context",selection,"question","Hôm nay tôi cần ưu tiên việc gì?","locale","vi"),200).path("data");
+    assertThat(priorities.path("answer").asText()).contains("đề xuất mới");
+    call(brand,post("/copilot/chat"),Map.of("requestId","foreign","domain","COMMERCIAL",
+        "context",Map.of("campaignId",campaign,"selectedDealIds",List.of(id,UUID.randomUUID())),
+        "question","Nếu chốt tất cả?","locale","vi"),403);
+    assertThat(call(brand,get(root()+"/"+id),null,200).path("data")).isEqualTo(before);
+    call(brand,post("/copilot/chat"),Map.of("requestId","other","domain","COMMERCIAL",
+        "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",UUID.randomUUID()),
+        "question","Lịch sử thương lượng"),404);
+  }
+
+  @Test
+  void onlyChangedPublishedOffersCount() throws Exception {
+    var c = channel(true);
+    UUID id = prepared(List.of(c), 100000);
+    String url = "/creators/portal/cooperation-deals/" + id;
+    call(creator, get(url), null, 404);
+    call(creator, post(url + "/accept"), Map.of("expectedRevision", 2), 409);
+    published(id, 2);
+    var rejected = call(brand, post(root()+"/"+id+"/proposals").header("Idempotency-Key","blocked"),
+        proposal(2,List.of(c),180000),409);
+    assertThat(rejected.path("code").asText()).isEqualTo("DEAL_DRAFT_NOT_ALLOWED");
+    var body = proposal(2, List.of(c), 150000);
+    for (int i=0; i<2; i++)
+      call(creator, post(url + "/counteroffers").header("Idempotency-Key", "retry"), body, 200);
+    call(brand, post(root()+"/"+id+"/proposals").header("Idempotency-Key","draft"),
+        proposal(3,List.of(c),180000),409);
+    call(brand, post(root()+"/"+id+"/proposals/prepare-signature").header("Idempotency-Key","prepare"),
+        proposal(3,List.of(c),180000),200);
+    var result = call(creator, get(url), null, 200).path("data");
+    assertThat(result.path("proposal").path("fee").asInt()).isEqualTo(150000);
+    assertThat(result.path("creatorResponseCount").asInt()).isOne();
+    assertThat(result.path("brandResponseCount").asInt()).isZero();
+    published(id, 4);
+    jdbc.update("""
+        insert into cooperation_proposal(id,deal_id,revision,author_id,kind,fee,currency,deliverables,terms,created_at,kpi_type,kpi_target)
+        select ?,deal_id,5,author_id,kind,fee,currency,deliverables,terms,created_at,kpi_type,kpi_target
+        from cooperation_proposal where deal_id=? and revision=4
+        """, UUID.randomUUID(), id);
+    published(id, 5);
+    result = call(creator, get(url), null, 200).path("data");
+    assertThat(result.path("brandResponseCount").asInt()).isOne();
+    assertThat(result.path("creatorResponseCount").asInt()).isOne();
+  }
+
   @Test
   void portalAcceptanceIsRevisionBoundAndCounterofferCannotSelfApprove() throws Exception {
     var c = channel(true);
     UUID id = prepared(List.of(c), 100000);
+    published(id, 2);
     call(
         creator,
         post("/creators/portal/cooperation-deals/" + id + "/accept"),
@@ -577,7 +769,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         200);
     call(
         brand,
-        post(root() + "/" + id + "/proposals").header("Idempotency-Key", "new-offer"),
+        post(root() + "/" + id + "/proposals/prepare-signature").header("Idempotency-Key", "new-offer"),
         proposal(2, List.of(c), 200000),
         200);
     call(
@@ -585,6 +777,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         post(root() + "/" + id + "/confirm").header("Idempotency-Key", "stale-accept"),
         Map.of("expectedRevision", 3, "agreementSource", "PORTAL"),
         409);
+    published(id, 3);
     call(
         creator,
         post("/creators/portal/cooperation-deals/" + id + "/counteroffers")
@@ -603,6 +796,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
   void acceptedPortalTermsCanBeConfirmed() throws Exception {
     var c = channel(true);
     UUID id = prepared(List.of(c), 100000);
+    published(id, 2);
     call(
         creator,
         post("/creators/portal/cooperation-deals/" + id + "/accept"),
@@ -633,6 +827,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
         200).path("data");
     assertThat(proposed.path("proposal").path("kpiType").asText()).isEqualTo("VIEWS");
     assertThat(proposed.path("proposal").path("kpiTarget").asLong()).isEqualTo(5000L);
+    published(id, 2);
     call(creator, post("/creators/portal/cooperation-deals/" + id + "/accept"),
         Map.of("expectedRevision", 2), 200);
     var confirmed = call(brand, post(root() + "/" + id + "/confirm")
@@ -972,6 +1167,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
     assertThat(call(brand, get("/cooperation-invitations/" + invitation + "/email-delivery"), null, 200).path("data").path("active").asBoolean()).isFalse();
     call(creator, post("/creators/portal/cooperation-deals/" + id + "/accept"), Map.of("expectedRevision", 2), 409);
     UUID other = prepared(List.of(channel(true)), 100000);
+    published(other, 2);
     var declined = call(creator, post("/creators/portal/cooperation-deals/" + other + "/decline"), Map.of("expectedRevision", 2), 200).path("data");
     assertThat(declined.path("status").asText()).isEqualTo("DECLINED");
     assertThat(count("collaboration")).isZero();
@@ -1221,7 +1417,7 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
             "select id from cooperation_email_job where invitation_id=?", UUID.class, inv);
     call(
         brand,
-        post(root() + "/" + id + "/proposals").header("Idempotency-Key", "replace"),
+        post(root() + "/" + id + "/proposals/prepare-signature").header("Idempotency-Key", "replace"),
         proposal(2, List.of(c), 150000),
         200);
     worker.process(job);

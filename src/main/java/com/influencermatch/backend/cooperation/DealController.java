@@ -17,6 +17,12 @@ import org.springframework.web.bind.annotation.*;
     description = "Channel-grouped proposals, consent and budget-safe confirmation")
 @SecurityRequirement(name = "BearerAuth")
 public class DealController {
+  @GetMapping("/cooperation/deals/{dealId}/ownership")
+  @PreAuthorize("hasAuthority('MANAGE_OWN_RELATIONSHIP')")
+  public ApiResponse<?> ownership(@PathVariable UUID dealId) {
+    return ApiResponse.ok(deals.ownership(dealId));
+  }
+
   final DealService deals;
   final CooperationDelivery delivery;
 
@@ -60,6 +66,25 @@ public class DealController {
     return ApiResponse.ok(deals.propose(campaignId, dealId, body, key));
   }
 
+  @PostMapping("/campaigns/{campaignId}/deals/{dealId}/proposals/prepare-signature")
+  @PreAuthorize("hasAuthority('MANAGE_OWN_RELATIONSHIP')")
+  public ApiResponse<?> prepareSignature(
+      @PathVariable UUID campaignId, @PathVariable UUID dealId,
+      @Valid @RequestBody CooperationDtos.Proposal body,
+      @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+    return ApiResponse.ok(deals.prepareSignature(campaignId, dealId, body, key));
+  }
+
+  @PostMapping("/campaigns/{campaignId}/deals/{dealId}/proposals/send")
+  @PreAuthorize("hasAuthority('MANAGE_OWN_RELATIONSHIP')")
+  public ApiResponse<?> proposeAndSend(
+      @PathVariable UUID campaignId,
+      @PathVariable UUID dealId,
+      @Valid @RequestBody CooperationDtos.ProposeAndSend body,
+      @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+    return ApiResponse.ok(deals.proposeAndSend(campaignId, dealId, body, key));
+  }
+
   @PostMapping("/campaigns/{campaignId}/deals/{dealId}/invitations")
   @PreAuthorize("hasAuthority('MANAGE_OWN_RELATIONSHIP')")
   public ApiResponse<?> send(
@@ -68,6 +93,26 @@ public class DealController {
       @Valid @RequestBody CooperationDtos.Send body,
       @RequestHeader(value = "Idempotency-Key", required = false) String key) {
     return ApiResponse.ok(deals.send(campaignId, dealId, body, key));
+  }
+
+  @PostMapping("/campaigns/{campaignId}/deals/{dealId}/connect-request")
+  @PreAuthorize("hasAuthority('MANAGE_OWN_RELATIONSHIP')")
+  public ApiResponse<?> sendConnectRequest(
+      @PathVariable UUID campaignId,
+      @PathVariable UUID dealId,
+      @Valid @RequestBody CooperationDtos.ConnectRequest body,
+      @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+    return ApiResponse.ok(deals.sendConnectRequest(campaignId, dealId, body, key));
+  }
+
+  @PostMapping("/campaigns/{campaignId}/deals/{dealId}/connect-request/withdraw")
+  @PreAuthorize("hasAuthority('MANAGE_OWN_RELATIONSHIP')")
+  public ApiResponse<?> withdrawConnectRequest(
+      @PathVariable UUID campaignId,
+      @PathVariable UUID dealId,
+      @Valid @RequestBody CooperationDtos.Revision body,
+      @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+    return ApiResponse.ok(deals.withdrawConnectRequest(campaignId, dealId, body, key));
   }
 
   @PostMapping("/campaigns/{campaignId}/deals/{dealId}/confirm")
@@ -84,6 +129,22 @@ public class DealController {
       @Valid @RequestBody CooperationDtos.Confirm body,
       @RequestHeader(value = "Idempotency-Key", required = false) String key) {
     return ApiResponse.ok(deals.confirm(campaignId, dealId, body, key));
+  }
+
+  @PostMapping("/campaigns/{campaignId}/deals/{dealId}/accept-counteroffer")
+  @PreAuthorize(
+      "hasAuthority('MANAGE_OWN_RELATIONSHIP') and hasAuthority('MANAGE_OWN_COLLABORATION')")
+  @Operation(
+      summary = "Brand accepts the latest Creator COUNTEROFFER directly",
+      description =
+          "Reuses finalizeDeal to create one PLANNED Collaboration on the exact COUNTEROFFER"
+              + " revision without issuing a dummy OFFER.")
+  public ApiResponse<?> acceptCounteroffer(
+      @PathVariable UUID campaignId,
+      @PathVariable UUID dealId,
+      @Valid @RequestBody CooperationDtos.Revision body,
+      @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+    return ApiResponse.ok(deals.acceptCounteroffer(campaignId, dealId, body, key));
   }
 
   @PostMapping("/campaigns/{campaignId}/deals/{dealId}/start")
@@ -185,6 +246,13 @@ public class DealController {
   public ApiResponse<?> decline(
       @PathVariable UUID id, @Valid @RequestBody CooperationDtos.Revision body) {
     return ApiResponse.ok(deals.respond(id, "decline", body));
+  }
+
+  @PostMapping("/creators/portal/cooperation-deals/{id}/connect-response")
+  @PreAuthorize("hasAuthority('RESPOND_OWN_COOPERATION')")
+  public ApiResponse<?> respondConnect(
+      @PathVariable UUID id, @Valid @RequestBody CooperationDtos.ConnectResponse body) {
+    return ApiResponse.ok(deals.respondConnectRequest(id, body));
   }
 
   @PostMapping("/creators/portal/cooperation-deals/{id}/counteroffers")

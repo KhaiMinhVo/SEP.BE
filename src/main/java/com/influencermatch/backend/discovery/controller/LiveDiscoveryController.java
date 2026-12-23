@@ -16,7 +16,7 @@ public class LiveDiscoveryController {
 
   @PostMapping("/{campaignId}/discovery/jobs")
   public ResponseEntity<ApiResponse<Map<String, Object>>> start(@PathVariable UUID campaignId,
-      @RequestHeader("Idempotency-Key") UUID requestId, @RequestBody DiscoverySearchRequest parameters) {
+      @RequestHeader("Idempotency-Key") UUID requestId, @jakarta.validation.Valid @RequestBody DiscoverySearchRequest parameters) {
     return ResponseEntity.accepted().body(ApiResponse.ok(discovery.start(campaignId, requestId, parameters)));
   }
 

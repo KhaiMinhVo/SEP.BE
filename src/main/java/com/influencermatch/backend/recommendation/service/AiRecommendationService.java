@@ -74,6 +74,9 @@ public class AiRecommendationService {
   @org.springframework.beans.factory.annotation.Autowired(required = false)
   private org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
+  @org.springframework.beans.factory.annotation.Autowired(required = false)
+  private FeeEstimationService feeEstimationService;
+
   private final com.influencermatch.backend.recommendation.engine.memory.M1HistoricalScorer m1Scorer =
       new com.influencermatch.backend.recommendation.engine.memory.M1HistoricalScorer();
 
@@ -87,6 +90,10 @@ public class AiRecommendationService {
 
   public void setJdbcTemplate(org.springframework.jdbc.core.JdbcTemplate jdbcTemplate) {
     this.jdbcTemplate = jdbcTemplate;
+  }
+
+  public void setFeeEstimationService(FeeEstimationService feeEstimationService) {
+    this.feeEstimationService = feeEstimationService;
   }
 
   public void setM1GateEnforced(boolean m1GateEnforced) {
@@ -671,9 +678,16 @@ public class AiRecommendationService {
       }
 
       // 9. Tích hợp XAI Engine cho Bảng chính (recommendations)
+      FeeEstimationService.BatchPricingContext mainPricingContext =
+          feeEstimationService != null
+              ? feeEstimationService.prepareBatchContext(
+                  topList.stream().map(FourMemoryTopsisEngine.EvaluatedCandidate::candidate).toList())
+              : FeeEstimationService.BatchPricingContext.empty();
       List<CreatorRecommendationItemDto> recommendationItems = new ArrayList<>();
       for (FourMemoryTopsisEngine.EvaluatedCandidate item : topList) {
         ScoreBreakdownDto breakdown = fourMemoryTopsisEngine.toScoreBreakdownDto(item);
+        breakdown.setM1EvidenceWarnings(m1Scorer.evaluate(historyProvider.apply(item.candidate()),
+            campaign.getObjective() != null ? campaign.getObjective().name() : "AWARENESS", scoringAsOf).warnings());
         ReasoningCardDto reasoning = fetchReasoningCard(item.candidate(), campaign, breakdown, item.confidence());
 
         Optional<ShortlistItem> shortlistItemOpt = shortlistItemRepository.findByCampaignIdAndCreatorId(
@@ -710,6 +724,10 @@ public class AiRecommendationService {
                 .isScoreReady(true)
                 .isProvisional(false)
                 .recommendationTier("HISTORY_SUPPORTED")
+                .feeEstimate(
+                    feeEstimationService != null
+                        ? feeEstimationService.estimate(campaign, item.candidate(), mainPricingContext)
+                        : null)
                 .build());
       }
 
@@ -746,9 +764,18 @@ public class AiRecommendationService {
       List<FourMemoryTopsisEngine.EvaluatedCandidate> topProvisional = sortedProvisional.stream().limit(effectiveLimit)
           .toList();
 
+      FeeEstimationService.BatchPricingContext provisionalPricingContext =
+          feeEstimationService != null
+              ? feeEstimationService.prepareBatchContext(
+                  topProvisional.stream()
+                      .map(FourMemoryTopsisEngine.EvaluatedCandidate::candidate)
+                      .toList())
+              : FeeEstimationService.BatchPricingContext.empty();
       List<CreatorRecommendationItemDto> provisionalItems = new ArrayList<>();
       for (FourMemoryTopsisEngine.EvaluatedCandidate item : topProvisional) {
         ScoreBreakdownDto breakdown = fourMemoryTopsisEngine.toScoreBreakdownDto(item);
+        breakdown.setM1EvidenceWarnings(m1Scorer.evaluate(historyProvider.apply(item.candidate()),
+            campaign.getObjective() != null ? campaign.getObjective().name() : "AWARENESS", scoringAsOf).warnings());
         ReasoningCardDto reasoning = fetchReasoningCard(item.candidate(), campaign, breakdown, item.confidence());
 
         Optional<ShortlistItem> shortlistItemOpt = shortlistItemRepository.findByCampaignIdAndCreatorId(
@@ -785,6 +812,11 @@ public class AiRecommendationService {
                 .isScoreReady(false)
                 .isProvisional(true)
                 .recommendationTier("LIMITED_HISTORY")
+                .feeEstimate(
+                    feeEstimationService != null
+                        ? feeEstimationService.estimate(
+                            campaign, item.candidate(), provisionalPricingContext)
+                        : null)
                 .build());
       }
 
@@ -871,7 +903,7 @@ public class AiRecommendationService {
                           .map(
                               com.influencermatch.backend.brand.model.BrandContext::getContextVersion)
                           .orElse(null))
-              .scoringPolicyVersion("sp01-evidence-v2")
+              .scoringPolicyVersion("sp01-evidence-v3-coverage")
               .scoringSnapshot(snapshotNode)
               .status("COMPLETED")
               .candidatesCount(allSnapshotItems.size())
@@ -1048,7 +1080,10 @@ public class AiRecommendationService {
     FourMemoryTopsisEngine.EvaluatedCandidate evaluated = fourMemoryTopsisEngine.evaluateSingle(cand, p0, campaign,
         pastCampaigns, patterns);
 
-    return fourMemoryTopsisEngine.toScoreBreakdownDto(evaluated);
+    ScoreBreakdownDto breakdown = fourMemoryTopsisEngine.toScoreBreakdownDto(evaluated);
+    breakdown.setM1EvidenceWarnings(m1Scorer.evaluate(pastCampaigns,
+        campaign.getObjective() != null ? campaign.getObjective().name() : "AWARENESS", LocalDateTime.now()).warnings());
+    return breakdown;
   }
 
   private ReasoningCardDto fetchReasoningCard(

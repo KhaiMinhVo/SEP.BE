@@ -206,4 +206,24 @@ public class CollaborationExecutionController {
       @RequestHeader("Idempotency-Key") String key) {
     return ApiResponse.ok(execution.legacyReview(id, body, key));
   }
+
+  @PostMapping("/payment-report")
+  @PreAuthorize("hasRole('BRAND') and hasAuthority('MANAGE_OWN_COLLABORATION')")
+  @Operation(summary = "Brand reports off-platform payment sent to Creator")
+  public ApiResponse<JsonNode> reportPayment(
+      @PathVariable UUID id,
+      @Valid @RequestBody ExecutionDtos.PaymentReport body,
+      @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+    return ApiResponse.ok(execution.reportPayment(id, body, key));
+  }
+
+  @PostMapping("/payment-confirm")
+  @PreAuthorize("hasRole('CREATOR') and hasAuthority('RESPOND_OWN_COOPERATION')")
+  @Operation(summary = "Creator confirms receipt or disputes off-platform payment")
+  public ApiResponse<JsonNode> confirmPayment(
+      @PathVariable UUID id,
+      @Valid @RequestBody ExecutionDtos.PaymentConfirmation body,
+      @RequestHeader(value = "Idempotency-Key", required = false) String key) {
+    return ApiResponse.ok(execution.confirmPayment(id, body, key));
+  }
 }

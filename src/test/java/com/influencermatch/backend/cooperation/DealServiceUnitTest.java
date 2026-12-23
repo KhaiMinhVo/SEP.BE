@@ -44,6 +44,7 @@ class DealServiceUnitTest {
   private ExecutionHistoryReader historyReader;
   private CreatorPortalProjection creatorProjection;
   private RecommendationContactPolicy contactPolicy;
+  private EContractClient eContract;
   private DealService service;
 
   private final Instant fixedNow = Instant.parse("2026-11-26T10:00:00Z");
@@ -70,10 +71,13 @@ class DealServiceUnitTest {
     historyReader = mock(ExecutionHistoryReader.class);
     creatorProjection = mock(CreatorPortalProjection.class);
     contactPolicy = mock(RecommendationContactPolicy.class);
+    eContract = mock(EContractClient.class);
+    when(eContract.enabled()).thenReturn(true);
 
     service = new DealService(
         store, locks, audit, executionSnapshot, delivery, historyReader, creatorProjection);
     ReflectionTestUtils.setField(service, "contactPolicy", contactPolicy);
+    ReflectionTestUtils.setField(service, "eContract", eContract);
     ReflectionTestUtils.setField(service, "em", mock(EntityManager.class));
 
     brandUser = TestActors.user(Role.BRAND);
@@ -142,6 +146,7 @@ class DealServiceUnitTest {
     p.put("kpi_type", "VIEWS");
     p.put("kpi_target", 10000L);
     p.put("created_at", Timestamp.from(fixedNow.minusSeconds(600)));
+    p.put("sent_at", Timestamp.from(fixedNow.minusSeconds(500)));
     return p;
   }
 
@@ -208,7 +213,7 @@ class DealServiceUnitTest {
       if (sql.contains("from campaign c join brand_profile b")) {
         return List.of(Map.of("name", "Summer", "status", campaignStatus, "business_name", "Acme"));
       }
-      if (sql.contains("from cooperation_proposal where deal_id=?")) {
+      if (sql.contains("from cooperation_proposal where deal_id=?") || sql.contains("from cooperation_proposal p where p.deal_id=?")) {
         return proposal == null ? List.of() : List.of(proposal);
       }
       if (sql.contains("select total_budget,currency from campaign")) {
@@ -255,6 +260,31 @@ class DealServiceUnitTest {
     when(db.queryForObject(anyString(), eq(BigDecimal.class), any(Object[].class))).thenReturn(BigDecimal.ZERO);
   }
 
+  @Test
+  void countsPublishedChangesPerSideAndIgnoresDraftAndDuplicate() {
+    TestActors.authenticate(brandUser);
+    var deal = dealRow("NEGOTIATING", 8L, null, null);
+    var first = proposalRow(2L, "OFFER", new BigDecimal("6000000"));
+    var draft = proposalRow(3L, "OFFER", new BigDecimal("6800000"));
+    draft.put("sent_at", null);
+    var counter = proposalRow(4L, "COUNTEROFFER", new BigDecimal("7000000"));
+    var brand = proposalRow(5L, "OFFER", new BigDecimal("6500000"));
+    var kpi = proposalRow(6L, "COUNTEROFFER", new BigDecimal("6500000.00"));
+    kpi.put("kpi_target", 8000L);
+    var duplicate = new LinkedHashMap<>(kpi);
+    duplicate.put("revision", 7L);
+    duplicate.put("kind", "OFFER");
+    var deadline = new LinkedHashMap<>(duplicate);
+    deadline.put("revision", 8L);
+    deadline.put("deliverables", "[{\"dueAt\":\"2027-01-05T00:00:00Z\"}]");
+    stubCommonDealQueries(deal, deadline, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.queryForList(contains("as sent_at"), eq(dealId)))
+        .thenReturn(List.of(first, draft, counter, brand, kpi, duplicate, deadline));
+    var view = service.view(deal);
+    assertThat(view.get("brandResponseCount")).isEqualTo(2);
+    assertThat(view.get("creatorResponseCount")).isEqualTo(2);
+  }
+
   // ===================== confirmDeal (6 UTCIDs) =====================
 
   @Test
@@ -264,6 +294,14 @@ class DealServiceUnitTest {
     Map<String, Object> deal = dealRow("NEGOTIATING", 2L, 2L, null);
     Map<String, Object> proposal = proposalRow(2L, "OFFER", new BigDecimal("5000000"));
     stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
 
     when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
       String sql = inv.getArgument(0);
@@ -332,6 +370,14 @@ class DealServiceUnitTest {
     Map<String, Object> deal = dealRow("NEGOTIATING", 3L, 2L, null);
     Map<String, Object> proposal = proposalRow(3L, "OFFER", new BigDecimal("5000000"));
     stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
 
     assertThatThrownBy(() -> service.confirm(
         campaignId, dealId, new CooperationDtos.Confirm(3L, "PORTAL", null, null, null, null), "confirm-key-4"))
@@ -347,6 +393,14 @@ class DealServiceUnitTest {
     Map<String, Object> deal = dealRow("NEGOTIATING", 2L, null, null);
     Map<String, Object> proposal = proposalRow(2L, "OFFER", new BigDecimal("5000000"));
     stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
 
     assertThatThrownBy(() -> service.confirm(
         campaignId,
@@ -386,6 +440,14 @@ class DealServiceUnitTest {
     Map<String, Object> deal = dealRow("NEGOTIATING", 2L, null, null);
     Map<String, Object> proposal = proposalRow(2L, "OFFER", new BigDecimal("5000000"));
     stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
 
     when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
       String sql = inv.getArgument(0);
@@ -413,6 +475,14 @@ class DealServiceUnitTest {
     Map<String, Object> deal = dealRow("NEGOTIATING", 2L, null, null);
     Map<String, Object> proposal = proposalRow(2L, "OFFER", new BigDecimal("5000000"));
     stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
 
     when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
       String sql = inv.getArgument(0);
@@ -440,6 +510,14 @@ class DealServiceUnitTest {
     Map<String, Object> deal = dealRow("NEGOTIATING", 2L, 2L, null);
     Map<String, Object> proposal = proposalRow(2L, "OFFER", new BigDecimal("5000000"));
     stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
 
     @SuppressWarnings("unchecked")
     Map<String, Object> res = (Map<String, Object>) service.respond(
@@ -457,6 +535,14 @@ class DealServiceUnitTest {
     Map<String, Object> deal = dealRow("NEGOTIATING", 3L, null, null);
     Map<String, Object> proposal = proposalRow(3L, "COUNTEROFFER", new BigDecimal("6000000"));
     stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
 
     assertThatThrownBy(() -> service.respond(dealId, "accept", new CooperationDtos.Revision(3L)))
         .isInstanceOfSatisfying(BusinessException.class,
@@ -471,6 +557,14 @@ class DealServiceUnitTest {
     Map<String, Object> deal = dealRow("NEGOTIATING", 4L, null, null);
     Map<String, Object> proposal = proposalRow(4L, "OFFER", new BigDecimal("5000000"));
     stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
 
     assertThatThrownBy(() -> service.respond(dealId, "accept", new CooperationDtos.Revision(2L)))
         .isInstanceOfSatisfying(BusinessException.class,
@@ -556,6 +650,14 @@ class DealServiceUnitTest {
     Map<String, Object> deal = dealRow("CONFIRMED", 3L, 2L, collaborationId);
     Map<String, Object> proposal = proposalRow(2L, "OFFER", new BigDecimal("5000000"));
     stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
 
     when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
       String sql = inv.getArgument(0);
@@ -610,6 +712,14 @@ class DealServiceUnitTest {
     Map<String, Object> deal = dealRow("CONFIRMED", 3L, 2L, collaborationId);
     Map<String, Object> proposal = proposalRow(2L, "OFFER", new BigDecimal("5000000"));
     stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
 
     when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
       String sql = inv.getArgument(0);
@@ -645,5 +755,275 @@ class DealServiceUnitTest {
         .isInstanceOfSatisfying(BusinessException.class,
             ex -> assertThat(ex.code()).isEqualTo(ErrorCode.DEAL_STATE_CONFLICT));
     verify(db, never()).update(startsWith("update cooperation_deal set status='CANCELLED'"), any(Object[].class));
+  }
+
+  @Test
+  @DisplayName("acceptCounteroffer [N]: Brand directly accepts Creator COUNTEROFFER, creates PLANNED collaboration & notifies Creator")
+  void acceptCounteroffer_confirmsLatestCounterofferAndCreatesPlannedCollaboration() {
+    TestActors.authenticate(brandUser);
+    Map<String, Object> deal = dealRow("NEGOTIATING", 2L, null, null);
+    Map<String, Object> proposal = proposalRow(2L, "COUNTEROFFER", new BigDecimal("4500000"));
+    proposal.put("author_id", creatorUser.getId());
+    stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
+
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      if (sql.startsWith("update cooperation_deal set status='CONFIRMED'")) {
+        deal.put("status", "CONFIRMED");
+        deal.put("collaboration_id", inv.getArgument(1));
+        deal.put("revision", 3L);
+      }
+      return 1;
+    });
+
+    var res = service.acceptCounteroffer(
+        campaignId, dealId, new CooperationDtos.Revision(2L), "idem-accept-counter-1");
+
+    assertThat(res.path("status").asText()).isEqualTo("CONFIRMED");
+    assertThat(res.path("acceptedRevision").asLong()).isEqualTo(2L);
+    verify(db).update(startsWith("insert into collaboration("), any(Object[].class));
+  }
+
+  @Test
+  @DisplayName("acceptCounteroffer [A]: Rejects when latest proposal is OFFER instead of COUNTEROFFER")
+  void acceptCounteroffer_rejectsWhenLatestProposalIsOffer() {
+    TestActors.authenticate(brandUser);
+    Map<String, Object> deal = dealRow("NEGOTIATING", 2L, null, null);
+    Map<String, Object> proposal = proposalRow(2L, "OFFER", new BigDecimal("4500000"));
+    stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
+
+    assertThatThrownBy(() -> service.acceptCounteroffer(
+        campaignId, dealId, new CooperationDtos.Revision(2L), "idem-accept-counter-2"))
+        .isInstanceOfSatisfying(BusinessException.class,
+            ex -> assertThat(ex.code()).isEqualTo(ErrorCode.DEAL_STATE_CONFLICT));
+    verify(db, never()).update(startsWith("insert into collaboration("), any(Object[].class));
+  }
+
+  @Test
+  @DisplayName("acceptCounteroffer [A]: Rejects when COUNTEROFFER fee exceeds remaining campaign budget")
+  void acceptCounteroffer_rejectsWhenBudgetExceeded() {
+    TestActors.authenticate(brandUser);
+    Map<String, Object> deal = dealRow("NEGOTIATING", 2L, null, null);
+    Map<String, Object> proposal = proposalRow(2L, "COUNTEROFFER", new BigDecimal("12000000"));
+    proposal.put("author_id", creatorUser.getId());
+    stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(anyString(), any(Object[].class))).thenAnswer(inv -> {
+      String sql = inv.getArgument(0);
+      if (sql.startsWith("update cooperation_deal set accepted_revision")) {
+        deal.put("accepted_revision", 2L);
+        deal.put("accepted_by", creatorUser.getId());
+      }
+      return 1;
+    });
+
+    assertThatThrownBy(() -> service.acceptCounteroffer(
+        campaignId, dealId, new CooperationDtos.Revision(2L), "idem-accept-counter-3"))
+        .isInstanceOfSatisfying(BusinessException.class,
+            ex -> assertThat(ex.code()).isEqualTo(ErrorCode.DEAL_BUDGET_EXCEEDED));
+    verify(db, never()).update(startsWith("insert into collaboration("), any(Object[].class));
+  }
+
+  @Test
+  @DisplayName("sendConnectRequest [N]: Enforces RecommendationContactPolicy, enqueues Connect Request without creating Collaboration")
+  void sendConnectRequest_enforcesRecommendationGateAndEnqueuesWithoutCollaboration() {
+    TestActors.authenticate(brandUser);
+    Map<String, Object> deal = dealRow("CONTACTED", 1L, null, null);
+    stubCommonDealQueries(deal, null, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    UUID invId = UUID.randomUUID();
+    when(delivery.enqueueConnect(any(), any(), any())).thenReturn(Map.of(
+        "invitationId", invId, "dealId", dealId, "kind", "CONNECT_REQUEST", "emailStatus", "QUEUED", "deliveryMethod", "PORTAL_EMAIL"));
+
+    var res = service.sendConnectRequest(
+        campaignId, dealId, new CooperationDtos.ConnectRequest(1L, "PORTAL_EMAIL", "Hi creator"), "idem-conn-1");
+
+    assertThat(res.path("kind").asText()).isEqualTo("CONNECT_REQUEST");
+    verify(contactPolicy).requirePreviouslyEvaluated(eq(campaignId), anyList());
+    verify(delivery).enqueueConnect(any(), eq("Hi creator"), eq("PORTAL_EMAIL"));
+    verify(db, never()).update(startsWith("insert into collaboration("), any(Object[].class));
+  }
+
+  @Test
+  @DisplayName("sendConnectRequest [A]: Rejects when RecommendationContactPolicy blocks unevaluated channel")
+  void sendConnectRequest_rejectsWhenRecommendationGateFails() {
+    TestActors.authenticate(brandUser);
+    Map<String, Object> deal = dealRow("CONTACTED", 1L, null, null);
+    stubCommonDealQueries(deal, null, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    doThrow(new BusinessException(ErrorCode.RECOMMENDATION_REQUIRED, "Not evaluated"))
+        .when(contactPolicy).requirePreviouslyEvaluated(eq(campaignId), anyList());
+
+    assertThatThrownBy(() -> service.sendConnectRequest(
+        campaignId, dealId, new CooperationDtos.ConnectRequest(1L, "PORTAL_EMAIL", "Hi"), "idem-conn-2"))
+        .isInstanceOfSatisfying(BusinessException.class,
+            ex -> assertThat(ex.code()).isEqualTo(ErrorCode.RECOMMENDATION_REQUIRED));
+    verify(delivery, never()).enqueueConnect(any(), any(), any());
+  }
+
+  @Test
+  @DisplayName("respondConnectRequest [N]: INTERESTED keeps deal CONTACTED and does not create Collaboration")
+  void respondConnectRequest_interestedKeepsContactedAndDoesNotCreateCollaboration() {
+    TestActors.authenticate(creatorUser);
+    Map<String, Object> deal = dealRow("CONTACTED", 2L, null, null);
+    stubCommonDealQueries(deal, null, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    UUID invId = UUID.randomUUID();
+    Map<String, Object> invite = new LinkedHashMap<>();
+    invite.put("id", invId);
+    invite.put("status", "PENDING");
+    invite.put("expires_at", java.sql.Timestamp.from(Instant.parse("2026-12-20T12:00:00Z")));
+    when(db.queryForList(contains("kind='CONNECT_REQUEST'"), eq(dealId))).thenReturn(List.of(invite));
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> res = (Map<String, Object>) service.respondConnectRequest(
+        dealId, new CooperationDtos.ConnectResponse(2L, "INTERESTED", "Send me the offer"));
+
+    assertThat(res.get("status")).isEqualTo("CONTACTED");
+    verify(db).update(startsWith("update cooperation_invitation set status=?"), eq("INTERESTED"), eq("Send me the offer"), any(), eq(invId));
+    verify(db, never()).update(startsWith("insert into collaboration("), any(Object[].class));
+  }
+
+  @Test
+  @DisplayName("respondConnectRequest [N]: DECLINED closes deal to prevent further offers")
+  void respondConnectRequest_declinedClosesDealToPreventFurtherOffers() {
+    TestActors.authenticate(creatorUser);
+    Map<String, Object> deal = dealRow("CONTACTED", 2L, null, null);
+    stubCommonDealQueries(deal, null, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    UUID invId = UUID.randomUUID();
+    Map<String, Object> invite = new LinkedHashMap<>();
+    invite.put("id", invId);
+    invite.put("status", "PENDING");
+    invite.put("expires_at", java.sql.Timestamp.from(Instant.parse("2026-12-20T12:00:00Z")));
+    when(db.queryForList(contains("kind='CONNECT_REQUEST'"), eq(dealId))).thenReturn(List.of(invite));
+    when(db.update(startsWith("update cooperation_deal set status='DECLINED'"), any(), eq(dealId)))
+        .thenAnswer(inv -> { deal.put("status", "DECLINED"); return 1; });
+
+    @SuppressWarnings("unchecked")
+    Map<String, Object> res = (Map<String, Object>) service.respondConnectRequest(
+        dealId, new CooperationDtos.ConnectResponse(2L, "DECLINED", "Not a fit"));
+
+    assertThat(res.get("status")).isEqualTo("DECLINED");
+    verify(db).update(startsWith("update cooperation_invitation set status=?"), eq("DECLINED"), eq("Not a fit"), any(), eq(invId));
+  }
+
+  @Test
+  @DisplayName("respondConnectRequest [A]: Rejects expired or withdrawn connect request")
+  void respondConnectRequest_rejectsExpiredOrWithdrawnInvitation() {
+    TestActors.authenticate(creatorUser);
+    Map<String, Object> deal = dealRow("CONTACTED", 2L, null, null);
+    stubCommonDealQueries(deal, null, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    UUID invId = UUID.randomUUID();
+    Map<String, Object> expiredInvite = new LinkedHashMap<>();
+    expiredInvite.put("id", invId);
+    expiredInvite.put("status", "PENDING");
+    expiredInvite.put("expires_at", java.sql.Timestamp.from(Instant.parse("2020-01-01T00:00:00Z")));
+    when(db.queryForList(contains("kind='CONNECT_REQUEST'"), eq(dealId))).thenReturn(List.of(expiredInvite));
+
+    assertThatThrownBy(() -> service.respondConnectRequest(
+        dealId, new CooperationDtos.ConnectResponse(2L, "INTERESTED", null)))
+        .isInstanceOfSatisfying(BusinessException.class,
+            ex -> assertThat(ex.code()).isEqualTo(ErrorCode.DEAL_STATE_CONFLICT));
+  }
+
+  @Test
+  @DisplayName("withdrawConnectRequest [N]: Marks PENDING connect request WITHDRAWN and cancels email job")
+  void withdrawConnectRequest_marksPendingWithdrawnAndCancelsEmailJob() {
+    TestActors.authenticate(brandUser);
+    Map<String, Object> deal = dealRow("CONTACTED", 2L, null, null);
+    stubCommonDealQueries(deal, null, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    UUID invId = UUID.randomUUID();
+    when(db.queryForList(contains("and status='PENDING'"), eq(dealId))).thenReturn(List.of(Map.of("id", invId)));
+
+    var res = service.withdrawConnectRequest(campaignId, dealId, new CooperationDtos.Revision(2L), "idem-withdraw-1");
+
+    assertThat(res.path("status").asText()).isEqualTo("CONTACTED");
+    verify(db).update(startsWith("update cooperation_invitation set status='WITHDRAWN'"), any(), eq(invId));
+    verify(db).update(startsWith("update cooperation_email_job set status='CANCELLED'"), eq(invId));
+  }
+
+  @Test
+  @DisplayName("proposeAndSend [N]: Atomically saves OFFER and dispatches invitation in one call")
+  void proposeAndSend_savesOfferAndEnqueuesInvitationInOneTransaction() {
+    TestActors.authenticate(brandUser);
+    Map<String, Object> deal = dealRow("NEGOTIATING", 2L, null, null);
+    Map<String, Object> proposal = proposalRow(2L, "COUNTEROFFER", new BigDecimal("6000000"));
+    stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(startsWith("update cooperation_deal set revision=?,status='NEGOTIATING'"), any(), any(), any()))
+        .thenAnswer(inv -> {
+          deal.put("revision", 3L);
+          proposal.put("revision", 3L);
+          proposal.put("kind", "OFFER");
+          proposal.put("fee", new BigDecimal("5500000"));
+          return 1;
+        });
+    UUID invId = UUID.randomUUID();
+    when(delivery.enqueue(any(), any(), eq("PORTAL_EMAIL"))).thenReturn(Map.of(
+        "invitationId", invId, "dealId", dealId, "proposalRevision", 3L, "emailStatus", "QUEUED", "deliveryMethod", "PORTAL_EMAIL"));
+
+    var body = new CooperationDtos.ProposeAndSend(
+        new CooperationDtos.Proposal(
+            2L,
+            new BigDecimal("5500000"),
+            "VND",
+            List.of(new CooperationDtos.Deliverable(creatorId, "TikTok Video", 2, Instant.parse("2026-12-25T10:00:00Z"), List.of("Logo"), 3)),
+            "Updated fee 5.5M",
+            null,
+            null),
+        "PORTAL_EMAIL");
+
+    var res = service.proposeAndSend(campaignId, dealId, body, "idem-prop-send-1");
+
+    assertThat(res.path("delivery").path("proposalRevision").asLong()).isEqualTo(3L);
+    verify(delivery).enqueue(any(), any(), eq("PORTAL_EMAIL"));
+  }
+
+  @Test
+  @DisplayName("proposeAndSend [A]: Fails on budget check before dispatching invitation")
+  void proposeAndSend_rejectsWhenBudgetExceededWithoutSending() {
+    TestActors.authenticate(brandUser);
+    Map<String, Object> deal = dealRow("NEGOTIATING", 2L, null, null);
+    Map<String, Object> proposal = proposalRow(2L, "COUNTEROFFER", new BigDecimal("6000000"));
+    stubCommonDealQueries(deal, proposal, "ACTIVE", new BigDecimal("10000000"), "SINGLE", List.of(), "PLANNED", 1L);
+    when(db.update(startsWith("update cooperation_deal set revision=?,status='NEGOTIATING'"), any(), any(), any()))
+        .thenAnswer(inv -> {
+          deal.put("revision", 3L);
+          proposal.put("revision", 3L);
+          proposal.put("kind", "OFFER");
+          proposal.put("fee", new BigDecimal("12000000"));
+          return 1;
+        });
+
+    var body = new CooperationDtos.ProposeAndSend(
+        new CooperationDtos.Proposal(
+            2L,
+            new BigDecimal("12000000"),
+            "VND",
+            List.of(new CooperationDtos.Deliverable(creatorId, "TikTok Video", 2, Instant.parse("2026-12-25T10:00:00Z"), List.of("Logo"), 3)),
+            "Over budget",
+            null,
+            null),
+        "PORTAL_EMAIL");
+
+    assertThatThrownBy(() -> service.proposeAndSend(campaignId, dealId, body, "idem-prop-send-2"))
+        .isInstanceOfSatisfying(BusinessException.class,
+            ex -> assertThat(ex.code()).isEqualTo(ErrorCode.DEAL_BUDGET_EXCEEDED));
+    verify(delivery, never()).enqueue(any(), any(), any());
   }
 }

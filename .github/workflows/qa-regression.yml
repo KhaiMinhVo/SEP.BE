@@ -1,0 +1,84 @@
+name: BM04 regression evidence
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-qa-regression
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: staging
+    env:
+      QA_BASE_URL: https://www.influencermatch.site
+      QA_EVIDENCE_DIR: ${{ github.workspace }}/qa-evidence
+      QA_BRAND_EMAIL: ${{ secrets.QA_BRAND_EMAIL }}
+      QA_BRAND_PASSWORD: ${{ secrets.QA_BRAND_PASSWORD }}
+      QA_MANAGER_EMAIL: ${{ secrets.QA_MANAGER_EMAIL }}
+      QA_MANAGER_PASSWORD: ${{ secrets.QA_MANAGER_PASSWORD }}
+      QA_CREATOR_EMAIL: ${{ secrets.QA_CREATOR_EMAIL }}
+      QA_CREATOR_PASSWORD: ${{ secrets.QA_CREATOR_PASSWORD }}
+      QA_PLAYWRIGHT_MODULE: playwright
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Record run identity
+        run: |
+          mkdir -p qa-evidence
+          printf '%s\n' "$GITHUB_SHA" > qa-evidence/commit-sha.txt
+          printf '%s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" > qa-evidence/ci-run-url.txt
+      - name: Run existing JUnit and isolated PostgreSQL suites
+        id: junit
+        continue-on-error: true
+        run: mvn --batch-mode -DforkedProcessExitTimeoutInSeconds=10 test > qa-evidence/maven.log 2>&1
+      - name: Install pinned Playwright
+        run: |
+          npm install --prefix qa --no-package-lock playwright@1.65.0
+          cd qa
+          npx playwright install --with-deps chromium
+      - name: Execute live checks serially to preserve test sessions
+        id: live
+        continue-on-error: true
+        run: |
+          : "${QA_BRAND_EMAIL:?Missing staging Brand secret}"
+          : "${QA_BRAND_PASSWORD:?Missing staging Brand password secret}"
+          : "${QA_MANAGER_EMAIL:?Missing staging manager secret}"
+          : "${QA_MANAGER_PASSWORD:?Missing staging manager password secret}"
+          : "${QA_CREATOR_EMAIL:?Missing staging Creator secret}"
+          : "${QA_CREATOR_PASSWORD:?Missing staging Creator password secret}"
+          failed=0
+          for script in live api-regression browser-regression performance; do
+            node "qa/$script.cjs" > "qa-evidence/$script.log" 2>&1 || failed=1
+          done
+          exit "$failed"
+      - name: Enforce 121 distinct BM04-counted executions
+        if: always()
+        run: python3 qa/verify_bm04.py --minimum 121
+      - name: Upload raw evidence and ID mappings
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bm04-regression-${{ github.sha }}
+          path: |
+            qa-evidence/
+            target/surefire-reports/
+          retention-days: 14
+      - name: Fail on execution errors
+        if: always()
+        env:
+          JUNIT_OUTCOME: ${{ steps.junit.outcome }}
+          LIVE_OUTCOME: ${{ steps.live.outcome }}
+        run: test "$JUNIT_OUTCOME" = success && test "$LIVE_OUTCOME" = success

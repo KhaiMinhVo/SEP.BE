@@ -44,6 +44,21 @@ public class SmtpVerificationEmailSender implements VerificationEmailSender {
   }
 
   @Override
+  public void sendSignatureCode(String email, String code, String name, String campaign, String brand, String fee) {
+    deliverHtml(email, "[InfluencerMatch] Mã xác thực chữ ký hợp đồng", """
+        Xin chào %s,
+
+        Bạn vừa thực hiện ký hợp đồng hợp tác trên InfluencerMatch.
+        Chiến dịch: %s
+        Thương hiệu: %s
+        Giá trị hợp đồng: %s
+
+        Mã xác thực của bạn là %s
+        Mã có hiệu lực trong 5 phút. Không chia sẻ mã này cho bất kỳ ai.
+        Nếu bạn không thực hiện thao tác trên, hãy liên hệ bộ phận hỗ trợ.
+        """.formatted(name, campaign, brand, fee, code), SignatureCodeEmail.html(name, campaign, brand, fee, code));
+  }
+  @Override
   public void sendContractCode(String email,String code) {
     deliver(email,"InfluencerMatch - Xác thực hợp đồng","Mã OTP của bạn là "+code+". Mã có hiệu lực 5 phút.");
   }

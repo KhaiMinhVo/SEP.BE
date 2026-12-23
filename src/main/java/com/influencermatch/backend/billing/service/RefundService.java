@@ -50,7 +50,7 @@ public class RefundService {
     if (before != RefundStatus.REQUESTED && !(exception && before == RefundStatus.NONE))
       throw new ValidationException("Only a requested refund can be approved");
     String reason = text(request == null ? null : request.reason(), 1000, "Approval reason");
-    if (!exception) {
+    if (!exception || p.getTopupKind() != null) {
       eligible(p, p.getRefundRequestedAt());
     }
     if (exception) p.setRefundExceptionType(request.exceptionType().name());
@@ -63,7 +63,7 @@ public class RefundService {
     p.setRefundApprovedAt(now());
     p.setRefundApprovedBy(Permissions.actor().getId());
     p.setRefundDecisionReason(reason);
-    p.getSubscription().setRefundHold(true);
+    if (p.getTopupKind() == null || p.isTopupApplied()) p.getSubscription().setRefundHold(true);
     record(p, "APPROVE_REFUND", before, reason);
     return RefundDetails.from(p);
   }
@@ -86,7 +86,7 @@ public class RefundService {
     Payment p = lock(id, false);
     requirePaid(p);
     if ((p.getRefundStatus() != RefundStatus.APPROVED && p.getRefundStatus() != RefundStatus.GATEWAY_FAILED)
-        || !p.getSubscription().isRefundHold())
+        || ((p.getTopupKind() == null || p.isTopupApplied()) && !p.getSubscription().isRefundHold()))
       throw new ValidationException("Refund must be approved and access held before confirmation");
     if (request == null || request.amount() == null || request.amount().signum() <= 0
         || p.getAmount().compareTo(request.amount()) != 0
@@ -110,8 +110,21 @@ public class RefundService {
     p.setStatus(PaymentStatus.REFUNDED);
     p.setRefundedAt(now());
     p.setRefundCompletedBy(actor);
-    p.getSubscription().setStatus(SubscriptionStatus.CANCELLED);
-    p.getSubscription().setCancelAtPeriodEnd(false);
+    if (p.getTopupKind() != null) {
+      if (p.isTopupApplied()) ensureTopupUnused(p);
+      var s = p.getSubscription();
+      if (p.isTopupApplied()) {
+        switch (p.getTopupKind()) {
+          case "CAMPAIGN" -> s.setPurchasedCampaignQuota(s.getPurchasedCampaignQuota() - p.getTopupUnits());
+          case "RECOMMENDATION" -> s.setPurchasedRecommendationQuota(s.getPurchasedRecommendationQuota() - p.getTopupUnits());
+          case "REFRESH" -> s.setPurchasedRefreshQuota(s.getPurchasedRefreshQuota() - p.getTopupUnits());
+          default -> throw new ValidationException("Unknown quota type");
+        }
+      }
+    } else {
+      p.getSubscription().setStatus(SubscriptionStatus.CANCELLED);
+      p.getSubscription().setCancelAtPeriodEnd(false);
+    }
     p.getSubscription().setRefundHold(false);
   }
 
@@ -144,10 +157,29 @@ public class RefundService {
         || requestedAt.isAfter(p.getPaidAt().plusHours(24)))
       throw new ValidationException("Refund must be requested within 24 hours of payment");
     var s = p.getSubscription();
+    if (p.getTopupKind() != null) {
+      if (!p.isTopupApplied()) return;
+      if (s.getStatus() != SubscriptionStatus.ACTIVE || s.isRefundHold())
+        throw new ValidationException("Only an active quota pack can be refunded");
+      ensureTopupUnused(p);
+      return;
+    }
     if (s.getStatus() != SubscriptionStatus.ACTIVE || s.isRefundHold()
         || s.getExpirationDate().isBefore(now().toLocalDate())
         || s.getUsedCampaignQuota() > 0 || s.getUsedRecommendationQuota() > 0 || s.getUsedRefreshQuota() > 0)
       throw new ValidationException("Only an active subscription with no used benefits is refundable");
+  }
+
+  private void ensureTopupUnused(Payment p) {
+    var s = p.getSubscription();
+    int remainingWithoutPack = switch (p.getTopupKind()) {
+      case "CAMPAIGN" -> s.getPurchasedCampaignQuota() - s.getUsedCampaignQuota();
+      case "RECOMMENDATION" -> s.getPurchasedRecommendationQuota() - s.getUsedRecommendationQuota();
+      case "REFRESH" -> s.getPurchasedRefreshQuota() - s.getUsedRefreshQuota();
+      default -> throw new ValidationException("Unknown quota type");
+    };
+    if (p.getTopupUnits() == null || remainingWithoutPack < p.getTopupUnits())
+      throw new ValidationException("The purchased quota has already been used");
   }
 
   private String text(String value, int max, String field) {

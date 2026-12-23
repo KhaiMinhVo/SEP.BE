@@ -31,6 +31,17 @@ public class CreatorPortalProfiles {
     return Permissions.actor().getId();
   }
 
+  String avatarUrl() {
+    return db.queryForObject("select creator_avatar_url from \"user\" where id=?", String.class, actor());
+  }
+
+  @Transactional
+  public void saveAvatar(String url) {
+    db.queryForObject("select id from \"user\" where id=? for update", UUID.class, actor());
+    guard(Permission.MANAGE_OWN_CREATOR_PROFILE);
+    db.update("update \"user\" set creator_avatar_url=? where id=?", url, actor());
+  }
+
   void guard(Permission permission) {
     Permissions.require(permission);
     var u =

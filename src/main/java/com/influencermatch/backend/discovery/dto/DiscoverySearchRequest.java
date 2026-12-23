@@ -22,16 +22,16 @@ public class DiscoverySearchRequest {
     @Builder.Default
     private Integer size = 20;
     
-    private Long minFollowers;
-    private Long maxFollowers;
+    @jakarta.validation.constraints.PositiveOrZero private Long minFollowers;
+    @jakarta.validation.constraints.PositiveOrZero private Long maxFollowers;
     private String niche;
     private String platform;
     private String tier;
-    private java.math.BigDecimal minEr;
-    private java.math.BigDecimal maxEr;
+    @jakarta.validation.constraints.PositiveOrZero private java.math.BigDecimal minEr;
+    @jakarta.validation.constraints.PositiveOrZero private java.math.BigDecimal maxEr;
     private Boolean isClaimed;
-    private java.math.BigDecimal minFee;
-    private java.math.BigDecimal maxFee;
+    @jakarta.validation.constraints.PositiveOrZero private java.math.BigDecimal minFee;
+    @jakarta.validation.constraints.PositiveOrZero private java.math.BigDecimal maxFee;
     private String sortBy;
     private DiscoveryScope scope;
     private String relaxDimension;

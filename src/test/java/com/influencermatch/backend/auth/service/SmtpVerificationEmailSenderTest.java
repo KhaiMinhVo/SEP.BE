@@ -34,6 +34,21 @@ class SmtpVerificationEmailSenderTest {
     assertThat(mime.getSubject()).isEqualTo(EmailVerificationTemplate.SUBJECT).doesNotContain("000042");
     assertThat(mimeContent(mime)).contains("text/plain", "text/html", "UTF-8", "000042", "10 phút", "mã mới nhất", "Không chia sẻ");
   }
+  @Test void signatureEmailHasPlainAndEscapedHtmlAlternatives() throws Exception {
+    when(provider.getIfAvailable()).thenReturn(mail);
+    when(provider.getObject()).thenReturn(mail);
+    var mime = new jakarta.mail.internet.MimeMessage(jakarta.mail.Session.getInstance(new java.util.Properties()));
+    when(mail.createMimeMessage()).thenReturn(mime);
+    new SmtpVerificationEmailSender(provider,true,"smtp.test","from@example.test",secret)
+        .sendSignatureCode("to@example.test","001234","Khải","<Sale>","A & B","3.330.000 VNĐ");
+    verify(mail).send(mime);
+    mime.saveChanges();
+    assertThat(mime.getSubject()).doesNotContain("001234");
+    assertThat(mimeContent(mime)).contains("text/plain","text/html","&lt;Sale&gt;","A &amp; B","5 phút","001234");
+    assertThat(SignatureCodeEmail.html("Khải","<Sale>","A & B","3.330.000 VNĐ","001234"))
+        .doesNotContain("<Sale>").containsOnlyOnce("001234");
+  }
+
   @Test void smtpErrorsAreMappedWithoutLeakingServerDetails() {
     when(provider.getIfAvailable()).thenReturn(mail);when(provider.getObject()).thenReturn(mail);
     var mime = new jakarta.mail.internet.MimeMessage(jakarta.mail.Session.getInstance(new java.util.Properties()));

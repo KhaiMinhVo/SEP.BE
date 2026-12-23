@@ -604,6 +604,62 @@ public class CampaignHistoryService {
     }
   }
 
+  public LearningSummary learningSummary(UUID id) {
+    q.access(false);
+    q.owned(id);
+    var collabStats = q.one("""
+        select
+          count(*) filter (where status='COMPLETED')::int completed_count,
+          count(*) filter (where status='CANCELLED')::int cancelled_count,
+          count(*) filter (where status='TERMINATED')::int terminated_count
+        from collaboration where campaign_id=?
+        """, id);
+    var evidenceStats = q.one("""
+        with latest_per_root as (
+          select distinct on (coalesce(h.evidence_root_id, h.id))
+            h.collaboration_id,
+            h.creator_id,
+            h.status as evidence_status,
+            coalesce(h.business_occurred_at, h.recorded_at) as event_time,
+            c.status as collab_status
+          from historical_campaign h
+          join collaboration c on c.id=h.collaboration_id
+          where c.campaign_id=?
+          order by coalesce(h.evidence_root_id, h.id), coalesce(h.revision_number, 1) desc
+        )
+        select
+          count(distinct collaboration_id)::int recorded_evidence,
+          count(distinct collaboration_id) filter (
+            where upper(coalesce(evidence_status, ''))='ACTIVE'
+              and collab_status='COMPLETED'
+              and event_time >= now() - interval '24 months'
+          )::int m1_eligible,
+          count(distinct creator_id) filter (
+            where upper(coalesce(evidence_status, ''))='ACTIVE'
+              and collab_status='COMPLETED'
+              and event_time >= now() - interval '24 months'
+          )::int eligible_creators
+        from latest_per_root
+        """, id);
+    int completed = ((Number) collabStats.get("completed_count")).intValue();
+    int cancelled = ((Number) collabStats.get("cancelled_count")).intValue();
+    int terminated = ((Number) collabStats.get("terminated_count")).intValue();
+    int recorded = ((Number) evidenceStats.get("recorded_evidence")).intValue();
+    int m1Eligible = ((Number) evidenceStats.get("m1_eligible")).intValue();
+    int eligibleCreators = ((Number) evidenceStats.get("eligible_creators")).intValue();
+    int excluded = cancelled + terminated + Math.max(0, completed - m1Eligible);
+    return new LearningSummary(
+        completed,
+        recorded,
+        m1Eligible,
+        excluded,
+        cancelled,
+        terminated,
+        eligibleCreators,
+        "24 tháng gần nhất",
+        "Chỉ hợp tác đã hoàn tất và có bằng chứng hiệu lực trong 24 tháng gần nhất mới đủ điều kiện sử dụng; hợp tác bị hủy, dừng giữa chừng và trạng thái thanh toán không được đưa vào.");
+  }
+
   static String hash(String value) {
     try {
       return HexFormat.of()

@@ -405,16 +405,21 @@ class TikTokOAuthPostgresIntegrationTest extends TikTokTestSupport {
 
   @Test
   void cleanupDoesNotChangeOtherSessionsOrBusinessData() throws Exception {
-    when(crawler.resolveTikTokIdentity(anyString(), anyString())).thenReturn(null);
     var first = start(Map.of("creatorId", channel.getId()));
     callback(first, 200);
+    assertThat(row(first.id())).contains("COMPLETED");
+
+    var expiredEligible = start(Map.of("creatorId", channel.getId()));
     now = now.plusSeconds(300);
-    var second = start(Map.of("creatorId", channel.getId()));
+    var nonExpired = start(Map.of("creatorId", channel.getId()));
+
     String before = businessRows();
     now = now.plusSeconds(300);
-    store.expire();
+    assertThat(store.expire()).isPositive();
+
+    assertThat(row(expiredEligible.id())).contains("EXPIRED");
     assertThat(row(first.id())).contains("COMPLETED");
-    assertThat(row(second.id())).contains("NEW");
+    assertThat(row(nonExpired.id())).contains("NEW");
     assertThat(businessRows()).isEqualTo(before);
   }
 

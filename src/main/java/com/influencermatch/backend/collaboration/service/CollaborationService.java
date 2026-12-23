@@ -410,6 +410,133 @@ public class CollaborationService {
 
   @Transactional(readOnly = true)
   @PreAuthorize("hasAuthority('MANAGE_OWN_COLLABORATION')")
+  public List<CollaborationOperationalItemDto> getOperationalSummary(UUID campaignId) {
+    if (Permissions.actor().getRole() != Role.BRAND)
+      throw new ForbiddenException("Brand required");
+    Permissions.require(Permission.MANAGE_OWN_COLLABORATION);
+    if (deals != null) deals.fresh(Permission.MANAGE_OWN_COLLABORATION);
+    Campaign campaign =
+        campaigns
+            .findById(campaignId)
+            .orElseThrow(() -> new NotFoundException("Campaign not found"));
+    if (!campaign.getBrandProfile().isOwnedBy(Permissions.actor().getId())) {
+      throw new ForbiddenException("Campaign belongs to another brand");
+    }
+
+    @SuppressWarnings("unchecked")
+    List<Object[]> rows = entityManager.createNativeQuery("""
+        select
+          c.id,
+          c.campaign_id,
+          ca.name as campaign_name,
+          coalesce(nullif(cr.display_name, ''), nullif(cr.user_name, ''), 'Nhà sáng tạo') as creator_name,
+          cr.platform,
+          c.status,
+          c.payment_status,
+          c.management_mode,
+          ec.status as contract_status,
+          (ec.status = 'SIGNED') as has_final_contract,
+          c.agreed_fee,
+          c.currency,
+          coalesce(deliv.total_cnt, 0) as total_deliverables,
+          coalesce(deliv.approved_cnt, 0) as approved_deliverables,
+          coalesce(deliv.submitted_cnt, 0) as submitted_deliverables,
+          coalesce(deliv.changes_cnt, 0) as changes_requested_deliverables,
+          coalesce(deliv.exhausted_cnt, 0) as exhausted_revision_deliverables,
+          coalesce(deliv.overdue_cnt, 0) as overdue_deliverables,
+          coalesce(deliv.due_soon_cnt, 0) as due_soon_deliverables,
+          coalesce(pub.early_unack_cnt, 0) as early_unack_publications,
+          coalesce(ex.pending_exit_cnt, 0) as pending_exit_requests,
+          (exists (select 1 from collaboration_outcome_revision o where o.collaboration_id = c.id)
+            or exists (select 1 from campaign_outcome co where co.collaboration_id = c.id)) as has_outcome,
+          exists (select 1 from collaboration_outcome_acceptance a where a.collaboration_id = c.id and a.reopened_at is null) as has_acceptance,
+          deliv.earliest_due_at,
+          c.updated_at
+        from collaboration c
+        join campaign ca on ca.id = c.campaign_id
+        join creator cr on cr.id = c.creator_id
+        left join effective_collaboration_contract ec on ec.collaboration_id = c.id
+        left join (
+          select
+            d.collaboration_id,
+            count(*)::int as total_cnt,
+            count(*) filter (where d.status = 'APPROVED')::int as approved_cnt,
+            count(*) filter (where d.status = 'SUBMITTED')::int as submitted_cnt,
+            count(*) filter (where d.status = 'CHANGES_REQUESTED')::int as changes_cnt,
+            count(*) filter (where d.status = 'CHANGES_REQUESTED' and d.revision_rounds >= d.max_revision_rounds)::int as exhausted_cnt,
+            count(*) filter (where d.status <> 'APPROVED' and d.due_at < now())::int as overdue_cnt,
+            count(*) filter (where d.status <> 'APPROVED' and d.due_at >= now() and d.due_at <= now() + interval '48 hours')::int as due_soon_cnt,
+            min(d.due_at) filter (where d.status <> 'APPROVED') as earliest_due_at
+          from collaboration_deliverable d
+          group by d.collaboration_id
+        ) deliv on deliv.collaboration_id = c.id
+        left join (
+          select
+            d.collaboration_id,
+            count(*) filter (where p.early_publication = true and coalesce(p.exception_acknowledged, false) = false)::int as early_unack_cnt
+          from collaboration_publication p
+          join collaboration_deliverable d on d.id = p.deliverable_id and p.submission_revision = d.submission_revision
+          group by d.collaboration_id
+        ) pub on pub.collaboration_id = c.id
+        left join (
+          select collaboration_id, count(*)::int as pending_exit_cnt
+          from collaboration_exit_request
+          where resolved_at is null
+          group by collaboration_id
+        ) ex on ex.collaboration_id = c.id
+        where c.campaign_id = :campaignId
+        order by c.updated_at desc, c.id desc
+        """)
+        .setParameter("campaignId", campaignId)
+        .getResultList();
+
+    List<CollaborationOperationalItemDto> result = new ArrayList<>(rows.size());
+    for (Object[] r : rows) {
+      result.add(new CollaborationOperationalItemDto(
+          toUuid(r[0]),
+          toUuid(r[1]),
+          r[2] != null ? r[2].toString() : null,
+          r[3] != null ? r[3].toString() : "Nhà sáng tạo",
+          r[4] != null ? r[4].toString() : null,
+          CollaborationStatus.valueOf(r[5].toString()),
+          r[6] != null ? CollaborationPaymentStatus.valueOf(r[6].toString()) : CollaborationPaymentStatus.PENDING,
+          r[7] != null ? r[7].toString() : null,
+          r[8] != null ? r[8].toString() : null,
+          Boolean.TRUE.equals(r[9]),
+          r[10] instanceof BigDecimal bd ? bd : (r[10] != null ? new BigDecimal(r[10].toString()) : null),
+          r[11] != null ? r[11].toString() : null,
+          ((Number) r[12]).intValue(),
+          ((Number) r[13]).intValue(),
+          ((Number) r[14]).intValue(),
+          ((Number) r[15]).intValue(),
+          ((Number) r[16]).intValue(),
+          ((Number) r[17]).intValue(),
+          ((Number) r[18]).intValue(),
+          ((Number) r[19]).intValue(),
+          ((Number) r[20]).intValue(),
+          Boolean.TRUE.equals(r[21]),
+          Boolean.TRUE.equals(r[22]),
+          toInstant(r[23]),
+          toInstant(r[24])));
+    }
+    return result;
+  }
+
+  private static UUID toUuid(Object value) {
+    if (value == null) return null;
+    return value instanceof UUID u ? u : UUID.fromString(value.toString());
+  }
+
+  private static java.time.Instant toInstant(Object value) {
+    if (value == null) return null;
+    if (value instanceof java.sql.Timestamp ts) return ts.toInstant();
+    if (value instanceof java.time.OffsetDateTime odt) return odt.toInstant();
+    if (value instanceof LocalDateTime ldt) return ldt.atZone(java.time.ZoneId.systemDefault()).toInstant();
+    return java.time.Instant.parse(value.toString());
+  }
+
+  @Transactional(readOnly = true)
+  @PreAuthorize("hasAuthority('MANAGE_OWN_COLLABORATION')")
   public PageResponse<CollaborationSummaryDto> getCampaignCollaborations(
       UUID campaignId, CollaborationStatus status, Pageable pageable) {
     if (Permissions.actor().getRole() != Role.BRAND)

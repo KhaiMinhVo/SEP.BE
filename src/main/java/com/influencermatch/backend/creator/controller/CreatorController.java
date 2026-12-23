@@ -72,9 +72,11 @@ public class CreatorController {
     @Operation(summary = "List all creators", description = "Get a list of all ingested creators in the system.")
     public ResponseEntity<ApiResponse<List<Map<String, Object>>>> getAllCreators() {
         List<PublicCreatorMetric> metrics = metricRepository.findVisibleForListing();
+        var screenedOut = new java.util.HashSet<>(metricRepository.screenedOutIds());
         
         List<Map<String, Object>> result = metrics.stream()
-            .filter(m -> m.getCreator() != null && !m.getCreator().isDiscoveryHidden()).map(m -> {
+            .filter(m -> m.getCreator() != null && !m.getCreator().isDiscoveryHidden()
+                && !screenedOut.contains(m.getCreator().getId())).map(m -> {
             Map<String, Object> map = new HashMap<>();
             map.put("id", m.getId());
             map.put("followers", m.getFollowers());

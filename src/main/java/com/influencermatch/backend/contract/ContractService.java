@@ -6,6 +6,12 @@ import com.influencermatch.backend.audit.service.AuditService;
 import com.influencermatch.backend.exception.*;
 import com.influencermatch.backend.security.permission.*;
 import java.io.IOException;
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.text.NumberFormat;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.*;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -173,35 +179,265 @@ public class ContractService {
       var file=existing.getFirst();
       return storage.read(new ContractStorageService.StoredPdf(UUID.fromString((String)file.get("file_key")),(String)file.get("sha256")));
     }
-    List<String> lines=new ArrayList<>();
-    lines.add("Hợp tác: "+collaboration);
-    if (c.get("completed_at") != null) lines.add("Hoàn tất: "+c.get("completed_at"));
     var parties=db.queryForMap("""
         select p.name,b.business_name from campaign p join brand_profile b on b.id=p.brand_profile_id where p.id=?
         """,c.get("campaign_id"));
-    lines.add("Chiến dịch: "+parties.get("name"));
-    lines.add("Thương hiệu: "+parties.get("business_name"));
+    String campaignName = String.valueOf(parties.get("name"));
+    String brandName = String.valueOf(parties.get("business_name"));
+
+    List<String> channelLabels = new ArrayList<>();
+    String creatorDisplay = "—";
     for (var channel:db.queryForList("""
-        select cr.platform,cr.user_name from creator cr join collaboration_channel ch on ch.creator_id=cr.id
+        select cr.platform,cr.user_name,coalesce(nullif(trim(cr.display_name),''), '@'||cr.user_name) as display_name
+        from creator cr join collaboration_channel ch on ch.creator_id=cr.id
         where ch.collaboration_id=? order by cr.platform,cr.user_name
-        """,collaboration)) lines.add("Kênh nhà sáng tạo: "+channel.get("platform")+" · @"+channel.get("user_name"));
+        """,collaboration)) {
+      channelLabels.add(channel.get("platform") + " · @" + channel.get("user_name"));
+      if ("—".equals(creatorDisplay) && channel.get("display_name") != null) {
+        creatorDisplay = String.valueOf(channel.get("display_name"));
+      }
+    }
+
     var contract=effective(collaboration).filter(r -> Set.of("SIGNED","EXTERNAL_UPLOADED").contains(r.get("status")));
-    contract.ifPresent(r -> lines.add("Hợp đồng: "+r.get("id")+" · "+r.get("verification_level")));
-    for (var item:db.queryForList("select content_type,due_at from collaboration_deliverable where collaboration_id=? order by due_at,id",collaboration))
-      lines.add("Ấn phẩm: "+item.get("content_type")+" · "+item.get("due_at"));
-    for (var outcome:db.queryForList("""
-        select a.accepted_at,a.actor_id,r.source from collaboration_outcome_acceptance a
+    String contractSummary = contract.map(r -> translateVerificationLevel(String.valueOf(r.get("verification_level")))).orElse("Theo thỏa thuận hợp tác");
+
+    List<ContractStorageService.CertificateDeliverable> deliverables = new ArrayList<>();
+    List<Map<String, Object>> deliverableRows = db.queryForList("""
+        select d.id, d.content_type, d.due_at, d.status, d.acceptance_checklist,
+               cr.platform,
+               s.revision as approved_revision,
+               s.url as draft_url,
+               u.file_name as draft_file_name,
+               rev.created_at as approved_at,
+               pub.url as post_url,
+               pub.created_at as published_at
+        from collaboration_deliverable d
+        join creator cr on cr.id = d.creator_id
+        left join lateral (
+          select r.submission_revision, r.created_at
+          from collaboration_content_review r
+          where r.deliverable_id = d.id and r.decision = 'APPROVE'
+          order by r.submission_revision desc limit 1
+        ) rev on true
+        left join collaboration_submission s
+          on s.deliverable_id = d.id and s.revision = rev.submission_revision
+        left join collaboration_video_upload u on u.id = s.video_upload_id
+        left join lateral (
+          select p.url, p.created_at
+          from collaboration_publication p
+          where p.deliverable_id = d.id
+            and (rev.submission_revision is null or p.submission_revision = rev.submission_revision)
+          order by p.submission_revision desc limit 1
+        ) pub on true
+        where d.collaboration_id = ?
+        order by d.due_at, d.id
+        """, collaboration);
+
+    int totalChecklistCount = 0;
+    for (var item : deliverableRows) {
+      deliverables.add(new ContractStorageService.CertificateDeliverable(
+          String.valueOf(item.get("content_type")),
+          formatVnDateTime(item.get("due_at")),
+          translateDeliverableStatus(String.valueOf(item.get("status")))
+      ));
+      if (item.get("acceptance_checklist") != null) {
+        try {
+          JsonNode chk = mapper.readTree(String.valueOf(item.get("acceptance_checklist")));
+          if (chk.isArray()) totalChecklistCount += chk.size();
+        } catch (Exception ignored) {}
+      }
+    }
+
+    String acceptedAt = "—";
+    String acceptedBy = brandName;
+    String metricSourceLabel = "—";
+    String actualResultText = "Chưa ghi nhận kết quả";
+    String financialEvidenceRef = "Chưa có mã tham chiếu";
+    String financialEvidenceUrl = null;
+    Map<String, String> postEvidenceByDeliverable = new HashMap<>();
+
+    for (var outcome : db.queryForList("""
+        select a.accepted_at, r.revision as outcome_revision, r.source, r.payload::text as payload_json,
+               r.calculation::text as calc_json,
+               coalesce(nullif(trim(u.full_name),''), u.email) as actor_name
+        from collaboration_outcome_acceptance a
         join collaboration_outcome_revision r on r.collaboration_id=a.collaboration_id and r.revision=a.outcome_revision
+        left join "user" u on u.id=a.actor_id
         where a.collaboration_id=? and a.reopened_at is null
-        """,collaboration))
-      lines.add("Nghiệm thu: "+outcome.get("accepted_at")+" · "+outcome.get("actor_id")+" · "+outcome.get("source"));
-    var pdf=storage.render("Biên bản nghiệm thu",lines);
+        order by a.accepted_at desc limit 1
+        """, collaboration)) {
+      acceptedAt = formatVnDateTime(outcome.get("accepted_at"));
+      if (outcome.get("actor_name") != null) acceptedBy = String.valueOf(outcome.get("actor_name"));
+      metricSourceLabel = translateOutcomeSource(String.valueOf(outcome.get("source")));
+      String revLabel = "Bản kết quả #" + outcome.get("outcome_revision");
+      financialEvidenceRef = revLabel + " · Đã nghiệm thu";
+
+      try {
+        JsonNode payload = outcome.get("payload_json") != null ? mapper.readTree(String.valueOf(outcome.get("payload_json"))) : null;
+        JsonNode calc = outcome.get("calc_json") != null ? mapper.readTree(String.valueOf(outcome.get("calc_json"))) : null;
+
+        if (payload != null) {
+          if (payload.hasNonNull("financialEvidence") && !payload.get("financialEvidence").asText().isBlank()) {
+            financialEvidenceUrl = payload.get("financialEvidence").asText().trim();
+          }
+          if (payload.has("posts") && payload.get("posts").isArray()) {
+            for (JsonNode pNode : payload.get("posts")) {
+              String dId = pNode.path("deliverableId").asText("");
+              String evUrl = pNode.path("evidenceUrl").asText("").trim();
+              if (!dId.isBlank() && !evUrl.isBlank()) {
+                postEvidenceByDeliverable.put(dId, evUrl);
+              }
+            }
+          }
+        }
+
+        List<String> metricsSummary = new ArrayList<>();
+        NumberFormat vnNum = NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN"));
+        if (calc != null) {
+          if (calc.hasNonNull("views")) metricsSummary.add(vnNum.format(calc.get("views").asLong()) + " lượt xem");
+          if (calc.hasNonNull("likes") && calc.hasNonNull("comments") && calc.hasNonNull("shares")) {
+            long eng = calc.get("likes").asLong() + calc.get("comments").asLong() + calc.get("shares").asLong();
+            metricsSummary.add(vnNum.format(eng) + " tương tác");
+          }
+          if (calc.hasNonNull("clicks")) metricsSummary.add(vnNum.format(calc.get("clicks").asLong()) + " lượt nhấp");
+          if (calc.hasNonNull("actualCost")) metricsSummary.add("Chi phí thực tế: " + formatVnd(calc.get("actualCost").asLong(), c.get("currency")));
+        }
+        if (!metricsSummary.isEmpty()) {
+          actualResultText = String.join(" · ", metricsSummary);
+        }
+      } catch (Exception ignored) {}
+    }
+
+    String kpiType = c.get("committed_kpi_type") != null ? String.valueOf(c.get("committed_kpi_type")) : null;
+    Number kpiTarget = c.get("committed_kpi_target") instanceof Number n ? n : null;
+    String kpiTargetText = (kpiType != null && kpiTarget != null)
+        ? translateKpiType(kpiType) + " ≥ " + NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN")).format(kpiTarget.longValue())
+        : "Không cam kết KPI (nghiệm thu theo tiêu chí nội dung)";
+
+    String acceptanceCriteriaText = totalChecklistCount > 0
+        ? "Đạt đủ " + totalChecklistCount + " tiêu chí kiểm duyệt nội dung & phê duyệt bản nháp"
+        : "Đã phê duyệt bản nháp và xác nhận kết quả bàn giao";
+
+    String paymentStatusText = translatePaymentStatus(
+        c.get("payment_status") != null ? String.valueOf(c.get("payment_status")) : "PENDING")
+        + " (Thanh toán trực tiếp ngoài hệ thống, độc lập với nghiệm thu)";
+
+    List<ContractStorageService.CertificateArtifact> artifacts = new ArrayList<>();
+    for (var item : deliverableRows) {
+      String dId = String.valueOf(item.get("id"));
+      String draftName = item.get("draft_file_name") != null
+          ? String.valueOf(item.get("draft_file_name"))
+          : (item.get("draft_url") != null ? "Liên kết bản nháp" : "Bản nháp đã duyệt");
+      String revText = item.get("approved_revision") != null
+          ? "Bản nháp #" + item.get("approved_revision")
+          : "Đã duyệt";
+      artifacts.add(new ContractStorageService.CertificateArtifact(
+          String.valueOf(item.get("content_type")),
+          item.get("platform") != null ? String.valueOf(item.get("platform")) : "—",
+          item.get("post_url") != null ? String.valueOf(item.get("post_url")) : null,
+          formatVnDateTime(item.get("published_at")),
+          draftName,
+          revText,
+          formatVnDateTime(item.get("approved_at")),
+          postEvidenceByDeliverable.get(dId)
+      ));
+    }
+
+    String feeText = formatVnd(c.get("agreed_fee"), c.get("currency"));
+    var pdf = storage.renderAcceptanceCertificate(new ContractStorageService.CertificateData(
+        collaboration.toString().substring(0, 8).toUpperCase(Locale.ROOT),
+        campaignName,
+        brandName,
+        creatorDisplay,
+        channelLabels.isEmpty() ? "—" : String.join(", ", channelLabels),
+        feeText,
+        contractSummary,
+        formatVnDateTime(c.get("completed_at")),
+        deliverables,
+        acceptedAt,
+        acceptedBy,
+        metricSourceLabel,
+        kpiTargetText,
+        actualResultText,
+        acceptanceCriteriaText,
+        paymentStatusText,
+        financialEvidenceRef,
+        financialEvidenceUrl,
+        artifacts
+    ));
     var file=storage.store(pdf);
     UUID id=UUID.randomUUID();
     db.update("insert into acceptance_certificate(id,collaboration_id,contract_id,file_key,sha256) values(?,?,?,?,?)",
         id,collaboration,contract.map(r->r.get("id")).orElse(null),file.key().toString(),file.sha256());
     audit.record("CERTIFICATE_ISSUED","ACCEPTANCE_CERTIFICATE",id,null,Map.of("sha256",file.sha256()),null);
     return pdf;
+  }
+
+  private static String formatVnDateTime(Object raw) {
+    if (raw == null) return "—";
+    Instant instant = null;
+    if (raw instanceof Timestamp ts) instant = ts.toInstant();
+    else if (raw instanceof java.time.OffsetDateTime odt) instant = odt.toInstant();
+    else if (raw instanceof Instant inst) instant = inst;
+    if (instant != null) {
+      return DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
+          .withZone(ZoneId.of("Asia/Ho_Chi_Minh"))
+          .format(instant);
+    }
+    return String.valueOf(raw);
+  }
+
+  private static String formatVnd(Object fee, Object currency) {
+    if (fee == null) return "—";
+    long val = fee instanceof BigDecimal bd ? bd.longValue() : ((Number) fee).longValue();
+    String cur = currency == null ? "VND" : String.valueOf(currency);
+    return NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN")).format(val) + " " + cur;
+  }
+
+  private static String translateVerificationLevel(String level) {
+    return switch (level) {
+      case "PROVIDER_VERIFIED" -> "Hợp đồng điện tử (Đã ký hai bên)";
+      case "HAND_SIGNED_UPLOAD", "MANUAL_SIGNED" -> "Hợp đồng ký tay (Đã xác nhận hai bên)";
+      default -> "Hợp đồng đã xác thực";
+    };
+  }
+
+  private static String translateDeliverableStatus(String status) {
+    return switch (status) {
+      case "APPROVED" -> "Đã duyệt";
+      case "SUBMITTED" -> "Đã nộp";
+      case "PENDING" -> "Đang thực hiện";
+      default -> status;
+    };
+  }
+
+  private static String translateOutcomeSource(String source) {
+    return switch (source) {
+      case "SELF_REPORTED" -> "Nhà sáng tạo khai báo";
+      case "BRAND_REPORTED" -> "Thương hiệu ghi nhận";
+      case "PUBLIC_POST_CRAWL" -> "Thu thập tự động từ bài đăng";
+      default -> source;
+    };
+  }
+
+  private static String translateKpiType(String kpiType) {
+    return switch (kpiType) {
+      case "VIEWS" -> "Lượt xem";
+      case "CLICKS" -> "Lượt nhấp";
+      case "LIKES" -> "Lượt thích";
+      case "COMMENTS" -> "Bình luận";
+      case "SHARES" -> "Chia sẻ";
+      default -> kpiType;
+    };
+  }
+
+  private static String translatePaymentStatus(String status) {
+    return switch (status) {
+      case "PAID" -> "Đã thanh toán";
+      case "BRAND_REPORTED" -> "Thương hiệu đã báo chuyển khoản";
+      case "DISPUTED" -> "Đang đối soát khiếu nại";
+      default -> "Chờ thanh toán";
+    };
   }
 
   private List<Map<String,Object>> creator(UUID collaboration) {

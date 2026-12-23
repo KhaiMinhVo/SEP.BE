@@ -35,6 +35,31 @@ public class PaymentSettlementService {
     if(payment.getStatus()!=PaymentStatus.PENDING) return false;
     var sub=payment.getSubscription();
     em.refresh(sub);
+    if (payment.getTopupKind() != null) {
+      if (success) {
+        if (sub.getStatus() == SubscriptionStatus.ACTIVE && !sub.isRefundHold()
+            && !sub.getExpirationDate().isBefore(LocalDate.now())) {
+          int units = payment.getTopupUnits();
+          switch (payment.getTopupKind()) {
+            case "CAMPAIGN" -> sub.setPurchasedCampaignQuota(Math.addExact(sub.getPurchasedCampaignQuota(), units));
+            case "RECOMMENDATION" -> sub.setPurchasedRecommendationQuota(Math.addExact(sub.getPurchasedRecommendationQuota(), units));
+            case "REFRESH" -> sub.setPurchasedRefreshQuota(Math.addExact(sub.getPurchasedRefreshQuota(), units));
+            default -> throw new IllegalStateException("Unknown top-up quota type");
+          }
+          payment.setTopupApplied(true);
+        } else {
+          payment.setFailureReason("TOPUP_NOT_APPLIED_REFUND_REQUIRED");
+        }
+        payment.setStatus(PaymentStatus.PAID);
+        payment.setPaidAt(LocalDateTime.now());
+      } else {
+        payment.setStatus(PaymentStatus.FAILED);
+        payment.setFailureReason(failureReason);
+      }
+      payments.save(payment);
+      if (payment.isTopupApplied()) subscriptions.save(sub);
+      return true;
+    }
     if(sub.getStatus()!=SubscriptionStatus.PENDING) return false;
     if(success) {
       java.util.List<Subscription> activeSubs =

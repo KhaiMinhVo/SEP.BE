@@ -16,6 +16,15 @@ import org.junit.jupiter.api.Test;
 class CreatorPortalProfilePostgresIntegrationTest extends ExecutionScenarioSupport {
   static final String PROFILE = "/creators/portal/profile";
 
+  @Test
+  void accountAvatarIsScopedToTheCreator() throws Exception {
+    String path = "/creators/portal/avatar";
+    String url = "https://example.test/account.jpg";
+    jdbc.update("update \"user\" set creator_avatar_url=? where id=?", url, owner.getId());
+    assertThat(call(owner, get(path), null, 200).at("/data/url").asText()).isEqualTo(url);
+    call(brand, get(path), null, 403);
+  }
+
   JsonNode profile(User actor) throws Exception {
     return call(actor, get(PROFILE), null, 200).path("data");
   }
@@ -33,6 +42,20 @@ class CreatorPortalProfilePostgresIntegrationTest extends ExecutionScenarioSuppo
 
   JsonNode contacts(User actor) throws Exception {
     return call(actor, get("/creators/" + channel + "/contacts"), null, 200).path("data");
+  }
+
+  @Test
+  void publicRatesRequireVerifiedChannelAndBrand() throws Exception {
+    jdbc.update("delete from creator_account_verification where creator_id=?", channel);
+    String path = "/creators/" + channel + "/rate-cards";
+    edit(owner, """
+        {"rateCards":[{"name":"Review","platform":"TIKTOK","format":"REVIEW",
+          "priceVnd":6000000,"turnaroundDays":7,"usageRightsDays":30}]}
+        """, 0L, 200);
+    assertThat(call(brand, get(path), null, 200).path("data").size()).isZero();
+    proof(channel, owner, "TIKTOK_OAUTH_SANDBOX");
+    assertThat(call(brand, get(path), null, 200).at("/data/0/priceVnd").asLong()).isEqualTo(6000000);
+    call(owner, get(path), null, 403);
   }
 
   void proof(UUID creator, User actor, String method) {

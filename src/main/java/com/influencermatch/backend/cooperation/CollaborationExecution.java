@@ -186,7 +186,7 @@ public class CollaborationExecution {
       return ((ObjectNode) snapshot).put("videoSubmissionRequired", videos.required());
     }
     var result = select(snapshot, "id", "campaignId", "campaignStatus", "status", "agreedFee",
-        "currency", "contractPolicy", "econtractPending", "hasFinalContract", "executionSource", "executionRevision", "managementMode", "completionMethod",
+        "currency", "paymentStatus", "contractPolicy", "econtractPending", "hasFinalContract", "executionSource", "executionRevision", "managementMode", "completionMethod",
         "terminatedAt", "terminationReason", "terminationEvidence", "terminationMethod", "terminationAgreedAt", "exitRequests");
     result.put("videoSubmissionRequired", videos.required());
     var deliverables = result.putArray("deliverables");
@@ -1406,5 +1406,110 @@ public class CollaborationExecution {
 
   Long longMetric(JsonNode node, String key) {
     return node.path(key).isNumber() ? node.path(key).longValue() : null;
+  }
+
+  @Transactional
+  public JsonNode reportPayment(UUID id, ExecutionDtos.PaymentReport body, String key) {
+    var c = lock(id, true, Permission.MANAGE_OWN_COLLABORATION);
+    String scope = "payment-report:" + id;
+    if (key != null && !key.isBlank()) {
+      var cached = deals.replay(scope, key, body);
+      if (cached != null) return cached;
+    }
+    if (!Set.of("AWAITING_REVIEW", "COMPLETED").contains(Objects.toString(c.get("status"), ""))) {
+      throw conflict("Chỉ có thể báo đã thanh toán sau khi nghiệm thu hợp tác.");
+    }
+    String currentPayment = Objects.toString(c.get("payment_status"), "PENDING");
+    if ("PAID".equals(currentPayment)) {
+      throw conflict("Khoản thanh toán này đã được Creator xác nhận đã nhận.");
+    }
+    if (!Set.of("PENDING", "DISPUTED", "PARTIALLY_PAID", "FAILED").contains(currentPayment)) {
+      throw conflict("Trạng thái thanh toán hiện tại không cho phép báo lại.");
+    }
+    s.db.update(
+        "update collaboration set payment_status='BRAND_REPORTED',updated_at=? where id=?",
+        s.time(),
+        id);
+    var metadata = new LinkedHashMap<String, Object>();
+    if (body.reference() != null && !body.reference().isBlank()) metadata.put("reference", body.reference().trim());
+    if (body.note() != null && !body.note().isBlank()) metadata.put("note", body.note().trim());
+    metadata.put("reportedAt", s.now().toString());
+    audit.record("PAYMENT_BRAND_REPORTED", "COLLABORATION", id, null, metadata, null);
+    dispatchCollaborationSync(id);
+    if (notificationService != null) {
+      s.optional(
+              "select m.user_id from creator cr join creator_master m on m.id=cr.master_id where cr.id=?",
+              c.get("creator_id"))
+          .ifPresent(row -> {
+            UUID creatorUserId = uuid(row.get("user_id"));
+            if (creatorUserId != null) {
+              notificationService.createAndDispatch(
+                  creatorUserId,
+                  com.influencermatch.backend.notification.enums.NotificationType.PAYMENT_SUCCESS,
+                  "Thương hiệu đã báo chuyển khoản",
+                  "Thương hiệu thông báo đã thanh toán thù lao ngoài hệ thống. Vui lòng kiểm tra và xác nhận đã nhận.",
+                  "COLLABORATION",
+                  id);
+            }
+          });
+    }
+    var response = view(id);
+    return key != null && !key.isBlank() ? deals.remembered(scope, key, body, response) : response;
+  }
+
+  @Transactional
+  public JsonNode confirmPayment(UUID id, ExecutionDtos.PaymentConfirmation body, String key) {
+    if (Permissions.actor().getRole() != Role.CREATOR) {
+      throw new ForbiddenException("Chỉ Creator mới có quyền xác nhận đã nhận thanh toán.");
+    }
+    var c = lock(id, false, Permission.RESPOND_OWN_COOPERATION);
+    String scope = "payment-confirm:" + id;
+    if (key != null && !key.isBlank()) {
+      var cached = deals.replay(scope, key, body);
+      if (cached != null) return cached;
+    }
+    String currentPayment = Objects.toString(c.get("payment_status"), "PENDING");
+    if (!"BRAND_REPORTED".equals(currentPayment)) {
+      throw conflict("Chỉ có thể xác nhận khi Thương hiệu đã thông báo chuyển khoản.");
+    }
+    boolean received = Boolean.TRUE.equals(body.received());
+    String note = body.note() == null ? "" : body.note().trim();
+    if (!received && note.isBlank()) {
+      throw new ValidationException("Vui lòng ghi rõ lý do chưa nhận được thanh toán.");
+    }
+    String nextStatus = received ? "PAID" : "DISPUTED";
+    s.db.update(
+        "update collaboration set payment_status=?,updated_at=? where id=?",
+        nextStatus,
+        s.time(),
+        id);
+    var metadata = new LinkedHashMap<String, Object>();
+    metadata.put("received", received);
+    if (!note.isBlank()) metadata.put("note", note);
+    metadata.put("confirmedAt", s.now().toString());
+    audit.record(
+        received ? "PAYMENT_CREATOR_CONFIRMED" : "PAYMENT_CREATOR_DISPUTED",
+        "COLLABORATION",
+        id,
+        null,
+        metadata,
+        null);
+    dispatchCollaborationSync(id);
+    if (notificationService != null && c.get("brand_user_id") != null) {
+      UUID brandUserId = uuid(c.get("brand_user_id"));
+      notificationService.createAndDispatch(
+          brandUserId,
+          received
+              ? com.influencermatch.backend.notification.enums.NotificationType.PAYMENT_SUCCESS
+              : com.influencermatch.backend.notification.enums.NotificationType.COLLABORATION_COMPLETED,
+          received ? "Creator xác nhận đã nhận thanh toán" : "Creator báo chưa nhận được thanh toán",
+          received
+              ? "Creator đã xác nhận nhận đủ thù lao cho hợp tác."
+              : "Creator phản hồi chưa nhận được tiền: " + note,
+          "COLLABORATION",
+          id);
+    }
+    var response = view(id);
+    return key != null && !key.isBlank() ? deals.remembered(scope, key, body, response) : response;
   }
 }

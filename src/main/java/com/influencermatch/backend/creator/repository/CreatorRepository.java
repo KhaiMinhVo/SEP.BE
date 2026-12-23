@@ -39,6 +39,11 @@ public interface CreatorRepository extends JpaRepository<Creator, UUID> {
   Optional<Creator> findLockedByPlatformAndExternalId(@Param("platform") String platform,@Param("externalId") String externalId);
   Optional<Creator> findByPlatformAndExternalId(String platform, String externalId);
 
+  @Query("select c from Creator c where upper(c.platform)=upper(:platform) "
+      + "and lower(c.userName)=lower(:username) and c.discoveryHidden=false")
+  List<Creator> findDiscoverableByPlatformAndUsername(
+      @Param("platform") String platform, @Param("username") String username);
+
   boolean existsByPlatformAndExternalIdIgnoreCaseAndIsStableIdFalse(String platform, String externalId);
 
   @Query("""
@@ -67,6 +72,7 @@ public interface CreatorRepository extends JpaRepository<Creator, UUID> {
               + "1 - (c.embedding <=> cast(:queryVector as vector)) AS similarity "
               + "FROM creator c "
               + "WHERE c.embedding IS NOT NULL AND c.discovery_hidden = false "
+              + "AND " + CreatorDiscoveryEligibility.SCREENED
               + "ORDER BY c.embedding <=> cast(:queryVector as vector) ASC "
               + "LIMIT :limit",
       nativeQuery = true)

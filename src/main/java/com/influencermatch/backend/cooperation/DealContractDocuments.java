@@ -148,4 +148,27 @@ class DealContractDocuments {
         original.get("pdf_key").toString(), original.get("pdf_sha256"), file.get("pdf_key").toString(), file.get("pdf_sha256"));
     store.db.update("update collaboration set contract_policy='DOCUMENT_REQUIRED' where id=?", collaboration);
   }
+
+  boolean verifyFinalEvidence(UUID collaborationId, Map<String, Object> contractRow) {
+    if (!"SIGNED".equals(contractRow.get("status"))
+        || !"HAND_SIGNED_UPLOAD".equals(contractRow.get("verification_level"))) {
+      return false;
+    }
+    String draftKey = Objects.toString(contractRow.get("draft_key"), "");
+    String draftSha = Objects.toString(contractRow.get("draft_sha256"), "");
+    String finalKey = Objects.toString(contractRow.get("final_key"), "");
+    String finalSha = Objects.toString(contractRow.get("final_sha256"), "");
+    if (draftKey.isBlank() || draftSha.length() != 64 || finalKey.isBlank() || finalSha.length() != 64) {
+      return false;
+    }
+    if (!collaborationId.equals(contractRow.get("collaboration_id"))) {
+      return false;
+    }
+    try {
+      byte[] stored = pdf.read(new ContractStorageService.StoredPdf(UUID.fromString(finalKey), finalSha));
+      return stored != null && stored.length > 0;
+    } catch (RuntimeException ex) {
+      return false;
+    }
+  }
 }

@@ -352,8 +352,14 @@ public class CollaborationExecution {
 
   @Transactional(readOnly = true)
   public CollaborationVideoStorage.Playback videoPlayback(UUID id, UUID d, UUID submission) {
+    return videoPlayback(id, d, submission, 0);
+  }
+
+  @Transactional(readOnly = true)
+  public CollaborationVideoStorage.Playback videoPlayback(
+      UUID id, UUID d, UUID submission, int videoIndex) {
     access(initial(id), false, Permission.MANAGE_OWN_COLLABORATION);
-    return videos.playback(id, d, submission);
+    return videos.playback(id, d, submission, videoIndex);
   }
 
   private void requireSubmissionExists(UUID id, UUID d, UUID submissionId) {
@@ -370,12 +376,13 @@ public class CollaborationExecution {
   private List<ExecutionDtos.SubmissionComment> querySubmissionComments(UUID submissionId) {
     return s.db.query(
         "select c.id,c.submission_id,c.timestamp_seconds,c.content,c.actor_role,"
-            + "coalesce(bp.business_name, u.full_name) author_name,c.created_at"
+            + "coalesce(bp.business_name, u.full_name) author_name,c.created_at,"
+            + "coalesce(c.video_index, 0) video_index"
             + " from collaboration_submission_comment c"
             + " join \"user\" u on u.id=c.actor_id"
             + " left join brand_profile bp on bp.user_id=c.actor_id and c.actor_role='BRAND'"
             + " where c.submission_id=?"
-            + " order by c.timestamp_seconds asc, c.created_at asc, c.id asc",
+            + " order by coalesce(c.video_index, 0) asc, c.timestamp_seconds asc, c.created_at asc, c.id asc",
         (rs, rowNum) ->
             new ExecutionDtos.SubmissionComment(
                 rs.getObject("id", UUID.class),
@@ -384,7 +391,8 @@ public class CollaborationExecution {
                 rs.getString("content"),
                 rs.getString("actor_role"),
                 rs.getString("author_name"),
-                rs.getTimestamp("created_at").toInstant()),
+                rs.getTimestamp("created_at").toInstant(),
+                rs.getInt("video_index")),
         submissionId);
   }
 
@@ -413,6 +421,18 @@ public class CollaborationExecution {
       throw new ValidationException("Nội dung góp ý không được để trống và tối đa 2000 ký tự.");
     }
     int timestampSeconds = body.timestampSeconds();
+    int videoIndex = body.videoIndex() == null ? 0 : body.videoIndex();
+    if (videoIndex < 0) {
+      throw new ValidationException("Chỉ số video nháp không hợp lệ.");
+    }
+    if (videoIndex > 0
+        && s.optional(
+                "select id from collaboration_submission_video where submission_id=? and sort_order=?",
+                submissionId,
+                videoIndex)
+            .isEmpty()) {
+      throw new ValidationException("Không tìm thấy video nháp tương ứng để gắn góp ý.");
+    }
     String scope = "submission-comment:" + submissionId;
     if (key != null && !key.isBlank()) {
       var cached = deals.replay(scope, key, body);
@@ -425,15 +445,16 @@ public class CollaborationExecution {
     var now = s.time();
     s.db.update(
         "insert into collaboration_submission_comment"
-            + " (id,submission_id,actor_id,actor_role,timestamp_seconds,content,created_at)"
-            + " values(?,?,?,?,?,?,?)",
+            + " (id,submission_id,actor_id,actor_role,timestamp_seconds,content,created_at,video_index)"
+            + " values(?,?,?,?,?,?,?,?)",
         commentId,
         submissionId,
         actor(),
         role,
         timestampSeconds,
         content,
-        now);
+        now,
+        videoIndex);
     audit.record(
         "SUBMISSION_COMMENT_ADDED",
         "COLLABORATION",
@@ -443,7 +464,8 @@ public class CollaborationExecution {
             "deliverableId", d,
             "submissionId", submissionId,
             "commentId", commentId,
-            "timestampSeconds", timestampSeconds),
+            "timestampSeconds", timestampSeconds,
+            "videoIndex", videoIndex),
         null);
     dispatchCollaborationSync(id);
     var created =
@@ -486,36 +508,101 @@ public class CollaborationExecution {
     if (old != null) return old;
     var row = deliverable(id, d);
     requireSubmissionReady(c, row, r.expectedRevision());
+    boolean hasUploads = r.uploadId() != null || (r.uploadIds() != null && !r.uploadIds().isEmpty());
     if (!external && (r.sourceDescription() != null
         || (r.source() != null && !"CREATOR_PORTAL".equals(r.source()))
-        || (r.uploadId() == null && !"CREATOR_PORTAL".equals(r.source()))))
+        || (!hasUploads && !"CREATOR_PORTAL".equals(r.source()))))
       throw new ValidationException("Submission source/provenance does not match actor");
+
+    List<UUID> resolvedUploads = List.of();
+    if (r.uploadIds() != null && !r.uploadIds().isEmpty()) {
+      if (r.uploadIds().size() > CollaborationVideo.MAX_VIDEOS_PER_SUBMISSION) {
+        throw new ValidationException(
+            "Tối đa " + CollaborationVideo.MAX_VIDEOS_PER_SUBMISSION + " video cho mỗi lần nộp bản nháp.");
+      }
+      if (r.uploadIds().stream().anyMatch(Objects::isNull)) {
+        throw new ValidationException("Tệp video bản nháp không hợp lệ.");
+      }
+      if (new HashSet<>(r.uploadIds()).size() != r.uploadIds().size()) {
+        throw new ValidationException("Danh sách video bản nháp có tệp bị trùng.");
+      }
+      if (r.uploadId() != null && !r.uploadId().equals(r.uploadIds().get(0))) {
+        throw new ValidationException("Mã video chính không khớp với danh sách video nháp.");
+      }
+      resolvedUploads = List.copyOf(r.uploadIds());
+    } else if (r.uploadId() != null) {
+      resolvedUploads = List.of(r.uploadId());
+    }
+
     String url = null;
-    if (r.uploadId() != null) {
-      if (r.url() != null) throw new ValidationException("Chỉ gửi tệp video cho bản nộp mới.");
-      videos.validateSubmission(r.uploadId(), d, actor(), r.expectedRevision());
+    List<String> resolvedUrls = List.of();
+    if (!resolvedUploads.isEmpty()) {
+      if (r.url() != null || (r.urls() != null && !r.urls().isEmpty())) {
+        throw new ValidationException("Chỉ gửi tệp video cho bản nộp mới.");
+      }
+      for (UUID uid : resolvedUploads) {
+        videos.validateSubmission(uid, d, actor(), r.expectedRevision());
+      }
     } else if (!external && videos.required()) {
       throw new BusinessException(ErrorCode.COLLABORATION_VIDEO_REQUIRED,
           "Hãy tải lại trang và nộp tệp video MP4.");
+    } else if (!external && r.urls() != null && !r.urls().isEmpty()) {
+      if (r.urls().size() > CollaborationVideo.MAX_VIDEOS_PER_SUBMISSION) {
+        throw new ValidationException(
+            "Tối đa " + CollaborationVideo.MAX_VIDEOS_PER_SUBMISSION + " link cho mỗi lần nộp bản nháp.");
+      }
+      List<String> normalized = new ArrayList<>(r.urls().size());
+      for (String rawUrl : r.urls()) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+          throw new ValidationException("Link bản nháp không được để trống.");
+        }
+        String cleanUrl = https(rawUrl);
+        if (!normalized.contains(cleanUrl)) {
+          normalized.add(cleanUrl);
+        }
+      }
+      if (r.url() != null && !https(r.url()).equals(normalized.get(0))) {
+        throw new ValidationException("Link bản nháp chính không khớp danh sách link.");
+      }
+      resolvedUrls = List.copyOf(normalized);
+      url = resolvedUrls.get(0);
     } else {
       if (r.url() == null) throw new ValidationException("Submission URL required");
       url = https(r.url());
+      resolvedUrls = List.of(url);
     }
+
     long rev = ((Number) row.get("submission_revision")).longValue() + 1;
+    UUID submissionId = UUID.randomUUID();
+    var submittedAt = s.time();
+    UUID primaryUploadId = resolvedUploads.isEmpty() ? null : resolvedUploads.get(0);
+    String draftUrlsJson = resolvedUrls.size() > 1 ? s.encode(resolvedUrls) : null;
     s.db.update(
         "insert into collaboration_submission "
-            + "(id,deliverable_id,revision,url,actor_id,source,source_description,created_at,video_upload_id,received_at)"
-            + " values(?,?,?,?,?,?,?,?,?,?)",
-        UUID.randomUUID(),
+            + "(id,deliverable_id,revision,url,actor_id,source,source_description,created_at,video_upload_id,received_at,draft_urls)"
+            + " values(?,?,?,?,?,?,?,?,?,?,?::jsonb)",
+        submissionId,
         d,
         rev,
         url,
         actor(),
         external ? "BRAND_EXTERNAL" : "CREATOR_PORTAL",
         external ? r.sourceDescription() : null,
-        s.time(),
-        r.uploadId(),
-        external ? java.sql.Timestamp.from(receivedAt) : null);
+        submittedAt,
+        primaryUploadId,
+        external ? java.sql.Timestamp.from(receivedAt) : null,
+        draftUrlsJson);
+    for (int i = 0; i < resolvedUploads.size(); i++) {
+      s.db.update(
+          "insert into collaboration_submission_video"
+              + " (id,submission_id,video_upload_id,sort_order,created_at)"
+              + " values(?,?,?,?,?)",
+          UUID.randomUUID(),
+          submissionId,
+          resolvedUploads.get(i),
+          i,
+          submittedAt);
+    }
     s.db.update(
         "update collaboration_deliverable set"
             + " revision=revision+1,submission_revision=?,status='SUBMITTED' where id=?",

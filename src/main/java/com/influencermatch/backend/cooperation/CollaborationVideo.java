@@ -18,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @RequiredArgsConstructor
 public class CollaborationVideo {
   public static final long MAX_BYTES = 100_000_000;
+  public static final int MAX_VIDEOS_PER_SUBMISSION = 10;
   private static final Duration SESSION_LIFETIME = Duration.ofHours(24);
   private static final Logger LOG = LoggerFactory.getLogger(CollaborationVideo.class);
   private final DealStore store;
@@ -51,7 +52,8 @@ public class CollaborationVideo {
     var expiresAt = ((Timestamp) upload.get("expires_at")).toInstant();
     if (!expiresAt.isAfter(store.now())) throw DealStore.conflict("Phiên tải video đã hết hạn. Hãy chọn lại tệp.");
     if (((Number) upload.get("expected_revision")).longValue() != revision
-        || store.optional("select id from collaboration_submission where video_upload_id=?", id).isPresent()) {
+        || store.optional("select id from collaboration_submission where video_upload_id=?", id).isPresent()
+        || store.optional("select id from collaboration_submission_video where video_upload_id=?", id).isPresent()) {
       throw DealStore.conflict("Phiên tải video không còn khớp với ấn phẩm.");
     }
     storage.verify(id, ((Number) upload.get("size_bytes")).longValue());
@@ -59,12 +61,35 @@ public class CollaborationVideo {
 
   /** The entry point must check the caller's collaboration or campaign history access first. */
   public CollaborationVideoStorage.Playback playback(UUID collaboration, UUID unit, UUID submission) {
-    var row = store.optional(
-        "select s.video_upload_id from collaboration_submission s "
+    return playback(collaboration, unit, submission, 0);
+  }
+
+  /** The entry point must check the caller's collaboration or campaign history access first. */
+  public CollaborationVideoStorage.Playback playback(
+      UUID collaboration, UUID unit, UUID submission, int videoIndex) {
+    if (videoIndex < 0) {
+      throw new NotFoundException("Không tìm thấy video đã nộp.");
+    }
+    var multiRow = store.optional(
+        "select sv.video_upload_id from collaboration_submission_video sv "
+            + "join collaboration_submission s on s.id=sv.submission_id "
             + "join collaboration_deliverable d on d.id=s.deliverable_id "
-            + "where d.collaboration_id=? and d.id=? and s.id=? and s.video_upload_id is not null",
-        collaboration, unit, submission).orElseThrow(() -> new NotFoundException("Không tìm thấy video đã nộp."));
-    return storage.playback((UUID) row.get("video_upload_id"));
+            + "where d.collaboration_id=? and d.id=? and s.id=? and sv.sort_order=?",
+        collaboration, unit, submission, videoIndex);
+    if (multiRow.isPresent()) {
+      return storage.playback((UUID) multiRow.get().get("video_upload_id"));
+    }
+    if (videoIndex == 0) {
+      var legacyRow = store.optional(
+          "select s.video_upload_id from collaboration_submission s "
+              + "join collaboration_deliverable d on d.id=s.deliverable_id "
+              + "where d.collaboration_id=? and d.id=? and s.id=? and s.video_upload_id is not null",
+          collaboration, unit, submission);
+      if (legacyRow.isPresent()) {
+        return storage.playback((UUID) legacyRow.get().get("video_upload_id"));
+      }
+    }
+    throw new NotFoundException("Không tìm thấy video đã nộp.");
   }
 
   @Scheduled(initialDelay = 60000, fixedDelay = 3600000)
@@ -75,6 +100,7 @@ public class CollaborationVideo {
         var rows = store.db.queryForList(
             "select u.id from collaboration_video_upload u where u.expires_at<=? "
                 + "and not exists (select 1 from collaboration_submission s where s.video_upload_id=u.id) "
+                + "and not exists (select 1 from collaboration_submission_video sv where sv.video_upload_id=u.id) "
                 + "order by u.expires_at limit 100 for update of u skip locked",
             store.time());
         for (var row : rows) {

@@ -23,7 +23,22 @@ public final class ExecutionDtos {
       String source,
       @Size(max = 2000) String sourceDescription,
       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-      UUID uploadId) {}
+      UUID uploadId,
+      @Size(max = CollaborationVideo.MAX_VIDEOS_PER_SUBMISSION)
+      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+      List<UUID> uploadIds,
+      @Size(max = CollaborationVideo.MAX_VIDEOS_PER_SUBMISSION)
+      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+      List<@Size(max = 2000) String> urls) {
+    public Submission(
+        long expectedRevision,
+        String url,
+        String source,
+        String sourceDescription,
+        UUID uploadId) {
+      this(expectedRevision, url, source, sourceDescription, uploadId, null, null);
+    }
+  }
 
   public record VideoUpload(
       @Min(1) @com.fasterxml.jackson.databind.annotation.JsonDeserialize(
@@ -43,7 +58,17 @@ public final class ExecutionDtos {
               using =
                   com.influencermatch.backend.collaboration.dto.StrictNumbers.IntegerValue.class)
           Integer timestampSeconds,
-      @NotBlank @Size(max = 2000) String content) {}
+      @NotBlank @Size(max = 2000) String content,
+      @Min(0)
+          @Max(CollaborationVideo.MAX_VIDEOS_PER_SUBMISSION - 1)
+          @com.fasterxml.jackson.databind.annotation.JsonDeserialize(
+              using =
+                  com.influencermatch.backend.collaboration.dto.StrictNumbers.IntegerValue.class)
+          Integer videoIndex) {
+    public CreateSubmissionComment(Integer timestampSeconds, String content) {
+      this(timestampSeconds, content, 0);
+    }
+  }
 
   public record SubmissionComment(
       UUID id,
@@ -52,7 +77,19 @@ public final class ExecutionDtos {
       String content,
       String actorRole,
       String authorName,
-      java.time.Instant createdAt) {}
+      java.time.Instant createdAt,
+      int videoIndex) {
+    public SubmissionComment(
+        UUID id,
+        UUID submissionId,
+        int timestampSeconds,
+        String content,
+        String actorRole,
+        String authorName,
+        java.time.Instant createdAt) {
+      this(id, submissionId, timestampSeconds, content, actorRole, authorName, createdAt, 0);
+    }
+  }
 
   public record Decision(
       @Min(1)

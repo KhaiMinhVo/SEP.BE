@@ -98,30 +98,73 @@ public class ExecutionHistoryReader {
             id);
     var submissionRows =
         s.db.queryForList(
-            "select a.id,a.deliverable_id,a.revision,a.url,a.actor_id,a.source,a.source_description,"
+            "select a.id,a.deliverable_id,a.revision,a.url,a.draft_urls,a.actor_id,a.source,a.source_description,"
                 + "a.created_at,a.received_at,u.file_name video_file_name,u.size_bytes video_size_bytes"
                 + " from collaboration_submission a join collaboration_deliverable d on d.id=a.deliverable_id"
                 + " left join collaboration_video_upload u on u.id=a.video_upload_id"
                 + " where d.collaboration_id=? order by"
                 + " a.deliverable_id,a.revision",
             id);
+    var videoRows =
+        s.db.queryForList(
+            "select sv.submission_id,sv.sort_order,u.file_name,u.size_bytes"
+                + " from collaboration_submission_video sv"
+                + " join collaboration_video_upload u on u.id=sv.video_upload_id"
+                + " join collaboration_submission a on a.id=sv.submission_id"
+                + " join collaboration_deliverable d on d.id=a.deliverable_id"
+                + " where d.collaboration_id=?"
+                + " order by sv.submission_id, sv.sort_order asc",
+            id);
+    var videosBySubmission = new java.util.HashMap<UUID, List<Map<String, Object>>>();
+    for (var vr : videoRows) {
+      UUID subId = uuid(vr.get("submission_id"));
+      Map<String, Object> item = new java.util.LinkedHashMap<>();
+      item.put("index", ((Number) vr.get("sort_order")).intValue());
+      item.put("file_name", vr.get("file_name"));
+      item.put("size_bytes", vr.get("size_bytes"));
+      videosBySubmission.computeIfAbsent(subId, k -> new java.util.ArrayList<>()).add(item);
+    }
     var commentRows =
         s.db.queryForList(
             "select c.id,c.submission_id,c.timestamp_seconds,c.content,c.actor_role,"
-                + "coalesce(bp.business_name, u.full_name) author_name,c.created_at"
+                + "coalesce(bp.business_name, u.full_name) author_name,c.created_at,"
+                + "coalesce(c.video_index, 0) video_index"
                 + " from collaboration_submission_comment c"
                 + " join collaboration_submission a on a.id=c.submission_id"
                 + " join collaboration_deliverable d on d.id=a.deliverable_id"
                 + " join \"user\" u on u.id=c.actor_id"
                 + " left join brand_profile bp on bp.user_id=c.actor_id and c.actor_role='BRAND'"
                 + " where d.collaboration_id=?"
-                + " order by c.timestamp_seconds asc, c.created_at asc, c.id asc",
+                + " order by coalesce(c.video_index, 0) asc, c.timestamp_seconds asc, c.created_at asc, c.id asc",
             id);
     var commentsBySubmission =
         commentRows.stream()
             .collect(java.util.stream.Collectors.groupingBy(r -> uuid(r.get("submission_id"))));
     for (var sub : submissionRows) {
-      sub.put("comments", commentsBySubmission.getOrDefault(uuid(sub.get("id")), List.of()));
+      UUID subId = uuid(sub.get("id"));
+      var rawDraftUrls = sub.remove("draft_urls");
+      if (rawDraftUrls != null) {
+        sub.put("urls", s.decode(rawDraftUrls));
+      } else if (sub.get("url") != null) {
+        sub.put("urls", List.of(sub.get("url")));
+      }
+      var subVideos = videosBySubmission.get(subId);
+      if (subVideos != null && !subVideos.isEmpty()) {
+        sub.put("videos", subVideos);
+      } else if (sub.get("video_file_name") != null) {
+        Map<String, Object> single = new java.util.LinkedHashMap<>();
+        single.put("index", 0);
+        single.put("file_name", sub.get("video_file_name"));
+        single.put("size_bytes", sub.get("video_size_bytes"));
+        sub.put("videos", List.of(single));
+      } else {
+        sub.put("videos", List.of());
+      }
+      var subComments = commentsBySubmission.getOrDefault(subId, List.of());
+      for (var cr : subComments) {
+        cr.putIfAbsent("video_index", 0);
+      }
+      sub.put("comments", subComments);
     }
     var submissions = group(submissionRows);
     var reviews =

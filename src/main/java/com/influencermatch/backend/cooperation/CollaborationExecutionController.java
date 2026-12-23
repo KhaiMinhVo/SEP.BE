@@ -51,9 +51,12 @@ public class CollaborationExecutionController {
   @GetMapping("/deliverables/{deliverableId}/submissions/{submissionId}/video")
   @PreAuthorize("(hasRole('BRAND') and hasAuthority('MANAGE_OWN_COLLABORATION')) or (hasRole('CREATOR') and hasAuthority('RESPOND_OWN_COOPERATION'))")
   public ResponseEntity<ApiResponse<CollaborationVideoStorage.Playback>> video(
-      @PathVariable UUID id, @PathVariable UUID deliverableId, @PathVariable UUID submissionId) {
+      @PathVariable UUID id,
+      @PathVariable UUID deliverableId,
+      @PathVariable UUID submissionId,
+      @RequestParam(defaultValue = "0") int videoIndex) {
     return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-        .body(ApiResponse.ok(execution.videoPlayback(id, deliverableId, submissionId)));
+        .body(ApiResponse.ok(execution.videoPlayback(id, deliverableId, submissionId, videoIndex)));
   }
 
   @GetMapping("/deliverables/{deliverableId}/submissions/{submissionId}/comments")

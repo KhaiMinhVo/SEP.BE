@@ -368,10 +368,15 @@ public class CampaignHistoryService {
   }
 
   public CollaborationVideoStorage.Playback video(UUID campaign, UUID id, UUID deliverable, UUID submission) {
+    return video(campaign, id, deliverable, submission, 0);
+  }
+
+  public CollaborationVideoStorage.Playback video(
+      UUID campaign, UUID id, UUID deliverable, UUID submission, int videoIndex) {
     q.access(false);
     q.owned(campaign);
     q.one("select id from collaboration where id=? and campaign_id=?", id, campaign);
-    return videos.playback(id, deliverable, submission);
+    return videos.playback(id, deliverable, submission, videoIndex);
   }
 
   public CollaborationDetail collaboration(UUID campaign, UUID id) {

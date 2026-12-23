@@ -102,10 +102,13 @@ public class CampaignHistoryController {
 
   @GetMapping("/campaigns/{id}/history/collaborations/{collaborationId}/deliverables/{deliverableId}/submissions/{submissionId}/video")
   public ResponseEntity<ApiResponse<CollaborationVideoStorage.Playback>> video(
-      @PathVariable UUID id, @PathVariable UUID collaborationId,
-      @PathVariable UUID deliverableId, @PathVariable UUID submissionId) {
+      @PathVariable UUID id,
+      @PathVariable UUID collaborationId,
+      @PathVariable UUID deliverableId,
+      @PathVariable UUID submissionId,
+      @RequestParam(defaultValue = "0") int videoIndex) {
     return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-        .body(ApiResponse.ok(service.video(id, collaborationId, deliverableId, submissionId)));
+        .body(ApiResponse.ok(service.video(id, collaborationId, deliverableId, submissionId, videoIndex)));
   }
 
   @GetMapping("/campaigns/{id}/history/learning-summary")

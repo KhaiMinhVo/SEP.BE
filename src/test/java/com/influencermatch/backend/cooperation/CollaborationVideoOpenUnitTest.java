@@ -76,4 +76,68 @@ class CollaborationVideoOpenUnitTest {
         .isInstanceOfSatisfying(BusinessException.class, e -> assertThat(e.code()).isEqualTo(ErrorCode.DEAL_STATE_CONFLICT));
     assertThat(mockingDetails(db).getInvocations()).noneMatch(i -> i.getMethod().getName().equals("update"));
   }
+
+  @Test @DisplayName("submit multi-video: rejects duplicate uploadIds and persists ordered clips when valid")
+  void multiVideoSubmissionValidatesDuplicatesAndPersistsAllClips() {
+    CollaborationVideoStorage mockStorage = mock(CollaborationVideoStorage.class);
+    when(mockStorage.required()).thenReturn(true);
+    var videoSvc = new CollaborationVideo(store, mockStorage, mock(TransactionTemplate.class));
+    var exec = new CollaborationExecution(store, deals, mock(ExecutionSnapshot.class), mock(AuditService.class),
+        mock(ExecutionHistoryReader.class), videoSvc);
+
+    unit.put("submission_revision", 0L);
+    UUID u1 = UUID.randomUUID();
+    UUID u2 = UUID.randomUUID();
+    UUID u3 = UUID.randomUUID();
+
+    // Duplicate uploadIds must fail fast before DB writes
+    assertThatThrownBy(() -> exec.submit(id, unitId,
+        new ExecutionDtos.Submission(1L, null, null, null, null, List.of(u1, u1), null), "key-dup"))
+        .isInstanceOf(ValidationException.class);
+
+    var ownerId = com.influencermatch.backend.security.permission.Permissions.actor().getId();
+    var collaboration = Map.<String, Object>of("id", id, "campaign_id", UUID.randomUUID(),
+        "brand_user_id", UUID.randomUUID(), "status", "IN_PROGRESS", "campaign_status", "ACTIVE");
+    reset(db);
+    when(db.queryForList(anyString(), any(Object[].class))).thenAnswer(call -> {
+      String sql = call.getArgument(0);
+      if (sql.startsWith("select c.*,b.user_id")) return List.of(collaboration);
+      if (sql.startsWith("select * from collaboration_deliverable")) return List.of(unit);
+      if (sql.startsWith("select * from collaboration_video_upload")) {
+        UUID asked = call.getArgument(1);
+        return List.of(Map.of(
+            "id", asked,
+            "deliverable_id", unitId,
+            "actor_id", ownerId,
+            "expected_revision", 1L,
+            "file_name", "clip.mp4",
+            "size_bytes", 2048L,
+            "expires_at", java.sql.Timestamp.from(now.plusSeconds(1800))));
+      }
+      if (sql.startsWith("select id from collaboration_submission ")
+          || sql.startsWith("select id from collaboration_submission_video ")) {
+        return List.of();
+      }
+      if (sql.startsWith("select id from rbac_guard") || sql.startsWith("select id from \"user\"")
+          || sql.startsWith("select id from campaign ") || sql.startsWith("select id from collaboration "))
+        return List.of(Map.of("id", id));
+      return List.of();
+    });
+
+    exec.submit(id, unitId,
+        new ExecutionDtos.Submission(1L, null, null, null, u1, List.of(u1, u2, u3), null), "key-multi");
+
+    verify(mockStorage).verify(u1, 2048L);
+    verify(mockStorage).verify(u2, 2048L);
+    verify(mockStorage).verify(u3, 2048L);
+    verify(db).update(startsWith("insert into collaboration_submission "),
+        any(UUID.class), eq(unitId), eq(1L), isNull(), eq(ownerId), eq("CREATOR_PORTAL"),
+        isNull(), any(java.sql.Timestamp.class), eq(u1), isNull(), isNull());
+    verify(db).update(startsWith("insert into collaboration_submission_video"),
+        any(UUID.class), any(UUID.class), eq(u1), eq(0), any(java.sql.Timestamp.class));
+    verify(db).update(startsWith("insert into collaboration_submission_video"),
+        any(UUID.class), any(UUID.class), eq(u2), eq(1), any(java.sql.Timestamp.class));
+    verify(db).update(startsWith("insert into collaboration_submission_video"),
+        any(UUID.class), any(UUID.class), eq(u3), eq(2), any(java.sql.Timestamp.class));
+  }
 }

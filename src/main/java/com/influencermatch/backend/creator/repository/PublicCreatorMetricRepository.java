@@ -19,6 +19,9 @@ import org.springframework.stereotype.Repository;
 public interface PublicCreatorMetricRepository
     extends JpaRepository<PublicCreatorMetric, UUID>, JpaSpecificationExecutor<PublicCreatorMetric> {
 
+  @Query(value = "SELECT creator_id FROM creator_screening_status WHERE state IN ('BLOCKED','HELD')", nativeQuery = true)
+  List<UUID> screenedOutIds();
+
   @Query("""
       select m from PublicCreatorMetric m
       join fetch m.creator c
@@ -235,6 +238,8 @@ public interface PublicCreatorMetricRepository
           FROM creator c
           JOIN public_creator_metric m ON c.id = m.creator_id
           WHERE c.discovery_hidden = false
+            AND
+          """ + CreatorDiscoveryEligibility.SCREENED + """
             AND (:hasExcludedIds = false OR c.id NOT IN (:excludedIds))
             AND (:hasPlatforms = false OR c.platform IN (:platforms))
             AND (:followerMin IS NULL OR m.followers >= :followerMin)
@@ -292,6 +297,8 @@ public interface PublicCreatorMetricRepository
               LIMIT 1
           )
           WHERE c.discovery_hidden = false AND s.campaign_id = :campaignId
+            AND
+          """ + CreatorDiscoveryEligibility.SCREENED + """
             AND s.status != 'REMOVED'
             AND (m.id IS NULL OR (m.creator_type IN ('KOL', 'KOC') AND m.freshness_status IN ('FRESH', 'STALE')))
             AND (m.id IS NULL OR m.quality_reviewed_at IS NOT NULL OR (

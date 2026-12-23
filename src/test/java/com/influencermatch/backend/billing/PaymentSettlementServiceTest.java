@@ -30,6 +30,55 @@ class PaymentSettlementServiceTest {
     return Payment.builder().id(UUID.randomUUID()).brandProfile(brand).subscription(sub)
         .transactionCode(UUID.randomUUID().toString()).status(PaymentStatus.PENDING).build();
   }
+  @ParameterizedTest @org.junit.jupiter.params.provider.ValueSource(strings = {"CAMPAIGN", "RECOMMENDATION", "REFRESH"})
+  void paidTopupAddsOnlySelectedQuotaOnceAndKeepsPlanDates(String kind) {
+    var p = payment();
+    var sub = p.getSubscription();
+    sub.setStatus(SubscriptionStatus.ACTIVE);
+    sub.setExpirationDate(LocalDate.now().plusDays(10));
+    sub.setPurchasedCampaignQuota(7);
+    sub.setPurchasedRecommendationQuota(7);
+    sub.setPurchasedRefreshQuota(8);
+    p.setTopupKind(kind);
+    p.setTopupUnits(7);
+    var expiration = sub.getExpirationDate();
+    assertThat(service.apply(p, true, null)).isTrue();
+    assertThat(service.apply(p, true, null)).isTrue();
+    assertThat(sub.getStatus()).isEqualTo(SubscriptionStatus.ACTIVE);
+    assertThat(p.isTopupApplied()).isTrue();
+    assertThat(sub.getExpirationDate()).isEqualTo(expiration);
+    assertThat(sub.getPurchasedCampaignQuota()).isEqualTo(kind.equals("CAMPAIGN") ? 14 : 7);
+    assertThat(sub.getPurchasedRecommendationQuota()).isEqualTo(kind.equals("RECOMMENDATION") ? 14 : 7);
+    assertThat(sub.getPurchasedRefreshQuota()).isEqualTo(kind.equals("REFRESH") ? 15 : 8);
+    verify(subscriptions, times(1)).save(sub);
+  }
+  @Test void failedTopupDoesNotCancelTheCurrentPlan() {
+    var p = payment();
+    var sub = p.getSubscription();
+    sub.setStatus(SubscriptionStatus.ACTIVE);
+    sub.setPurchasedCampaignQuota(70);
+    p.setTopupKind("CAMPAIGN");
+    p.setTopupUnits(10);
+    assertThat(service.apply(p, false, "PAYMENT_CANCELLED")).isTrue();
+    assertThat(p.getStatus()).isEqualTo(PaymentStatus.FAILED);
+    assertThat(sub.getStatus()).isEqualTo(SubscriptionStatus.ACTIVE);
+    assertThat(sub.getPurchasedCampaignQuota()).isEqualTo(70);
+    verify(subscriptions, never()).save(sub);
+  }
+  @Test void latePaidTopupIsFlaggedForRefundWithoutChangingQuota() {
+    var p = payment();
+    var sub = p.getSubscription();
+    sub.setStatus(SubscriptionStatus.EXPIRED);
+    sub.setPurchasedCampaignQuota(70);
+    p.setTopupKind("CAMPAIGN");
+    p.setTopupUnits(10);
+    assertThat(service.apply(p, true, null)).isTrue();
+    assertThat(p.getStatus()).isEqualTo(PaymentStatus.PAID);
+    assertThat(p.isTopupApplied()).isFalse();
+    assertThat(p.getFailureReason()).isEqualTo("TOPUP_NOT_APPLIED_REFUND_REQUIRED");
+    assertThat(sub.getPurchasedCampaignQuota()).isEqualTo(70);
+    verify(subscriptions, never()).save(sub);
+  }
   @Test void locksBrandBeforePaymentAndRefreshesLockedEntity() {
     var p=payment();when(brands.lockForBilling(p.getBrandProfile().getId())).thenReturn(Optional.of(p.getBrandProfile()));
     when(payments.findLockedByTransactionCode(p.getTransactionCode())).thenReturn(Optional.of(p));

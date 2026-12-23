@@ -43,6 +43,9 @@ public class ExecutionHistoryReader {
       o.put("payload", s.decode(o.get("payload")));
       o.put("calculation", s.decode(o.get("calculation")));
     }
+    out.putAll(KpiMetrics.results(out, outcomes.isEmpty() ? null :
+        (com.fasterxml.jackson.databind.JsonNode) outcomes.getLast().get("calculation")));
+    out.put("committed_kpis", KpiMetrics.read(out));
     out.put("outcomeRevisions", outcomes);
     out.put(
         "acceptances",

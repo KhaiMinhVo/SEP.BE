@@ -17,6 +17,16 @@ final class CommercialSimulationService {
   private String scope(List<Candidate> group) {
     String volume=group.stream().allMatch(c->c.quantity()>0)?
         group.stream().mapToInt(Candidate::quantity).sum()+t(" ấn phẩm"," items"):"—";
+    if (group.stream().anyMatch(c -> c.targets().size() > 1)) {
+      var totals = new java.util.TreeMap<String,BigDecimal>();
+      for (var c : group) {
+        if (c.targets().isEmpty() && c.kpiType()!=null && c.target()!=null) totals.merge(c.kpiType(),c.target(),BigDecimal::add);
+        else c.targets().forEach((key,n) -> totals.merge(key,n,BigDecimal::add));
+      }
+      return volume+" · "+totals.entrySet().stream()
+          .map(entry -> entry.getValue().stripTrailingZeros().toPlainString()+" "+entry.getKey())
+          .collect(java.util.stream.Collectors.joining(" · "));
+    }
     var type=group.getFirst().kpiType();
     if(type==null || type.equals("NONE") || !group.stream().allMatch(c->type.equals(c.kpiType())
         && c.target()!=null && c.target().signum()>0)) return volume+t(" · KPI chưa thể cộng"," · KPI total unavailable");

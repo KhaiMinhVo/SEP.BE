@@ -78,7 +78,8 @@ class DealContractDocuments {
     lines.add("Nhà sáng tạo: " + String.join(" / ", channels.values()));
     lines.add("Chiến dịch: " + names.get("name"));
     lines.add("Phí hợp tác: " + proposal.get("fee") + " " + proposal.get("currency"));
-    if (proposal.get("kpi_type") != null) lines.add("KPI: " + proposal.get("kpi_type") + " " + proposal.get("kpi_target"));
+    if (proposal.get("kpis") != null && !KpiMetrics.read(proposal).isEmpty()) lines.add("KPI: " + KpiMetrics.describe(proposal));
+    else if (proposal.get("kpi_type") != null) lines.add("KPI: " + proposal.get("kpi_type") + " " + proposal.get("kpi_target"));
     for (var item : store.decode(proposal.get("deliverables"))) {
       lines.add(channels.get(item.path("creatorId").asText()) + " · " + item.path("quantity").asText()
           + " × " + item.path("contentType").asText() + " · Hạn: " + item.path("dueAt").asText()
@@ -139,6 +140,7 @@ class DealContractDocuments {
         """, signed);
     var terms = new LinkedHashMap<String,Object>();
     for (String field : List.of("revision", "fee", "currency", "terms", "kpi_type", "kpi_target")) terms.put(field, proposal.get(field));
+    if (proposal.get("kpis") != null) terms.put("kpis", store.decode(proposal.get("kpis")));
     terms.put("deliverables", store.decode(proposal.get("deliverables")));
     store.db.update("""
         insert into collaboration_contract(id,collaboration_id,proposal_id,proposal_revision,locked_terms,

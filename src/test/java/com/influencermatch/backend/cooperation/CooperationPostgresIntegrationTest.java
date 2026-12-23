@@ -216,6 +216,22 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
   }
 
   @Test
+  void multipleTargetsRoundTripAndRejectLegacyOverwrite() throws Exception {
+    var channels = List.of(channel(true));
+    UUID id = prepared(channels,100000);
+    var body = new java.util.HashMap<>(proposal(2,channels,110000));
+    var targets = List.of("VIEWS","LIKES","COMMENTS","SHARES","CLICKS").stream()
+        .map(type -> Map.of("type",type,"target",123)).toList();
+    body.put("kpis",targets);
+    String path = root()+"/"+id;
+    call(brand,post(path+"/proposals").header("Idempotency-Key","multi"),body,200);
+    var stored = call(brand,get(path),null,200).at("/data/proposal/kpis");
+    assertThat(stored.size()).isEqualTo(5);
+    assertThat(stored.get(0).path("target").asInt()).isEqualTo(123);
+    call(brand,post(path+"/proposals").header("Idempotency-Key","old-client"),proposal(3,channels,120000),409);
+  }
+
+  @Test
   void publishedVersionsIgnoreDealRevisionGapsAndUnsentDrafts() throws Exception {
     var channel = channel(true);
     var channels = List.of(channel);

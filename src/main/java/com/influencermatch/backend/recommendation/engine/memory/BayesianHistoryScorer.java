@@ -148,6 +148,7 @@ public class BayesianHistoryScorer {
   public Result score(List<HistoricalCampaign> pastCampaigns, String objective) {
     int evaluatedCount = 0; // n: Mẫu số Bayesian CHỈ đếm các campaign có outcome xác định (SUCCESS hoặc FAILURE)
     int successCount = 0;   // s: Tử số chỉ đếm các campaign SUCCESS
+    double partialSuccess = 0;
     double kpiSum = 0.0;
     int kpiCount = 0;
     double revSum = 0.0;
@@ -158,7 +159,13 @@ public class BayesianHistoryScorer {
         if (hist == null) continue;
 
         OutcomeClassification classification = classifyOutcome(hist);
-        if (classification == OutcomeClassification.SUCCESS) {
+        var performance = hist.getOutcome();
+        if (performance != null && performance.getRoi() == null && performance.getKpiAchievementRate() != null) {
+          evaluatedCount++;
+          double rate = performance.getKpiAchievementRate().doubleValue();
+          if (rate == 1) successCount++;
+          else partialSuccess += rate;
+        } else if (classification == OutcomeClassification.SUCCESS) {
           evaluatedCount++;
           successCount++;
         } else if (classification == OutcomeClassification.FAILURE) {
@@ -170,7 +177,10 @@ public class BayesianHistoryScorer {
         if (hist.getOutcome() != null) {
           CampaignOutcome outcome = hist.getOutcome();
           BigDecimal roi = outcome.getRoi();
-          if (roi != null) {
+          if (outcome.getKpiAchievementRate() != null) {
+            kpiSum += outcome.getKpiAchievementRate().doubleValue();
+            kpiCount++;
+          } else if (roi != null) {
             double normRoi = Math.max(0.0, Math.min(1.0, roi.doubleValue() / 2.0));
             kpiSum += normRoi;
             kpiCount++;
@@ -216,7 +226,7 @@ public class BayesianHistoryScorer {
     boolean isColdStart = (evaluatedCount == 0);
     double pHat = isColdStart
         ? DEFAULT_PRIOR_MEAN
-        : (successCount + DEFAULT_PRIOR_STRENGTH * DEFAULT_PRIOR_MEAN) / (evaluatedCount + DEFAULT_PRIOR_STRENGTH);
+        : (successCount + partialSuccess + DEFAULT_PRIOR_STRENGTH * DEFAULT_PRIOR_MEAN) / (evaluatedCount + DEFAULT_PRIOR_STRENGTH);
 
     double kpiScore = (kpiCount > 0) ? (kpiSum / kpiCount) : DEFAULT_PRIOR_MEAN;
     double revScore = (revCount > 0) ? (revSum / revCount) : DEFAULT_PRIOR_MEAN;

@@ -82,6 +82,27 @@ class ExecutionPostgresIntegrationTest extends ExecutionScenarioSupport {
   }
 
   @Test
+  void measuredKpisSurviveApprovalAndMissingClicksAreNotZero() throws Exception {
+    jdbc.update("""
+        update collaboration set committed_kpis='[
+          {"type":"VIEWS","target":400},{"type":"LIKES","target":100},
+          {"type":"SHARES","target":10},{"type":"COMMENTS","target":8},
+          {"type":"CLICKS","target":30}]'::jsonb where id=?
+        """, collaboration);
+    ready();
+    var detail = state();
+    assertThat(detail.path("evaluatedKpis").asInt()).isEqualTo(4);
+    assertThat(detail.path("achievedKpis").asInt()).isEqualTo(3);
+    assertThat(detail.path("kpiAchievementRate").asDouble()).isEqualTo(.75);
+    accept();
+    request(brand,root+"/review",review(),200);
+    assertThat(jdbc.queryForObject("select kpi_achievement_rate from campaign_outcome where collaboration_id=?",
+        Double.class,collaboration)).isEqualTo(.75);
+    assertThat(jdbc.queryForObject("select jsonb_array_length(evidence_value->'kpiResults') from historical_campaign where collaboration_id=?",
+        Integer.class,collaboration)).isEqualTo(5);
+  }
+
+  @Test
   void fullWorkflowOnlyReviewCompletesAndDoesNotFabricateVerification() throws Exception {
     ready();
     assertThat(state().path("status").asText()).isEqualTo("IN_PROGRESS");

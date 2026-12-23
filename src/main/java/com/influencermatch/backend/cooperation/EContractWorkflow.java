@@ -251,7 +251,9 @@ class EContractWorkflow {
     values.put("contractor_phone", email(uuid(c.deal().get("accepted_by"))));
     var campaign = store.one("select name,start_date,end_date from campaign where id=?", c.deal().get("campaign_id"));
     values.put("services", campaign.get("name") + "\n" + Objects.toString(proposal.get("terms"), "")
-        + (proposal.get("kpi_type")==null ? "" : "\nChỉ tiêu KPI mục tiêu (kỳ vọng tham khảo để theo dõi hiệu suất, không mặc định bảo đảm kết quả): " + kpiLabel(String.valueOf(proposal.get("kpi_type"))) + " >= " + formatVndNumber(proposal.get("kpi_target"))));
+        + (proposal.get("kpis") != null && !KpiMetrics.read(proposal).isEmpty()
+            ? "\nChỉ tiêu KPI mục tiêu trên tổng các ấn phẩm (theo dõi hiệu suất, không mặc định bảo đảm kết quả): " + KpiMetrics.describe(proposal)
+            : proposal.get("kpi_type")==null ? "" : "\nChỉ tiêu KPI mục tiêu (kỳ vọng tham khảo để theo dõi hiệu suất, không mặc định bảo đảm kết quả): " + kpiLabel(String.valueOf(proposal.get("kpi_type"))) + " >= " + formatVndNumber(proposal.get("kpi_target"))));
     var units = store.decode(proposal.get("deliverables"));
     var delivery = new StringJoiner("\n");
     Instant latest = Instant.MIN;
@@ -496,6 +498,7 @@ class EContractWorkflow {
     var proposal = store.one("select * from cooperation_proposal where id=?",proposalId);
     var terms = new LinkedHashMap<String,Object>();
     for (String field : List.of("revision","fee","currency","terms","kpi_type","kpi_target")) terms.put(field,proposal.get(field));
+    if (proposal.get("kpis") != null) terms.put("kpis", store.decode(proposal.get("kpis")));
     terms.put("deliverables",store.decode(proposal.get("deliverables")));
     store.db.update("""
         insert into collaboration_contract(id,collaboration_id,proposal_id,proposal_revision,locked_terms,status,

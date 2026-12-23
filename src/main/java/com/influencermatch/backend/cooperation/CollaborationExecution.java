@@ -185,7 +185,7 @@ public class CollaborationExecution {
     if (Permissions.actor().getRole() == Role.BRAND) {
       return ((ObjectNode) snapshot).put("videoSubmissionRequired", videos.required());
     }
-    var result = select(snapshot, "id", "campaignId", "campaignStatus", "status", "agreedFee",
+    var result = select(snapshot, "committedKpis", "kpiResults", "totalKpis", "evaluatedKpis", "achievedKpis", "kpiAchievementRate", "id", "campaignId", "campaignStatus", "status", "agreedFee",
         "currency", "paymentStatus", "contractPolicy", "econtractPending", "hasFinalContract", "executionSource", "executionRevision", "managementMode", "completionMethod",
         "terminatedAt", "terminationReason", "terminationEvidence", "terminationMethod", "terminationAgreedAt", "exitRequests");
     result.put("videoSubmissionRequired", videos.required());
@@ -1213,7 +1213,7 @@ public class CollaborationExecution {
       java.sql.Timestamp businessOccurredAt) {
     var collaboration = s.one(
         "select c.creator_id,c.master_id,c.management_mode,c.contract_policy,c.committed_kpi_type,"
-            + "c.committed_kpi_target,ca.brand_profile_id from collaboration c join campaign ca"
+            + "c.committed_kpi_target,c.committed_kpis,ca.brand_profile_id from collaboration c join campaign ca"
             + " on ca.id=c.campaign_id where c.id=?",
         id);
     var outcomeRevisionRow = s.one(
@@ -1261,7 +1261,14 @@ public class CollaborationExecution {
 
     Object rawType = collaboration.get("committed_kpi_type");
     Object rawTarget = collaboration.get("committed_kpi_target");
-    if (rawType == null || rawTarget == null) {
+    if (collaboration.get("committed_kpis") != null) {
+      var stats = KpiMetrics.results(collaboration, calculation);
+      stats.forEach((key,value) -> proof.set(key, s.json.valueToTree(value)));
+      proof.put("kpiEvidenceQuality", Objects.toString(outcomeRevisionRow.get("source"), "SELF_REPORTED"));
+    }
+    if (rawType == null && !KpiMetrics.read(collaboration).isEmpty()) {
+      proof.put("kpiStatus", proof.path("evaluatedKpis").asInt() > 0 ? "AVAILABLE" : "UNAVAILABLE");
+    } else if (rawType == null || rawTarget == null) {
       proof.put("kpiStatus", "NOT_APPLICABLE");
     } else {
       String kpiType = rawType.toString();
@@ -1366,7 +1373,7 @@ public class CollaborationExecution {
     var calc = s.decode(out.get("calculation"));
     var data = s.decode(out.get("payload"));
     var commitment = s.one(
-        "select committed_kpi_type,committed_kpi_target from collaboration where id=?", id);
+        "select committed_kpi_type,committed_kpi_target,committed_kpis from collaboration where id=?", id);
     String kpiType = commitment.get("committed_kpi_type") == null
         ? null
         : commitment.get("committed_kpi_type").toString();
@@ -1376,20 +1383,24 @@ public class CollaborationExecution {
     Long kpiActual = kpiType != null && calc.path(kpiType.toLowerCase(Locale.ROOT)).isNumber()
         ? calc.path(kpiType.toLowerCase(Locale.ROOT)).longValue()
         : null;
+    var stats = KpiMetrics.results(commitment, calc);
+    boolean multi = commitment.get("committed_kpis") != null;
     UUID outcome = s.optional("select id from campaign_outcome where collaboration_id=?", id)
         .map(v -> uuid(v.get("id"))).orElseGet(UUID::randomUUID);
     s.db.update("insert into campaign_outcome(id,collaboration_id,recorded_at,actual_fee,currency,revenue,roi,"
-        + "evidence_quality,completed_at,views,clicks,likes,comments,shares,kpi_type,kpi_target,kpi_actual)"
-        + " values(?,?,?,?,'VND',?,?,?,?,?,?,?,?,?,?,?,?)"
+        + "evidence_quality,completed_at,views,clicks,likes,comments,shares,kpi_type,kpi_target,kpi_actual,kpi_results,kpi_achievement_rate)"
+        + " values(?,?,?,?,'VND',?,?,?,?,?,?,?,?,?,?,?,?,?::jsonb,?)"
         + " on conflict(collaboration_id) do update set actual_fee=excluded.actual_fee,currency='VND',"
         + "revenue=excluded.revenue,roi=excluded.roi,evidence_quality=excluded.evidence_quality,"
         + "recorded_at=excluded.recorded_at,completed_at=excluded.completed_at,views=excluded.views,"
         + "clicks=excluded.clicks,likes=excluded.likes,comments=excluded.comments,shares=excluded.shares,"
-        + "kpi_type=excluded.kpi_type,kpi_target=excluded.kpi_target,kpi_actual=excluded.kpi_actual",
+        + "kpi_type=excluded.kpi_type,kpi_target=excluded.kpi_target,kpi_actual=excluded.kpi_actual,"
+        + "kpi_results=excluded.kpi_results,kpi_achievement_rate=excluded.kpi_achievement_rate",
         outcome, id, s.time(), decimal(calc,"actualCost"), decimal(data,"revenue"), legacyRoi(calc),
         out.get("source"), s.time(), longMetric(calc,"views"), longMetric(calc,"clicks"),
         longMetric(calc,"likes"), longMetric(calc,"comments"), longMetric(calc,"shares"),
-        kpiType, kpiTarget, kpiActual);
+        kpiType, kpiTarget, kpiActual, multi ? s.encode(stats.get("kpiResults")) : null,
+        multi ? stats.get("kpiAchievementRate") : null);
     return outcome;
   }
 

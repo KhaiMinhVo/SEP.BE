@@ -59,8 +59,7 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     request(brand,path+"/proposals/send",body,200,"send-once");
     request(owner,portal+"/accept",Map.of("expectedRevision",2),409);
     terms.put("expectedRevision",4);
-    terms.put("kpiType","VIEWS");
-    terms.put("kpiTarget",8000);
+    terms.put("kpis",List.of(Map.of("type","VIEWS","target",8000), Map.of("type","LIKES","target",500)));
     request(owner,portal+"/counteroffers",terms,200);
     var current = call(owner,get(portal),null,200).path("data");
     assertThat(current.path("brandResponseCount").asInt()).isOne();
@@ -69,6 +68,8 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     var accepted = request(brand,path+"/accept-counteroffer",Map.of("expectedRevision",5),200);
     assertThat(accepted.path("status").asText()).isEqualTo("CONFIRMED");
     assertThat(accepted.path("creatorResponseCount").asInt()).isEqualTo(2);
+    assertThat(jdbc.queryForObject("select jsonb_array_length(committed_kpis) from collaboration where id=?",
+        Integer.class, UUID.fromString(accepted.path("collaborationId").asText()))).isEqualTo(2);
   }
 
   private JsonNode askAboutContract(UUID collaboration, String question) throws Exception {

@@ -319,7 +319,7 @@ class DealServiceUnitTest {
     assertThat(res.get("status").asText()).isEqualTo("CONFIRMED");
     assertThat(res.get("revision").asLong()).isEqualTo(3L);
     verify(executionSnapshot).create(any(), eq(proposalId), any(), eq("PROPOSAL"));
-    verify(db).update(startsWith("insert into collaboration("), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), eq("NONE"));
+    verify(db).update(startsWith("insert into collaboration("), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), isNull(), eq("NONE"));
   }
 
   @Test

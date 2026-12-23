@@ -1,5 +1,7 @@
 package com.influencermatch.backend.copilot.adapters.commercial;
 
+import com.influencermatch.backend.cooperation.KpiMetrics;
+
 import com.influencermatch.backend.cooperation.*;
 import com.influencermatch.backend.creator.portal.CreatorPortalProjection;
 import com.influencermatch.backend.creator.portal.PortalDtos.RateCardItem;
@@ -75,6 +77,17 @@ class CommercialPortalReads {
         where d.collaboration_id=? and m.user_id=?
         """,UUID.class,id,user).stream().findFirst().orElseThrow(CommercialPortalReads::denied);
     return CommercialReport.map(deals.portalGet(deal));
+  }
+
+  Map<String,Object> progress(UUID user, UUID id) {
+    if (!deals.canAccessCollaboration(user,id)) throw denied();
+    var row = db.queryForMap("""
+        select c.committed_kpis,c.committed_kpi_type,c.committed_kpi_target,
+        (select calculation from collaboration_outcome_revision where collaboration_id=c.id
+          order by revision desc limit 1) metrics
+        from collaboration c where c.id=?
+        """,id);
+    return KpiMetrics.results(row, KpiMetrics.calculation(row.get("metrics")));
   }
 
   Optional<CommercialReadService.Signing> signing(UUID id) {

@@ -36,6 +36,11 @@ public final class CooperationDtos {
     }
   }
 
+  public record Kpi(
+      @NotNull @Pattern(regexp = "VIEWS|CLICKS|LIKES|COMMENTS|SHARES") String type,
+      @NotNull @Min(1) @com.fasterxml.jackson.databind.annotation.JsonDeserialize(
+          using = com.influencermatch.backend.collaboration.dto.StrictNumbers.LongValue.class) Long target) {}
+
   public record Proposal(
       @Min(1) long expectedRevision,
       @NotNull @DecimalMin(value = "0", inclusive = false) @Digits(integer = 17, fraction = 2)
@@ -47,7 +52,12 @@ public final class CooperationDtos {
       @Min(1)
           @com.fasterxml.jackson.databind.annotation.JsonDeserialize(
               using = com.influencermatch.backend.collaboration.dto.StrictNumbers.LongValue.class)
-          Long kpiTarget, @Size(max=64) String recipientVersion) {
+          Long kpiTarget, @Size(max=64) String recipientVersion,
+      @Size(max=5) List<@NotNull @Valid Kpi> kpis) {
+    public Proposal(long revision, BigDecimal fee, String currency, List<Deliverable> items,
+        String terms, String type, Long target, String version) {
+      this(revision, fee, currency, items, terms, type, target, version, null);
+    }
     public Proposal(long revision, BigDecimal fee, String currency, List<Deliverable> items,
         String terms, String type, Long target) {
       this(revision, fee, currency, items, terms, type, target, null);

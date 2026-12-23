@@ -999,13 +999,13 @@ public class CollaborationPerformanceCopilotAdapter implements CopilotDomainAdap
     }
     if ("APPROVED".equals(u) && !hasPublication) {
       return isBrand
-          ? (en ? "Draft is approved — waiting for the published post link and performance numbers." : "Bản nháp đã duyệt — chờ gắn link bài đăng chính thức và chuẩn bị số liệu kết quả.")
-          : (en ? "Your draft is approved — publish the post, then click 'Save link & prepare results' to auto-fill public metrics." : "Bản nháp đã được duyệt — hãy đăng bài rồi bấm 'Lưu link và chuẩn bị kết quả' để hệ thống tự lấy số liệu công khai.");
+          ? (en ? "Draft is approved — waiting for the published post link and performance numbers." : "Bản nháp đã duyệt — chờ nộp link bài đăng chính thức và chuẩn bị số liệu kết quả.")
+          : (en ? "Your draft is approved — publish the post, then click 'Submit link & prepare results' to auto-fill public metrics." : "Bản nháp đã được duyệt — hãy đăng bài rồi bấm 'Nộp link và chuẩn bị kết quả' để hệ thống tự lấy số liệu công khai.");
     }
     if ("APPROVED".equals(u) && hasPublication && !hasMeasurement) {
       return en
-          ? "Post link is saved — review the collected metrics, fill any missing fields, and save the results."
-          : "Đã lưu link bài đăng — hãy kiểm tra số liệu, điền bổ sung mục còn trống và lưu kết quả.";
+          ? "Post link is submitted — review the collected metrics, fill any missing fields, and save the results."
+          : "Đã nộp link bài đăng — hãy kiểm tra số liệu, điền bổ sung mục còn trống và lưu kết quả.";
     }
     if (hasMeasurement && !hasAcceptance) {
       return isBrand

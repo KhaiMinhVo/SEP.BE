@@ -29,6 +29,7 @@ class EContractWorkflow {
   private static final List<String> CREATOR = List.of("contractor_name", "contractor_birth_date", "contractor_id_no",
       "contractor_id_issue", "contractor_address", "contractor_bank_account", "contractor_tax_code");
   private final DealStore store;
+  private final EContractOtp otp;
   private final DealService deals;
   private final EContractClient client;
   private final ContractStorageService files;
@@ -37,7 +38,9 @@ class EContractWorkflow {
 
   record Status(long revision, boolean editable, boolean prepareReady, boolean released,
       boolean brandSigned, boolean creatorSigned, boolean finalReady, String state, Map<String,String> fields, String email,
-      UUID attemptId, List<String> missingParties, boolean draftNeedsRefresh) {}
+      UUID attemptId, List<String> missingParties, boolean draftNeedsRefresh,
+      boolean otpRequired, boolean brandOtpVerified, boolean creatorOtpVerified,
+      @com.fasterxml.jackson.annotation.JsonUnwrapped EContractOtp.View otp) {}
 
   private record Context(Map<String,Object> deal, Map<String,Object> contract, Map<String,Object> attempt, boolean brand) {}
 
@@ -141,9 +144,15 @@ class EContractWorkflow {
     boolean editable = "CONFIRMED".equals(context.deal().get("status")) && (a.isEmpty() || EDITABLE.contains(state));
     boolean stale = editable && "DRAFT".equals(state) && missing.isEmpty()
         && !currentDraft(context,uuid(c.get("collaboration_id")));
+    boolean required = EContractOtp.required(a);
+    boolean brandVerified = otp.verified(a,true), creatorVerified = otp.verified(a,false);
+    boolean needsCode = required && "SIGNING".equals(state) && (context.brand()
+        ? data.path("brandSigned").asBoolean() && !brandVerified
+        : brandVerified && Boolean.TRUE.equals(a.get("released")) && data.path("creatorSigned").asBoolean() && !creatorVerified);
     return new Status(((Number)c.get("revision")).longValue(), editable, missing.isEmpty(),
         Boolean.TRUE.equals(a.get("released")), data.path("brandSigned").asBoolean(), data.path("creatorSigned").asBoolean(), finalReady,
-        state, ownFields, email, uuid(a.get("id")), List.copyOf(missing), stale);
+        state, ownFields, email, uuid(a.get("id")), List.copyOf(missing), stale, required, brandVerified, creatorVerified,
+        needsCode ? otp.view(a,data,context.brand()) : null);
   }
 
   @Transactional(readOnly=true)
@@ -428,8 +437,16 @@ class EContractWorkflow {
       }
       data.put("brandSigned",brandSigned);
       data.put("creatorSigned",creatorSigned);
-      if (brandSigned) releaseToCreator(id,a);
       move(a,"SIGNING",data);
+      if (brandSigned && EContractOtp.required(a) && !otp.verified(a,true)) {
+        otp.send(a,data,true,true);
+        return;
+      }
+      if (brandSigned) releaseToCreator(id,a);
+      if (brandSigned && creatorSigned && EContractOtp.required(a) && !otp.verified(a,false)) {
+        otp.send(a,data,false,true);
+        return;
+      }
       if (completed && brandSigned && creatorSigned) {
         try {
           persistFinal(id,a,data);
@@ -461,6 +478,8 @@ class EContractWorkflow {
   }
 
   private void move(Map<String,Object> attempt, String state, JsonNode data) {
+    if (Set.of("DECLINED","VOIDED","FAILED").contains(state))
+      store.db.update("update cooperation_econtract_otp set otp_hmac=null, otp_expires_at=null where attempt_id=?",attempt.get("id"));
     store.db.update("update cooperation_econtract_attempt set state=?,provider_data=?::jsonb where id=?",
         state,store.encode(data),attempt.get("id"));
   }
@@ -521,12 +540,40 @@ class EContractWorkflow {
     if (!email(uuid(c.deal().get("brand_user_id"))).equalsIgnoreCase(signers.get(0).path("email").asText())
         || !email(uuid(c.deal().get("accepted_by"))).equalsIgnoreCase(signers.get(1).path("email").asText()))
       throw conflict("Email người ký đã thay đổi. Hãy hủy bản nháp và tạo lại.");
+    otp.requireConfigured(a);
     var original = files.store(pdf);
     store.db.update("update cooperation_econtract_attempt set original_pdf_key=? where id=?",original.key(),attemptId);
     move(a,"SUBMITTING",store.decode(a.get("provider_data")));
   }
 
+  @Transactional
+  public Status challenge(UUID id, UUID attemptId, String code) {
+    lockCampaign(access(id,false,false).deal().get("campaign_id"));
+    var context = access(id,true,false);
+    var a = context.attempt();
+    boolean brand = context.brand();
+    if (!attemptId.equals(a.get("id")) || !EContractOtp.required(a) || !"SIGNING".equals(a.get("state")))
+      throw conflict("Hợp đồng không còn chờ xác thực.");
+    var data = store.decode(a.get("provider_data"));
+    var signer = data.path("payload").path("signers").path(brand ? 0 : 1);
+    if (!deals.actor().toString().equals(signer.path("externalId").asText())
+        || !data.path(brand ? "brandSigned" : "creatorSigned").asBoolean()
+        || (!brand && (!otp.verified(a,true) || !Boolean.TRUE.equals(a.get("released"))))
+        || otp.verified(a,brand))
+      throw conflict("Không có chữ ký cần xác thực.");
+    if (code == null) {
+      otp.send(a,data,brand,false);
+    } else if (otp.verify(a,data,brand,code) && brand) {
+      releaseToCreator(id,a);
+      if (data.path("creatorSigned").asBoolean()) otp.send(a,data,false,true);
+    }
+    // Return the current challenge on failure so the attempt counter is committed.
+    return status(access(id,false,false));
+  }
+
   private void releaseToCreator(UUID id, Map<String,Object> attempt) {
+    if (EContractOtp.required(attempt) && !otp.verified(attempt,true))
+      throw conflict("Thương hiệu cần xác thực OTP trước khi chuyển hợp đồng.");
     if (store.db.update("update cooperation_econtract_attempt set released=true where id=? and not released",
         attempt.get("id")) == 0) return;
     var deal = store.one("select id, accepted_by from cooperation_deal where collaboration_id=?",id);
@@ -563,7 +610,8 @@ class EContractWorkflow {
     if ("DECLINED".equals(c.attempt().get("state"))) return status(c);
     if (!"CONFIRMED".equals(c.deal().get("status"))) throw conflict("Hợp tác này đã đóng.");
     var a = c.attempt();
-    if (!"SIGNING".equals(a.get("state")) || !Boolean.TRUE.equals(a.get("released")))
+    if (!"SIGNING".equals(a.get("state")) || !Boolean.TRUE.equals(a.get("released"))
+        || store.decode(a.get("provider_data")).path("creatorSigned").asBoolean())
       throw conflict("Hợp đồng không còn chờ bạn ký.");
     var remote = response(client.get("/contracts/{id}",provider(a)));
     if ("completed".equals(remote.path("status").asText())) {
@@ -605,7 +653,7 @@ class EContractWorkflow {
     var c = access(id,true,false);
     var current = status(c);
     if (!"SIGNING".equals(current.state())
-        || (c.brand() ? current.brandSigned() : !current.brandSigned() || !current.released() || current.creatorSigned()))
+        || (c.brand() ? current.brandSigned() : !current.brandSigned() || (current.otpRequired() && !current.brandOtpVerified()) || !current.released() || current.creatorSigned()))
       throw conflict("Hiện chưa đến lượt ký của bạn.");
     var expected = store.decode(c.attempt().get("provider_data")).path("payload").path("signers").get(c.brand()?0:1);
     if (!current.email().equalsIgnoreCase(expected.path("email").asText()))
@@ -674,6 +722,12 @@ class EContractWorkflow {
       a = attempt(row(id,false));
     }
     refreshAttempt(id,a,false);
+    var latest = attempt(row(id,false));
+    if (EContractOtp.required(a) && "SIGNING".equals(latest.get("state"))) {
+      var progress = store.decode(latest.get("provider_data"));
+      if (progress.path("brandSigned").asBoolean() && !otp.verified(a,true)
+          || progress.path("creatorSigned").asBoolean() && !otp.verified(a,false)) return;
+    }
     if (Set.of("contract.completed","workflow.completed").contains(eventType)
         && !"COMPLETED".equals(attempt(row(id,false)).get("state")))
       throw new BusinessException(ErrorCode.ECONTRACT_UNAVAILABLE,"Đang đồng bộ tài liệu đã ký.");

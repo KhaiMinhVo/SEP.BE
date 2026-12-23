@@ -17,6 +17,7 @@ final class CommercialReport {
   private final UUID campaign;
   private final boolean en;
   private final String asOf;
+  private final Clock clock;
   private final List<CopilotSectionDto> sections = new ArrayList<>();
   private final List<CopilotActionDto> actions = new ArrayList<>();
   private Map<String,Object> deal = Map.of(), offer = Map.of(), budget;
@@ -24,6 +25,7 @@ final class CommercialReport {
 
   CommercialReport(AuthorizedCopilotContext context, DealService deals, CommercialReadService reads, Clock clock) {
     this.ctx=context;
+    this.clock=clock;
     this.deals=deals;
     this.reads=reads;
     campaign=ctx.campaignId();
@@ -63,7 +65,12 @@ final class CommercialReport {
       offer=map(deal.get("lastSentProposal"));
       collaboration=(UUID)deal.get("collaborationId");
     }
+    boolean contracts=ctx.actor().hasPermission(Permission.MANAGE_OWN_COLLABORATION);
     String text=switch(intent) {
+      case "GROUP" -> new CommercialSimulationService(this).simulate(question,reads.candidates(campaign,contracts),
+          ctx.selectedDealIds(),balance(false),balance(true),reads.activeOffers(campaign),sections);
+      case "PRIORITIES" -> new CommercialPriorityService(this,clock.instant()).summarize(question,
+          reads.candidates(campaign,contracts),balance(false),sections);
       case "DEAL_AFFORDABILITY","BUDGET_SIMULATION" -> affordability(intent,question);
       case "EXPIRY_RISK" -> risk();
       case "CONTRACT_STATUS" -> id==null ? selectDeal() : contract();
@@ -73,10 +80,35 @@ final class CommercialReport {
       default -> t("Bạn muốn xem ngân sách, thay đổi đề xuất hay bước tiếp theo?",
           "Would you like to check the budget, proposal changes or next steps?");
     };
+    return response(requestId,question,text);
+  }
+
+  CopilotChatResponse response(String requestId,String question,String text) {
     return new CopilotChatResponse(requestId,ctx.contextKey(),"COMMERCIAL",CopilotMode.DETERMINISTIC,
         CopilotStatus.SUCCESS,text,List.copyOf(sections),List.of(),List.of(),List.of(),actions,asOf,
         sections.isEmpty()?CopilotChatResponse.DetailDisplay.NONE:
         CommercialIntentResolver.expanded(question)?CopilotChatResponse.DetailDisplay.EXPANDED:CopilotChatResponse.DetailDisplay.COLLAPSED);
+  }
+
+  List<CopilotSectionDto> sections() { return sections; }
+
+  CopilotChatResponse brandReview(String requestId,String intent,String question,CommercialPortalReads portal) {
+    if ("CAMPAIGN".equals(ctx.entityType())) return response(requestId,question,selectDeal());
+    if ("READINESS".equals(intent)) {
+      UUID target="DEAL".equals(ctx.entityType())?UUID.fromString(ctx.entityId()):reads.dealFor(campaign,UUID.fromString(ctx.entityId()));
+      var current=map(deals.get(campaign,target));
+      if (current.get("collaborationId")==null && Set.of("CONTACTED","NEGOTIATING").contains(Objects.toString(current.get("status"),""))
+          && current.get("invitationExpirationReason")==null && current.get("channels") instanceof List<?> channels
+          && channels.stream().map(CommercialReport::map).anyMatch(c->c.get("creatorId") instanceof UUID channel && !portal.verified(channel)))
+        return response(requestId,question,t("Chưa xác nhận đủ quyền quản lý kênh được mời. Theo dõi trạng thái lời mời trong CRM.",
+            "Ownership of all invited channels is not yet verified. Check the invitation status in CRM."));
+      return answer(requestId,"NEXT_ACTION",question);
+    }
+    id="DEAL".equals(ctx.entityType())?UUID.fromString(ctx.entityId()):reads.dealFor(campaign,UUID.fromString(ctx.entityId()));
+    deal=map(deals.get(campaign,id));
+    var review=new OfferReview(this,portal);
+    String text="RATE_CARD".equals(intent)?review.rate(deal,true):review.baseline(deal,map(deals.history(campaign,id)));
+    return response(requestId,question,text);
   }
 
   private String selectDeal() {
@@ -173,6 +205,10 @@ final class CommercialReport {
       return comparison.author(sent.getLast())+t(" đã gửi đề xuất gần nhất."," sent the latest proposal.");
     if (!(deal.get("brandResponseCount") instanceof Number brand) || !(deal.get("creatorResponseCount") instanceof Number creator))
       return t("Chưa đủ dữ liệu để tính số lượt thương lượng.","Negotiation counts are unavailable.");
+    if (CommercialIntentResolver.has(CommercialIntentResolver.fold(question),"ben nao","which side","who changed more"))
+      return (brand.longValue()==creator.longValue()?t("Hai bên có số lượt bằng nhau.","Both sides made equally many revisions."):
+          (brand.longValue()>creator.longValue()?t("Thương hiệu","Brand"):t("Nhà sáng tạo","Creator"))+
+          t(" điều chỉnh nhiều lần hơn."," made more revisions."))+t(" Số lượt không thể hiện giá trị nhượng bộ."," Counts do not measure concessions.");
     return t("Hai bên đã thương lượng ","Total negotiation rounds ")+(brand.longValue()+creator.longValue())
         +t(" lượt, gồm Thương hiệu "," (brand ")+brand+t(" lượt và Nhà sáng tạo ",", creator ")+creator+t(" lượt.",").");
   }
@@ -228,7 +264,20 @@ final class CommercialReport {
     var s=status.get();
     if ("DECLINED".equals(s.state())) return t("Hợp đồng đã bị từ chối.","Contract declined.");
     action("contract",t("Xem hợp đồng","View contract"));
+    return signing(s);
+  }
+
+  String signing(CommercialReadService.Signing s) {
+    if ("DECLINED".equals(s.state())) return t("Hợp đồng đã bị từ chối.","Contract declined.");
     String done=t("Hoàn tất","Done"), waiting=t("Chưa hoàn tất","Pending");
+    if (s.brandOtpPending() || s.creatorOtpPending()) {
+      if (ctx.actor().isCreator() == s.creatorOtpPending())
+        return t("Bạn đã ký nhưng chưa xác thực OTP. Mở hợp đồng để nhập mã từ email. Nếu chưa nhận được, hãy kiểm tra thư rác và gửi lại khi hết thời gian chờ. Không chia sẻ mã trong chat.",
+            "You signed but still need email verification. Enter the OTP in the contract. Check spam or resend after the countdown. Never share the code in chat.");
+      return s.brandOtpPending()
+          ? t("Chờ Thương hiệu xác thực OTP trước khi chuyển hợp đồng cho Nhà sáng tạo.","Waiting for the brand to verify its signature before creator signing.")
+          : t("Nhà sáng tạo chưa xác thực OTP nên chưa thể mở bàn giao.","Creator OTP verification is pending. Delivery is not available yet.");
+    }
     boolean ready=s.brand() && s.creator() && s.ready();
     sections.add(CopilotSectionDto.table(t("Tiến trình ký","Signing progress"),List.of(t("Bước","Step"),t("Trạng thái","Status")),
         List.of(List.of(t("Xác nhận","Confirmation"),done),List.of(t("Thương hiệu ký","Brand signature"),s.brand()?done:waiting),

@@ -82,11 +82,22 @@ public class CopilotService {
         new CopilotUsageTracker(new CopilotAssistantProperties(), clock));
   }
 
+  private static boolean containsOtp(String text) {
+    if (text == null) return false;
+    String value = text.trim().replaceAll("(?<=\\d)[ -](?=\\d)", "");
+    return value.matches("[0-9]{6}") || value.matches("(?is).*(otp|mã xác thực|verification code).*")
+        && value.matches("(?s).*[0-9]{6}.*");
+  }
+
   public CopilotChatResponse chat(CopilotChatRequest request) {
     AuthenticatedActor actor = AuthenticatedActor.fromSecurityContext();
     rateLimiter.check(actor.userId());
 
     String locale = sanitizer.normalizeLocale(request.locale());
+    if ("COMMERCIAL".equalsIgnoreCase(request.domain()) &&
+        (containsOtp(request.question()) || request.conversation()!=null && request.conversation().stream()
+          .anyMatch(turn -> turn!=null && "user".equalsIgnoreCase(turn.role()) && containsOtp(turn.content()))))
+      throw new com.influencermatch.backend.exception.ValidationException("Enter verification codes only in the contract dialog.");
     String question = sanitizer.sanitizeQuestion(request.question());
     List<CopilotConversationTurn> boundedConversation =
         sanitizer.sanitizeConversation(request.conversation());
@@ -114,6 +125,9 @@ public class CopilotService {
 
     question = adapter.contextualize(question, boundedConversation);
     CopilotIntent intent = adapter.resolveIntent(question);
+    if (CopilotIntent.GENERAL_INQUIRY.equals(intent) && isClearlyOffTopic(question)) {
+      return unsupportedResponse(request.requestId(), domain, locale, actor);
+    }
     var local = adapter.localAnswer(request.requestId(), context, intent, question);
     if (local.isPresent()) {
       usageTracker.recordDeterministic();
@@ -175,6 +189,12 @@ public class CopilotService {
       providerResult = aiProviderGateway.generate(promptContext, timeout);
     } finally {
       usageTracker.releaseAiSlot(actor.userId());
+    }
+
+    if (providerResult != null
+        && providerResult.answer() != null
+        && "OUT_OF_SCOPE".equalsIgnoreCase(providerResult.answer().trim())) {
+      return unsupportedResponse(request.requestId(), domain, locale, actor);
     }
 
     CopilotResponseValidator.ValidationResult validation =
@@ -272,18 +292,25 @@ public class CopilotService {
         fallback.asOf(), fallback.detailDisplay());
   }
 
+  private static boolean isClearlyOffTopic(String question) {
+    if (question == null || question.isBlank()) return true;
+    String lower = question.toLowerCase(java.util.Locale.ROOT);
+    return lower.matches(
+        ".*(số điện thoại|phone number|thời tiết|weather|giá vàng|bóng đá|xổ số|ăn cơm|tán gẫu|kể chuyện|làm thơ).*");
+  }
+
   private CopilotChatResponse unsupportedResponse(
       String requestId, CopilotDomain domain, String locale, AuthenticatedActor actor) {
     boolean en = "en".equals(locale);
     String domainName = domain.name();
     String answer =
         en
-            ? "Copilot is not yet implemented for this workflow domain (" + domainName + ")."
-            : "Copilot chưa được triển khai cho phân hệ này (" + domainName + ").";
+            ? "This page does not have specific campaign data yet. Please open a campaign so I can help with details!"
+            : "Trang này chưa có dữ liệu chiến dịch cụ thể. Bạn hãy mở một chiến dịch để mình hỗ trợ chi tiết nhé!";
     String limitation =
         en
-            ? "This shared Copilot core routes to registered domain adapters only."
-            : "Lõi Copilot dùng chung chỉ định tuyến tới các domain adapter đã được triển khai.";
+            ? "You can switch to a campaign page or open the Support tab if you need help."
+            : "Bạn có thể mở một chiến dịch hoặc chuyển sang mục Hỗ trợ nếu cần giúp đỡ thêm.";
     return new CopilotChatResponse(
         requestId,
         domainName + ":UNSUPPORTED:" + actor.userId(),
@@ -291,7 +318,7 @@ public class CopilotService {
         CopilotMode.UNSUPPORTED,
         CopilotStatus.UNSUPPORTED,
         answer,
-        List.of(CopilotSectionDto.warning(en ? "Unsupported context" : "Ngữ cảnh chưa hỗ trợ", List.of(limitation))),
+        List.of(),
         List.of(),
         List.of(limitation),
         List.of(),

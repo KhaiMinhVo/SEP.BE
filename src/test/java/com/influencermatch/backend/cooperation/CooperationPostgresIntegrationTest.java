@@ -121,6 +121,34 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
   }
 
   @Test
+  void invitationRechecksOwnerBeforeBindingAnUnsentDraft() throws Exception {
+    var channel = channel(false);
+    UUID id = UUID.fromString(create(List.of(relationship(channel))).path("id").asText());
+    String check = "/cooperation/deals/" + id + "/ownership";
+    String send = root() + "/" + id + "/connect-request";
+    var original = call(brand, get(check), null, 200).path("data");
+    assertThat(original.path("linked").asBoolean()).isFalse();
+    jdbc.update("update creator set master_id=?,source_type='AUTHORIZED',authorized_at=now() where id=?",
+        master.getId(), channel.getId());
+    var current = call(brand, get(check), null, 200).path("data");
+    assertThat(current.path("changed").asBoolean()).isTrue();
+    assertThat(current.path("blocked").asBoolean()).isFalse();
+    var body = new java.util.HashMap<String,Object>();
+    body.put("expectedRevision", 1);
+    body.put("deliveryMethod", "PORTAL_ONLY");
+    body.put("recipientVersion", original.path("recipientVersion").asText());
+    call(brand, post(send).header("Idempotency-Key", UUID.randomUUID().toString()), body, 409);
+    assertThat(jdbc.queryForList("select id from cooperation_invitation where deal_id=?", id)).isEmpty();
+    body.put("recipientVersion", current.path("recipientVersion").asText());
+    call(brand, post(send).header("Idempotency-Key", UUID.randomUUID().toString()), body, 200);
+    assertThat(jdbc.queryForObject("select master_id from cooperation_deal where id=?", UUID.class, id))
+        .isEqualTo(master.getId());
+    var next = masters.saveAndFlush(CreatorMaster.builder().user(account(Role.CREATOR)).canonicalName("Next").build());
+    jdbc.update("update creator set master_id=? where id=?", next.getId(), channel.getId());
+    assertThat(call(brand, get(check), null, 200).path("data").path("blocked").asBoolean()).isTrue();
+  }
+
+  @Test
   void connectRequestPersistsWithoutProposalAndRetriesOnce() throws Exception {
     var channel = channel(true);
     UUID id = UUID.fromString(create(List.of(relationship(channel))).path("id").asText());
@@ -600,6 +628,25 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
   }
 
   @Test
+  void commercialCopilotScopesVerificationToClaimant() throws Exception {
+    var channel=channel(true);
+    UUID claim=UUID.randomUUID();
+    jdbc.update("""
+        insert into creator_claim(id,creator_id,claimant_id,evidence_urls,note,status,created_at,updated_at)
+        values(?,?,?,'["https://private.example"]'::jsonb,'private note','PENDING',now(),now())
+        """,claim,channel.getId(),creator.getId());
+    var request=Map.of("requestId","claim","domain","COMMERCIAL","workflow","WF-04","locale","vi",
+        "context",Map.of("entityType","CHANNEL_CLAIM","entityId",claim),"question","Hồ sơ của tôi đang ở bước nào?");
+    var answer=call(creator,post("/copilot/chat"),request,200).path("data");
+    assertThat(answer.toString()).contains("chờ xét duyệt").doesNotContain("private.example","private note");
+    call(account(Role.CREATOR),post("/copilot/chat"),request,403);
+    call(brand,post("/copilot/chat"),request,403);
+    call(creator,post("/copilot/chat"),Map.of("requestId","channel","domain","COMMERCIAL","workflow","WF-04",
+        "context",Map.of("entityType","CHANNEL","entityId",channel.getId()),"question","Verify channel"),200);
+    assertThat(jdbc.queryForObject("select status from creator_claim where id=?",String.class,claim)).isEqualTo("PENDING");
+  }
+
+  @Test
   void commercialCopilotUsesPublishedOffersWithoutWriting() throws Exception {
     var channel = channel(true);
     UUID id = prepared(List.of(channel), 100000);
@@ -609,6 +656,14 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
     call(brand,post(root()+"/"+id+"/proposals/prepare-signature").header("Idempotency-Key","prepare"),
         proposal(3,List.of(channel),180000),200);
     var before = call(brand,get(root()+"/"+id),null,200).path("data");
+    var ownContext=Map.of("entityType","CREATOR_DEAL","entityId",id);
+    for (String query:List.of("Lời mời này có gì cần lưu ý?", "Brand vừa thay đổi những gì?", "Kiểm tra trùng lịch", "So sánh bảng giá")) {
+      var answer=call(creator,post("/copilot/chat"),Map.of("requestId",UUID.randomUUID(),"domain","COMMERCIAL",
+          "workflow","WF-02","context",ownContext,"question",query,"locale","vi"),200).path("data");
+      assertThat(answer.path("mode").asText()).isEqualTo("DETERMINISTIC");
+      assertThat(answer.toString()).doesNotContain("180.000","180000","remainingBudget","committedBudget");
+      if(query.startsWith("Brand")) assertThat(answer.toString()).contains("150.000","100.000");
+    }
     for (String question:List.of("Creator vừa thay đổi những gì?", "Lịch sử thương lượng", "Tôi có đủ ngân sách để chốt không?", "Lời mời nào có nguy cơ hết hạn?")) {
       var body = Map.of("requestId",UUID.randomUUID(),"domain","COMMERCIAL","workflow","WF-02",
           "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",id),"question",question,"locale","vi");
@@ -617,6 +672,21 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
       assertThat(response.toString()).doesNotContain("180.000");
       if (question.startsWith("Creator")) assertThat(response.toString()).contains("150.000","100.000");
     }
+    assertThat(call(brand,get(root()+"/"+id),null,200).path("data")).isEqualTo(before);
+    var analysis=call(brand,post("/copilot/chat"),Map.of("requestId","analysis","domain","COMMERCIAL",
+        "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",id),
+        "question","Tôi có nên chấp nhận đề xuất này không?","locale","vi"),200).path("data");
+    assertThat(analysis.path("answer").asText()).contains("50.000").doesNotContain("180.000");
+    var selection=Map.of("campaignId",campaign,"selectedDealIds",List.of(id,id));
+    var scenario=call(brand,post("/copilot/chat"),Map.of("requestId","simulate","domain","COMMERCIAL",
+        "context",selection,"question","Nếu chốt tất cả thì còn bao nhiêu?","locale","vi"),200).path("data");
+    assertThat(scenario.path("answer").asText()).contains("150.000").doesNotContain("180.000");
+    var priorities=call(brand,post("/copilot/chat"),Map.of("requestId","priorities","domain","COMMERCIAL",
+        "context",selection,"question","Hôm nay tôi cần ưu tiên việc gì?","locale","vi"),200).path("data");
+    assertThat(priorities.path("answer").asText()).contains("đề xuất mới");
+    call(brand,post("/copilot/chat"),Map.of("requestId","foreign","domain","COMMERCIAL",
+        "context",Map.of("campaignId",campaign,"selectedDealIds",List.of(id,UUID.randomUUID())),
+        "question","Nếu chốt tất cả?","locale","vi"),403);
     assertThat(call(brand,get(root()+"/"+id),null,200).path("data")).isEqualTo(before);
     call(brand,post("/copilot/chat"),Map.of("requestId","other","domain","COMMERCIAL",
         "context",Map.of("campaignId",campaign,"entityType","DEAL","entityId",UUID.randomUUID()),

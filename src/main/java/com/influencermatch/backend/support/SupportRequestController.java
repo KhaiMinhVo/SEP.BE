@@ -51,4 +51,12 @@ public class SupportRequestController {
       @RequestBody SupportRequestService.AdminUpdateCommand command) {
     return supportRequestService.adminUpdate(id, command);
   }
+
+  @PostMapping("/admin/support/requests/{id}/reply-email")
+  @PreAuthorize("hasRole('ADMIN')")
+  public SupportRequest adminReplyEmail(
+      @PathVariable UUID id,
+      @RequestBody SupportRequestService.AdminReplyEmailCommand command) {
+    return supportRequestService.adminReplyEmail(id, command);
+  }
 }

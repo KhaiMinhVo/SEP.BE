@@ -51,6 +51,8 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
   private static final CopilotIntent DISCOVERY_INQUIRY = new CopilotIntent("DISCOVERY_INQUIRY");
   private static final CopilotIntent SHORTLIST_READINESS = new CopilotIntent("SHORTLIST_READINESS");
   private static final CopilotIntent BUDGET_CONTACT_READINESS = new CopilotIntent("BUDGET_CONTACT_READINESS");
+  private static final CopilotIntent CREATOR_COLLECTION_HELP = new CopilotIntent("CREATOR_COLLECTION_HELP");
+  private static final CopilotIntent ADMIN_SUPPORT_HELP = new CopilotIntent("ADMIN_SUPPORT_HELP");
 
   private final CampaignService campaignService;
   private final AiRecommendationService aiRecommendationService;
@@ -70,6 +72,8 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
         "RECOMMENDATION_RESULTS",
         "RECOMMENDATION_RUNS",
         "BUDGET_CONTACT_READINESS",
+        "CREATOR_COLLECTION_HELP",
+        "ADMIN_SUPPORT_HELP",
         "GENERAL_INQUIRY");
   }
 
@@ -90,12 +94,12 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
         true,
         "Chiến dịch & Gợi ý AI (WF-01)",
         "Campaign & AI Discovery (WF-01)",
-        "Hỏi về mức độ sẵn sàng của chiến dịch, trạng thái embedding và lịch sử chạy gợi ý AI.",
+        "Hỏi về mức độ sẵn sàng của chiến dịch, dữ liệu phân tích và lịch sử gợi ý AI.",
         "Ask about campaign readiness, embedding status, and AI recommendation run history.",
         List.of(
-            "Chiến dịch này đã sẵn sàng chạy AI Recommendation chưa?",
-            "Trạng thái embedding hiện tại của chiến dịch là gì?",
-            "Chiến dịch đã có bao nhiêu lượt chạy AI Recommendation?"),
+            "Chiến dịch này đã sẵn sàng chạy Gợi ý AI chưa?",
+            "Dữ liệu phân tích chiến dịch đã sẵn sàng chưa?",
+            "Chiến dịch đã có bao nhiêu lượt chạy Gợi ý AI?"),
         List.of(
             "Is this campaign ready to run AI Recommendation?",
             "What is the current campaign embedding status?",
@@ -135,6 +139,30 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
       return CopilotIntent.GENERAL_INQUIRY;
     }
     String lower = sanitizedQuestion.toLowerCase(Locale.ROOT);
+    if (lower.contains("admin")
+        || lower.contains("quản trị")
+        || lower.contains("hỗ trợ")
+        || lower.contains("khiếu nại")
+        || lower.contains("support")
+        || lower.contains("ticket")
+        || ((lower.contains("liên hệ") || lower.contains("contact"))
+            && (lower.contains("không được")
+                || lower.contains("ko được")
+                || lower.contains("không liên hệ")
+                || lower.contains("ko liên hệ")
+                || lower.contains("báo lỗi")
+                || lower.contains("đội ngũ")))) {
+      return ADMIN_SUPPORT_HELP;
+    }
+    if (lower.contains("crawl")
+        || lower.contains("thu thập")
+        || lower.contains("ngoài hệ thống")
+        || lower.contains("thêm creator")
+        || lower.contains("không lấy được")
+        || lower.contains("ko lấy được")
+        || lower.contains("không tìm thấy creator")) {
+      return CREATOR_COLLECTION_HELP;
+    }
     if (lower.contains("budget")
         || lower.contains("ngân sách")
         || lower.contains("fee")
@@ -160,6 +188,21 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
         || lower.contains("ít kết quả")) {
       return DISCOVERY_INQUIRY;
     }
+    if (lower.contains("ready")
+        || lower.contains("sẵn sàng")
+        || lower.contains("chạy gợi ý")
+        || lower.contains("embedding")
+        || lower.contains("status")
+        || lower.contains("mục tiêu")
+        || lower.contains("objective")) {
+      return CAMPAIGN_READINESS;
+    }
+    if (lower.contains("run")
+        || lower.contains("lượt chạy")
+        || lower.contains("lịch sử")
+        || lower.contains("history")) {
+      return RECOMMENDATION_RUNS;
+    }
     if (lower.contains("matchscore")
         || lower.contains("match score")
         || lower.contains("confidence")
@@ -175,17 +218,6 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
         || lower.contains("loại trừ")
         || lower.contains("gợi ý")) {
       return RECOMMENDATION_RESULTS;
-    }
-    if (lower.contains("run") || lower.contains("lượt chạy") || lower.contains("lịch sử") || lower.contains("history")) {
-      return RECOMMENDATION_RUNS;
-    }
-    if (lower.contains("ready")
-        || lower.contains("sẵn sàng")
-        || lower.contains("embedding")
-        || lower.contains("status")
-        || lower.contains("mục tiêu")
-        || lower.contains("objective")) {
-      return CAMPAIGN_READINESS;
     }
     return CopilotIntent.GENERAL_INQUIRY;
   }
@@ -368,12 +400,36 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
                   runCount != null ? runCount : "0",
                   latestRunStatus != null ? latestRunStatus : na,
                   latestRunCandidates != null ? latestRunCandidates : "0");
+    } else if (ADMIN_SUPPORT_HELP.equals(intent)) {
+      answer =
+          en
+              ? "To contact Admin or report an issue, click the \"Support\" tab (headset icon) at the top of the Match Assistant drawer to submit a request with your campaign context. If you still cannot reach support, email influencermatch.sep491@gmail.com directly."
+              : "Để liên hệ Admin hoặc báo lỗi/khiếu nại, bạn hãy bấm vào tab \"Hỗ trợ\" (biểu tượng tai nghe) ở góc trên khung Trợ lý Match để gửi yêu cầu trực tiếp kèm mã chiến dịch. Nếu vẫn không gửi được hoặc cần hỗ trợ gấp, bạn có thể gửi email tới influencermatch.sep491@gmail.com.";
+    } else if (RECOMMENDATION_RUNS.equals(intent)) {
+      answer =
+          en
+              ? String.format(
+                  "This campaign has %s AI Recommendation run(s) (latest: %s, %s candidates).",
+                  runCount != null ? runCount : "0",
+                  latestRunStatus != null ? latestRunStatus : na,
+                  latestRunCandidates != null ? latestRunCandidates : "0")
+              : String.format(
+                  "Chiến dịch hiện có %s lượt chạy Gợi ý AI (lượt gần nhất: %s, %s ứng viên).",
+                  runCount != null ? runCount : "0",
+                  latestRunStatus != null ? latestRunStatus : na,
+                  latestRunCandidates != null ? latestRunCandidates : "0");
+    } else if (CREATOR_COLLECTION_HELP.equals(intent)) {
+      answer =
+          en
+              ? "If an external channel cannot be crawled, it's usually due to an incorrect @handle/URL, a private account, or temporary platform limits. Failed attempts do not count toward your 5-creator campaign limit — you can retry or click Support above to report to Admin."
+              : "Nếu hệ thống chưa thu thập được kênh ngoài, thường do sai @username/link, kênh đang để riêng tư hoặc nền tảng tạm giới hạn. Lượt thu thập lỗi không tính vào giới hạn 5 kênh của chiến dịch — bạn có thể thử lại hoặc bấm Hỗ trợ ở trên để báo Admin kiểm tra.";
     } else if (BUDGET_CONTACT_READINESS.equals(intent)) {
       answer =
           en
               ? "Budget & Contact Readiness: Estimated fees are reference ranges only and differ from confirmed quotations. You can contact Creators evaluated in a valid Recommendation Run or Shortlist subject to Recommendation Contact Policy."
               : "Ngân sách & Sẵn sàng liên hệ: Phí ước tính chỉ mang tính tham khảo, khác với báo giá đã chốt. Bạn có thể gửi lời mời tới Creator đã được đánh giá trong lượt chạy gợi ý hoặc Shortlist theo chính sách liên hệ.";
     } else {
+      boolean embedReady = "READY".equalsIgnoreCase(embedding);
       answer =
           en
               ? String.format(
@@ -381,11 +437,14 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
                   status != null ? status : na,
                   embedding != null ? embedding : na,
                   runCount != null ? runCount : na)
-              : String.format(
-                  "Trạng thái chiến dịch: %s | Trạng thái Embedding: %s | Số lượt chạy AI Recommendation: %s.",
-                  status != null ? status : na,
-                  embedding != null ? embedding : na,
-                  runCount != null ? runCount : na);
+              : embedReady
+                  ? String.format(
+                      "Chiến dịch đã sẵn sàng chạy Gợi ý AI (dữ liệu phân tích đã hoàn tất, đã có %s lượt chạy gợi ý).",
+                      runCount != null ? runCount : "0")
+                  : String.format(
+                      "Chiến dịch hiện chưa sẵn sàng chạy Gợi ý AI vì dữ liệu phân tích đang ở trạng thái %s (đã có %s lượt chạy).",
+                      embedding != null ? embedding : na,
+                      runCount != null ? runCount : "0");
     }
 
     List<CopilotSectionDto> sections = new ArrayList<>();
@@ -402,10 +461,6 @@ public class MarketingRecommendationCopilotAdapter implements CopilotDomainAdapt
     }
 
     List<String> limitations = new ArrayList<>(evidence.limitations());
-    limitations.add(
-        en
-            ? "Deterministic fallback mode was used (AI interpretation unavailable)."
-            : "Đang dùng chế độ tổng hợp xác thực (AI diễn giải tạm thời không khả dụng).");
 
     return new CopilotChatResponse(
         requestId,

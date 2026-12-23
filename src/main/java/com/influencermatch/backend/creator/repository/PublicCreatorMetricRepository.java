@@ -293,7 +293,7 @@ public interface PublicCreatorMetricRepository
           )
           WHERE c.discovery_hidden = false AND s.campaign_id = :campaignId
             AND s.status != 'REMOVED'
-            AND (m.id IS NULL OR (m.creator_type IN ('KOL', 'KOC') AND m.freshness_status = 'FRESH'))
+            AND (m.id IS NULL OR (m.creator_type IN ('KOL', 'KOC') AND m.freshness_status IN ('FRESH', 'STALE')))
             AND (m.id IS NULL OR m.quality_reviewed_at IS NOT NULL OR (
               (m.data_confidence IS NULL OR m.data_confidence >= :#{T(com.influencermatch.backend.discovery.service.CreatorDiscoveryContract).DEFINITION.minDataConfidence()})
               AND NULLIF(BTRIM(m.niche), '') IS NOT NULL AND UPPER(BTRIM(m.niche)) <> 'UNKNOWN'))

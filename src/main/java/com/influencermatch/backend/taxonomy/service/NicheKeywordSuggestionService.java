@@ -3,6 +3,7 @@ package com.influencermatch.backend.taxonomy.service;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.influencermatch.backend.config.GeminiProperties;
+import com.influencermatch.backend.admin.service.AiUsageService;
 import com.influencermatch.backend.exception.BusinessException;
 import com.influencermatch.backend.exception.ErrorCode;
 import com.influencermatch.backend.taxonomy.dto.KeywordSuggestionRequest;
@@ -12,6 +13,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.stereotype.Service;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.client.RestClient;
 
 @Service
@@ -20,6 +22,8 @@ public class NicheKeywordSuggestionService {
   private final GeminiProperties config;
   private final ObjectMapper json;
   private final RestClient client;
+  @Autowired(required = false)
+  private AiUsageService aiUsageService;
 
   public NicheKeywordSuggestionService(GeminiProperties config, ObjectMapper json) {
     this.config = config;
@@ -54,6 +58,7 @@ public class NicheKeywordSuggestionService {
                   "responseMimeType", "application/json")))
           .retrieve().body(JsonNode.class);
       if (response == null) throw unavailable();
+      if (aiUsageService != null) aiUsageService.record(config.getModel(), "NICHE_KEYWORDS", response);
       var parts = response.path("candidates").path(0).path("content").path("parts");
       StringBuilder content = new StringBuilder();
       for (var part : parts) {

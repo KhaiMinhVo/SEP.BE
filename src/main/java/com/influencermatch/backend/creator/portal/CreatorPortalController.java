@@ -6,6 +6,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.influencermatch.backend.common.dto.ApiResponse;
 import com.influencermatch.backend.creator.meta.OAuthFlow;
 import com.influencermatch.backend.security.permission.Permissions;
+import com.influencermatch.backend.security.permission.Permission;
+import com.influencermatch.backend.storage.CloudinaryStorageService;
+import org.springframework.web.multipart.MultipartFile;
 import io.swagger.v3.oas.annotations.*;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -28,6 +31,27 @@ public class CreatorPortalController {
   final com.influencermatch.backend.creator.tiktok.TikTokLoginProperties tiktok;
   final com.influencermatch.backend.creator.tiktok.TikTokOAuthSettings tiktokSettings;
   final ChannelOAuthAvailability availability;
+  final CloudinaryStorageService storage;
+
+  record Avatar(String url) {}
+
+  @GetMapping("/creators/portal/avatar")
+  @PreAuthorize("hasRole('CREATOR') and hasAuthority('VIEW_OWN_PROFILE')")
+  public ResponseEntity<ApiResponse<Avatar>> avatar() {
+    profiles.guard(Permission.VIEW_OWN_PROFILE);
+    return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+        .body(ApiResponse.ok(new Avatar(profiles.avatarUrl())));
+  }
+
+  @PostMapping(value = "/creators/portal/avatar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+  @PreAuthorize("hasRole('CREATOR') and hasAuthority('MANAGE_OWN_CREATOR_PROFILE') and hasAuthority('VIEW_OWN_PROFILE')")
+  public ApiResponse<Avatar> uploadAvatar(@RequestPart("file") MultipartFile file) {
+    profiles.guard(Permission.MANAGE_OWN_CREATOR_PROFILE);
+    var image = storage.uploadFile(file, CloudinaryStorageService.FOLDER_CREATOR_AVATAR,
+        "account-" + Permissions.actor().getId());
+    profiles.saveAvatar(image.url());
+    return ApiResponse.ok(new Avatar(image.url()));
+  }
 
   ResponseEntity<ApiResponse<Profile>> profile(Profile p) {
     return ResponseEntity.ok()

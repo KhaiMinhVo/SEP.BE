@@ -27,7 +27,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.context.TestPropertySource;
 
-@TestPropertySource(properties={"ECONTRACT_WEBHOOK_SECRET=integration-test-only",
+@TestPropertySource(properties={"ECONTRACT_REDIRECT_ENABLED=true","ECONTRACT_WEBHOOK_SECRET=integration-test-only",
     "CONTRACT_OTP_HMAC_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="})
 class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport {
   @Override boolean confirmImmediately() { return false; }

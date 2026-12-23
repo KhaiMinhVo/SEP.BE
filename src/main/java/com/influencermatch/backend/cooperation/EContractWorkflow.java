@@ -38,6 +38,8 @@ class EContractWorkflow {
 
   @Value("${CREATOR_INVITATION_FRONTEND_BASE_URL:https://www.influencermatch.site}") private String frontend;
 
+  @Value("${ECONTRACT_REDIRECT_ENABLED:true}") private boolean redirectEnabled;
+
   record Status(long revision, boolean editable, boolean prepareReady, boolean released,
       boolean brandSigned, boolean creatorSigned, boolean finalReady, String state, Map<String,String> fields, String email,
       UUID attemptId, List<String> missingParties, boolean draftNeedsRefresh,
@@ -203,12 +205,12 @@ class EContractWorkflow {
     var creatorFields = fields(c.contract(),false);
     var values = templateValues(c, proposal, id);
     UUID brand = uuid(c.deal().get("brand_user_id")), creator = uuid(c.deal().get("accepted_by"));
-    var payload = Map.of("title", "Hợp đồng hợp tác " + id,
+    var payload = new LinkedHashMap<String,Object>(Map.of("title", "Hợp đồng hợp tác " + id,
         "templateId", client.template(), "templateLang", "vi", "templateValues", values,
         "signingOrderType", "sequential", "delivery", "link", "submit", false,
-        "redirectUrl", frontend.replaceAll("/+$","") + "/contracts/return/" + attemptId,
         "externalRef", attemptId.toString(), "signers", List.of(
-            signer(brand, values.get("client_rep"), 1), signer(creator, values.get("contractor_name"), 2)));
+            signer(brand, values.get("client_rep"), 1), signer(creator, values.get("contractor_name"), 2))));
+    if (redirectEnabled) payload.put("redirectUrl",frontend.replaceAll("/+$","") + "/contracts/return/" + attemptId);
     store.db.update("""
         insert into cooperation_econtract_attempt(id,collaboration_id,revision,state,provider_data)
         values(?,?,?,'PREPARING',?::jsonb)
@@ -384,7 +386,10 @@ class EContractWorkflow {
     if (!a.isEmpty()) {
       if (context.brand() && "PREPARING".equals(a.get("state")) && provider(a).isBlank()) {
         var data = store.decode(a.get("provider_data"));
-        var result = response(client.post("/contracts/send", data.path("payload"), "draft-" + a.get("id")));
+        var payload = (com.fasterxml.jackson.databind.node.ObjectNode) data.path("payload").deepCopy();
+        // Pending drafts may predate the redirect allowlist setting. Keep the original idempotency key.
+        if (!redirectEnabled) payload.remove("redirectUrl");
+        var result = response(client.post("/contracts/send", payload, "draft-" + a.get("id")));
         String remote = result.path("id").asText();
         if (remote.isBlank()) throw new BusinessException(ErrorCode.ECONTRACT_UNAVAILABLE,"eContract chưa trả mã hợp đồng.");
         store.db.update("update cooperation_econtract_attempt set provider_id=? where id=?", remote,a.get("id"));

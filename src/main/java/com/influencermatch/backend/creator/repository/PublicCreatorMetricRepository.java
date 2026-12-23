@@ -1,5 +1,6 @@
 package com.influencermatch.backend.creator.repository;
 
+import com.influencermatch.backend.creator.dto.CreatorListingProjection;
 import com.influencermatch.backend.creator.dto.RecommendationCandidateProjection;
 import com.influencermatch.backend.creator.model.PublicCreatorMetric;
 import com.influencermatch.backend.discovery.dto.HybridDiscoveryCreatorProjection;
@@ -21,6 +22,42 @@ public interface PublicCreatorMetricRepository
 
   @Query(value = "SELECT creator_id FROM creator_screening_status WHERE state IN ('BLOCKED','HELD')", nativeQuery = true)
   List<UUID> screenedOutIds();
+
+  @Query(value = """
+      SELECT DISTINCT ON (m.creator_id)
+          m.id AS id,
+          m.followers AS followers,
+          m.avg_views AS avgViews,
+          m.avg_likes AS avgLikes,
+          m.avg_comments AS avgComments,
+          m.avg_shares AS avgShares,
+          m.niche AS niche,
+          m.category AS category,
+          m.creator_type AS creatorType,
+          m.engagement_rate AS engagementRate,
+          m.freshness_status AS freshnessStatus,
+          m.collected_at AS collectedAt,
+          m.observed_at AS observedAt,
+          c.id AS creatorId,
+          c.user_name AS userName,
+          c.display_name AS displayName,
+          c.platform AS platform,
+          c.avatar_url AS avatarUrl,
+          c.profile_url AS profileUrl,
+          c.source_type AS sourceType,
+          COALESCE(c.source_type = 'AUTHORIZED' AND cm.user_id IS NOT NULL, false) AS verifiedByInfluencerMatch,
+          c.authorized_at AS authorizedAt
+      FROM public_creator_metric m
+      JOIN creator c ON m.creator_id = c.id
+      LEFT JOIN creator_master cm ON c.master_id = cm.id
+      WHERE c.discovery_hidden = false
+        AND NOT EXISTS (
+            SELECT 1 FROM creator_screening_status s
+            WHERE s.creator_id = c.id AND s.state IN ('BLOCKED', 'HELD')
+        )
+      ORDER BY m.creator_id, m.collected_at DESC, m.id DESC
+      """, nativeQuery = true)
+  List<CreatorListingProjection> findLatestVisibleForListing();
 
   @Query("""
       select m from PublicCreatorMetric m

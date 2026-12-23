@@ -206,6 +206,8 @@ public class DataQualityService {
   public List<QualityItem> auditReviewStatuses(List<UUID> creatorIds) {
     Permissions.require(Permission.REVIEW_CREATOR_CLASSIFICATION);
     if (creatorIds.isEmpty() || creatorIds.size() > 200) throw new BadRequestException("Chọn từ 1 đến 200 hồ sơ");
+    // Preload creators in one batch so metric.getCreator() hits the persistence context instead of lazy-loading in chunks.
+    creators.findAllById(creatorIds);
     var latest = metrics.latestForCreators(creatorIds);
     var visible = new java.util.HashSet<>(metrics.discoverableCreatorIds(creatorIds));
     var decisions = new java.util.HashMap<UUID, AuditDecision>();

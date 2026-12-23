@@ -31,6 +31,7 @@ import org.springframework.test.context.TestPropertySource;
     "CONTRACT_OTP_HMAC_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="})
 class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport {
   @Override boolean confirmImmediately() { return false; }
+  @org.springframework.beans.factory.annotation.Autowired EContractCompletionMail completionMail;
   @MockBean com.influencermatch.backend.auth.service.VerificationEmailSender mail;
   @MockBean EContractClient provider;
   @MockBean CollaborationVideoStorage storage;
@@ -138,6 +139,7 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
         "select (provider_data->'payload')::text from cooperation_econtract_attempt where id=?",
         String.class, UUID.fromString(attempt)));
     assertThat(payload.path("templateId").asText()).isEqualTo("sys_test");
+    assertThat(payload.path("redirectUrl").asText()).contains("/contracts/return/");
     var variables = payload.path("templateValues");
     assertThat(variables.size()).isEqualTo(29);
     for (String name : List.of("client_name","client_address","client_tax_code","client_rep",
@@ -256,6 +258,8 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
       request(owner,path+"/otp/verify",creatorCode,409);
       assertThat(verified.path("creatorOtpVerified").asBoolean()).isTrue();
     }
+    completionMail.dispatch();
+    verify(mail,never()).sendSignedContract(anyString(),any());
     byte[] signed=pdf.render("Hợp đồng đã ký",List.of("Bản demo"));
     when(storage.readContractPdf(signedKey)).thenReturn(signed);
     when(provider.pdf(secondRemote,true)).thenReturn(signed);
@@ -298,7 +302,9 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
         .isEqualTo("BUDGET_EXCEEDED");
     assertThat(call(high.creator(),post(high.creatorPath()+"/decline"),Map.of("expectedRevision",high.revision()),409)
         .path("code").asText()).isEqualTo("INVITATION_BUDGET_EXPIRED");
+    for (int i=0;i<3;i++) completionMail.dispatch();
     for (var signer : List.of(brand, owner)) {
+      verify(mail,times(otpRequired ? 1 : 0)).sendSignedContract(eq(signer.getEmail()),eq(signed));
       mvc.perform(get(path + "/document").header("Authorization", "Bearer " + jwt.generateToken(signer)))
           .andExpect(status().isOk())
           .andExpect(content().contentType("application/pdf"))

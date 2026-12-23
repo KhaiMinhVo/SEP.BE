@@ -36,6 +36,8 @@ class EContractWorkflow {
   private final NotificationService notifications;
   @Value("${ECONTRACT_WEBHOOK_SECRET:}") private String webhookSecret;
 
+  @Value("${CREATOR_INVITATION_FRONTEND_BASE_URL:https://www.influencermatch.site}") private String frontend;
+
   record Status(long revision, boolean editable, boolean prepareReady, boolean released,
       boolean brandSigned, boolean creatorSigned, boolean finalReady, String state, Map<String,String> fields, String email,
       UUID attemptId, List<String> missingParties, boolean draftNeedsRefresh,
@@ -204,6 +206,7 @@ class EContractWorkflow {
     var payload = Map.of("title", "Hợp đồng hợp tác " + id,
         "templateId", client.template(), "templateLang", "vi", "templateValues", values,
         "signingOrderType", "sequential", "delivery", "link", "submit", false,
+        "redirectUrl", frontend.replaceAll("/+$","") + "/contracts/return/" + attemptId,
         "externalRef", attemptId.toString(), "signers", List.of(
             signer(brand, values.get("client_rep"), 1), signer(creator, values.get("contractor_name"), 2)));
     store.db.update("""
@@ -507,6 +510,12 @@ class EContractWorkflow {
         """,UUID.randomUUID(),id,proposalId,proposal.get("revision"),store.encode(terms),
         attempt.get("original_pdf_key").toString(),attempt.get("preview_sha256"),signed.key().toString(),signed.sha256());
     move(attempt,"COMPLETED",data);
+    if (otp.verified(attempt,true) && otp.verified(attempt,false)) {
+      store.db.update("""
+          insert into econtract_completion_mail(attempt_id,signer_index)
+          values (?,0),(?,1) on conflict do nothing
+          """,attempt.get("id"),attempt.get("id"));
+    }
     store.db.update("update cooperation_econtract_attempt set audit_trail=?::jsonb where id=?",
         store.encode(audit),attempt.get("id"));
     var deal = store.one("select id,campaign_id from cooperation_deal where collaboration_id=?", id);

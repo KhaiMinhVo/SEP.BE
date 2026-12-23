@@ -71,6 +71,7 @@ public interface PaymentRepository
       + "where p.brandProfile.id = :brandId "
       + "  and s.plan.id = :planId "
       + "  and p.status = com.influencermatch.backend.billing.enums.PaymentStatus.PENDING "
+      + "  and p.topupKind is null "
       + "  and p.paymentGateway = :gateway "
       + "  and p.createdAt >= :since "
       + "order by p.createdAt desc")
@@ -80,6 +81,13 @@ public interface PaymentRepository
       @Param("gateway") String gateway,
       @Param("since") java.time.LocalDateTime since,
       Pageable page);
+
+  @Query("select p from Payment p where p.brandProfile.id = :brandId and p.subscription.id = :subscriptionId "
+      + "and p.topupKind = :kind and p.status = com.influencermatch.backend.billing.enums.PaymentStatus.PENDING "
+      + "and p.paymentGateway = 'PAYOS' and p.createdAt >= :since order by p.createdAt desc")
+  List<Payment> findRecentTopupCheckouts(
+      @Param("brandId") UUID brandId, @Param("subscriptionId") UUID subscriptionId,
+      @Param("kind") String kind, @Param("since") java.time.LocalDateTime since, Pageable page);
 
   @Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
   @Query("select p from Payment p where p.transactionCode = :code")

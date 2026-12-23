@@ -38,6 +38,16 @@ class CommercialDecisionCopilotTest {
         "lastSentProposal",proposal(7,target,type,17)),LocalDate.of(2026,1,16));
   }
 
+  @Test void comparesTargetsByTypeAndCalculatesIndependentUnitCosts() {
+    var prior=new HashMap<>(proposal(5,100000,"VIEWS",11));
+    var current=new HashMap<>(proposal(6,120000,"VIEWS",17));
+    prior.put("kpis",List.of(Map.of("type","LIKES","target",5000),Map.of("type","VIEWS","target",100000)));
+    current.put("kpis",List.of(Map.of("type","VIEWS","target",120000),Map.of("type","LIKES","target",4000)));
+    var facts=new NegotiationAnalysisService(report,"now").analyze(
+        Map.of("previousSentProposal",prior,"lastSentProposal",current),LocalDate.of(2026,1,16));
+    assertThat(facts.toString()).contains("target_LIKES","target_VIEWS","1.500","50","-20%").doesNotContain("private-");
+  }
+
   @Test void comparesOnlyComparableTargetsAndRejectsInventedFacts() {
     var facts=analyze(20000,"VIEWS");
     assertThat(facts.toString()).contains("41,67%","16,67%","100%","6 ngày","350","600").doesNotContain("private-");

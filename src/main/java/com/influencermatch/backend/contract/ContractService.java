@@ -1,5 +1,6 @@
 package com.influencermatch.backend.contract;
 
+import com.influencermatch.backend.cooperation.KpiMetrics;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.influencermatch.backend.audit.service.AuditService;
@@ -78,7 +79,7 @@ public class ContractService {
     own(collaboration);
     if (effective(collaboration).isPresent()) throw conflict("An effective contract already exists");
     var proposals = db.queryForList("""
-        select distinct p.id,p.revision,p.fee,p.currency,p.terms,p.kpi_type,p.kpi_target,p.deliverables::text as items
+        select distinct p.id,p.revision,p.fee,p.currency,p.terms,p.kpi_type,p.kpi_target,p.kpis::text as kpis,p.deliverables::text as items
         from collaboration_deliverable item join cooperation_proposal p on p.id=item.proposal_id
         join cooperation_deal d on p.deal_id=d.id and d.collaboration_id=item.collaboration_id
         where item.collaboration_id=? and item.proposal_id is not null
@@ -86,6 +87,8 @@ public class ContractService {
     if (proposals.size()!=1) throw conflict("Confirmed proposal could not be identified");
     var proposal = proposals.getFirst();
     var terms = new LinkedHashMap<>(proposal);
+    if (terms.get("kpis") != null) terms.put("kpis", mapper.readTree(terms.get("kpis").toString()));
+    else terms.remove("kpis");
     JsonNode items = mapper.readTree((String)terms.remove("items"));
     terms.put("deliverables", items);
     var file=renderTerms(terms,extraTerms);
@@ -113,7 +116,8 @@ public class ContractService {
     var lines = new ArrayList<String>();
     lines.add("Bản đề xuất " + terms.get("revision"));
     lines.add("Phí hợp tác: " + terms.get("fee") + " " + terms.get("currency"));
-    if (terms.get("kpi_type") != null) lines.add("KPI: " + terms.get("kpi_type") + " " + terms.get("kpi_target"));
+    if (terms.get("kpis") != null && !KpiMetrics.read(terms).isEmpty()) lines.add("KPI: " + KpiMetrics.describe(terms));
+    else if (terms.get("kpi_type") != null) lines.add("KPI: " + terms.get("kpi_type") + " " + terms.get("kpi_target"));
     for (JsonNode item : mapper.valueToTree(terms.get("deliverables"))) {
       lines.add(item.path("quantity").asText() + " × " + item.path("contentType").asText() + " · " + item.path("dueAt").asText());
       lines.add("Kênh: " + item.path("creatorId").asText() + " · Số vòng sửa: " + item.path("maxRevisionRounds").asText());
@@ -310,7 +314,8 @@ public class ContractService {
 
     String kpiType = c.get("committed_kpi_type") != null ? String.valueOf(c.get("committed_kpi_type")) : null;
     Number kpiTarget = c.get("committed_kpi_target") instanceof Number n ? n : null;
-    String kpiTargetText = (kpiType != null && kpiTarget != null)
+    String kpiTargetText = c.get("committed_kpis") != null && !KpiMetrics.read(c).isEmpty()
+        ? KpiMetrics.describe(c) : (kpiType != null && kpiTarget != null)
         ? translateKpiType(kpiType) + " ≥ " + NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN")).format(kpiTarget.longValue())
         : "Không cam kết KPI (nghiệm thu theo tiêu chí nội dung)";
 

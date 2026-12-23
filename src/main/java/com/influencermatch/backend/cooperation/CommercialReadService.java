@@ -59,10 +59,10 @@ public class CommercialReadService {
   }
 
   public record Candidate(UUID id, List<String> names, List<String> handles, BigDecimal fee,
-      String stage, java.time.Instant deadline, boolean pendingSignature, int quantity, String kpiType, BigDecimal target) {
+      String stage, java.time.Instant deadline, boolean pendingSignature, int quantity, String kpiType, BigDecimal target, Map<String,BigDecimal> targets) {
     public Candidate(UUID id,List<String> names,List<String> handles,BigDecimal fee,String stage,
         java.time.Instant deadline,boolean pendingSignature) {
-      this(id,names,handles,fee,stage,deadline,pendingSignature,0,null,null);
+      this(id,names,handles,fee,stage,deadline,pendingSignature,0,null,null,Map.of());
     }
     public String label() { return String.join(", ", handles.stream().map(h->"@"+h).toList()); }
     public boolean committed() { return stage.startsWith("SIGN") || stage.equals("DELIVERY") || stage.equals("CONTRACT"); }
@@ -74,7 +74,7 @@ public class CommercialReadService {
     for (var row:deals.commitmentRows(campaign))
       if (Boolean.TRUE.equals(row.get("awaiting_signature"))) pending.add((UUID)row.get("id"));
     return store.db.query("""
-        select d.id, p.deliverables, p.kpi_type, p.kpi_target, members.names, members.handles, coalesce(c.agreed_fee,p.fee) fee, c.id collaboration,
+        select d.id, p.deliverables, p.kpi_type, p.kpi_target,p.kpis, members.names, members.handles, coalesce(c.agreed_fee,p.fee) fee, c.id collaboration,
           case when c.id is not null then
             case when exists(select 1 from collaboration_contract cc where cc.collaboration_id=c.id
                  and cc.final_key is not null and cc.status in ('SIGNED','EXTERNAL_UPLOADED','TERMINATED_RECORDED')) then 'DELIVERY'
@@ -120,7 +120,7 @@ public class CommercialReadService {
           return new Candidate(rs.getObject("id",UUID.class),names==null?List.of():Arrays.asList((String[])names.getArray()),
               Arrays.asList((String[])rs.getArray("handles").getArray()),rs.getBigDecimal("fee"),rs.getString("stage"),
               date==null?null:date.toInstant(),rs.getObject("collaboration")!=null && pending.contains(rs.getObject("collaboration")),
-              quantity,rs.getString("kpi_type"),rs.getBigDecimal("kpi_target"));
+              quantity,rs.getString("kpi_type"),rs.getBigDecimal("kpi_target"), rs.getString("kpis")==null ? Map.of() : KpiMetrics.targets(Map.of("kpis",rs.getString("kpis"))));
         },campaign,deals.actor(),store.time(),contracts);
   }
 

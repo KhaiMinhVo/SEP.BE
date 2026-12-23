@@ -1,5 +1,7 @@
 package com.influencermatch.backend.copilot.adapters.commercial;
 
+import com.influencermatch.backend.cooperation.KpiMetrics;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.influencermatch.backend.cooperation.DealService;
 import com.influencermatch.backend.copilot.context.*;
@@ -106,6 +108,21 @@ final class CreatorCommercialReport {
     }
     if(deal.isEmpty()) return t("Mở lời mời để phân tích hoặc hỏi về lịch bàn giao, thu nhập và việc cần làm.",
         "Open an invitation for analysis, or ask about your schedule, earnings or tasks.");
+    if (deal.get("collaborationId") instanceof UUID collaboration && has(q,"kpi")
+        && has(q,"thieu","thuc te","dat","tien do","missing","met","progress","remaining")) {
+      var stats = reads.progress(user,collaboration);
+      if (stats.get("totalKpis").equals(0)) return t("Không áp dụng KPI.","No KPI targets.");
+      if (stats.get("evaluatedKpis").equals(0)) return t("Chưa có dữ liệu KPI.","KPI data unavailable.");
+      var text = new StringBuilder().append(stats.get("achievedKpis")).append("/")
+          .append(stats.get("evaluatedKpis")).append(t(" KPI đã đo đạt mục tiêu."," measured KPIs met."));
+      for (Object entry : (List<?>)stats.get("kpiResults")) {
+        var item=map(entry);
+        if (item.get("actual") == null) text.append(" ").append(item.get("type")).append(t(" chưa có dữ liệu."," unavailable."));
+        else if ("NOT_ACHIEVED".equals(item.get("status"))) text.append(" ").append(item.get("type"))
+            .append(t(" còn thiếu "," remaining ")).append((Long)item.get("target")-(Long)item.get("actual")).append(".");
+      }
+      return text.toString();
+    }
     var p=map(deal.get("lastSentProposal"));
     if(has(q,"brand da dong y","thuong hieu da dong y","has the brand accepted") && deal.get("collaborationId")==null)
       return t("Chưa có xác nhận hợp tác từ thương hiệu. Không thể suy ra từng điều khoản đã được chấp thuận.","The brand has not confirmed the deal. Individual terms cannot be treated as accepted.");
@@ -164,7 +181,7 @@ final class CreatorCommercialReport {
         List.of(t("Loại","Format"),t("SL","Qty"),t("Vòng sửa","Revisions"),t("Tiêu chí","Criteria")),rows));
     String summary=report.money(fee)+t(" cho "," for ")+count+t(" ấn phẩm, trung bình "," items, averaging ")+
         report.money(fee.divide(BigDecimal.valueOf(count),0,RoundingMode.HALF_UP))+
-        (p.get("kpiTarget")==null?t(". Chưa có mục tiêu KPI.",". No KPI target recorded.") : ". KPI "+p.get("kpiType")+" · "+p.get("kpiTarget")+".");
+        (KpiMetrics.targets(p).isEmpty()?t(". Chưa có mục tiêu KPI.",". No KPI target recorded.") : ". KPI "+KpiMetrics.summary(p)+".");
     var notes=new ArrayList<String>();
     var dates=CreatorWorkload.proposed(deal);
     if(!dates.isEmpty()) {

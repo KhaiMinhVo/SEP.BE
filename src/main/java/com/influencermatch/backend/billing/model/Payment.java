@@ -61,6 +61,12 @@ public class Payment {
   private LocalDateTime paidAt;
   private String failureReason;
 
+  @Column(length = 32)
+  private String topupKind;
+  private Integer topupUnits;
+  @Column(nullable = false)
+  private boolean topupApplied;
+
   @Enumerated(EnumType.STRING)
   @Column(nullable = false, length = 32)
   @Builder.Default

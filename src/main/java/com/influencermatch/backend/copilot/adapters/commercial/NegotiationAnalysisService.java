@@ -1,5 +1,7 @@
 package com.influencermatch.backend.copilot.adapters.commercial;
 
+import com.influencermatch.backend.cooperation.KpiMetrics;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.influencermatch.backend.copilot.dto.CopilotFactDto;
 import java.math.*;
@@ -41,29 +43,51 @@ final class NegotiationAnalysisService {
     if (x.compareTo(y)!=0)
       add("amounts",t("Thù lao ","Fee ")+report.money(x)+" → "+report.money(y)+".");
     add("fee",t("Thù lao","Fee")+trend(x,y)+(x.compareTo(y)==0?report.money(y):report.money(y.subtract(x).abs())+percent(x,y))+".");
-    var k=number(a.get("kpiTarget"));
-    var l=number(b.get("kpiTarget"));
-    if (k!=null && l!=null && k.signum()>0 && l.signum()>0 && a.get("kpiType")!=null
-        && !"NONE".equals(a.get("kpiType")) && Objects.equals(a.get("kpiType"),b.get("kpiType"))) {
-      String metric="VIEWS".equals(a.get("kpiType"))?t("lượt xem","view"):t("đơn vị KPI","KPI unit");
-      add("target","KPI"+trend(k,l)+(k.compareTo(l)==0?k.toPlainString():k.stripTrailingZeros().toPlainString()+" → "+l.stripTrailingZeros().toPlainString()+percent(k,l))+
-          (k.compareTo(l)==0 && y.compareTo(x)>0?t(" dù phí tăng."," despite a higher fee."):"."));
-      var old=x.divide(k,MathContext.DECIMAL128);
-      var now=y.divide(l,MathContext.DECIMAL128);
-      if (k.compareTo(l)==0 && y.compareTo(x)>0) {
-        add("tradeoff",t("Tổng phí tăng nhưng mục tiêu KPI không tăng.","The higher fee comes with no increase in the KPI target."));
-      } else if (now.compareTo(old)<0) {
-        add("tradeoff",t("Mỗi "+metric+" cam kết có chi phí thấp hơn"+(y.compareTo(x)>0?", nhưng cần thêm ngân sách.":"."),
-            "Each committed "+metric+" costs less"+(y.compareTo(x)>0?", but total spend would rise.":".")));
-      } else if (now.compareTo(old)>0) {
-        add("tradeoff",t("Mỗi "+metric+" cam kết tốn nhiều hơn"+(y.compareTo(x)<0?" dù tổng phí giảm.":"."),
-            "Each committed "+metric+" costs more"+(y.compareTo(x)<0?" despite the lower fee.":".")));
+    var priorTargets = KpiMetrics.targets(a);
+    var nextTargets = KpiMetrics.targets(b);
+    if (priorTargets.size() > 1 || nextTargets.size() > 1) {
+      var metrics = new java.util.LinkedHashSet<>(priorTargets.keySet());
+      metrics.addAll(nextTargets.keySet());
+      for (String type : metrics) {
+        var before = priorTargets.get(type);
+        var after = nextTargets.get(type);
+        if (before == null || after == null) {
+          add("target_"+type, type + (before == null ? t(" thêm ", " added ") + after : t(" bỏ ", " removed ") + before));
+          continue;
+        }
+        var oldCost = x.divide(before, MathContext.DECIMAL128);
+        var newCost = y.divide(after, MathContext.DECIMAL128);
+        String change = percent(before,after);
+        if (after.compareTo(before) < 0) change = change.replace("(", "(-");
+        if (after.compareTo(before) > 0) change = change.replace("(", "(+");
+        add("target_"+type, type+" "+before+" → "+after+change
+            +t(". Chi phí mỗi đơn vị ", ". Cost per unit ")+unit(oldCost)+" → "+unit(newCost)+".");
       }
-      add("efficiency",t("Chi phí mỗi ","Cost per ")+metric+trend(old,now)
-          +(old.compareTo(now)==0?unit(now):unit(old)+" → "+unit(now)+percent(x.multiply(l),y.multiply(k)))+". "
-          +t("Đây là KPI cam kết, kết quả thực tế có thể khác.","Actual performance may differ from this target."));
-    } else add("no_kpi",t("Thiếu KPI dương cùng đơn vị nên chưa thể so sánh hiệu quả theo KPI.",
-        "Comparable positive KPI targets are unavailable."));
+    } else {
+      var k=number(a.get("kpiTarget"));
+      var l=number(b.get("kpiTarget"));
+      if (k!=null && l!=null && k.signum()>0 && l.signum()>0 && a.get("kpiType")!=null
+          && !"NONE".equals(a.get("kpiType")) && Objects.equals(a.get("kpiType"),b.get("kpiType"))) {
+        String metric="VIEWS".equals(a.get("kpiType"))?t("lượt xem","view"):t("đơn vị KPI","KPI unit");
+        add("target","KPI"+trend(k,l)+(k.compareTo(l)==0?k.toPlainString():k.stripTrailingZeros().toPlainString()+" → "+l.stripTrailingZeros().toPlainString()+percent(k,l))+
+            (k.compareTo(l)==0 && y.compareTo(x)>0?t(" dù phí tăng."," despite a higher fee."):"."));
+        var old=x.divide(k,MathContext.DECIMAL128);
+        var now=y.divide(l,MathContext.DECIMAL128);
+        if (k.compareTo(l)==0 && y.compareTo(x)>0) {
+          add("tradeoff",t("Tổng phí tăng nhưng mục tiêu KPI không tăng.","The higher fee comes with no increase in the KPI target."));
+        } else if (now.compareTo(old)<0) {
+          add("tradeoff",t("Mỗi "+metric+" cam kết có chi phí thấp hơn"+(y.compareTo(x)>0?", nhưng cần thêm ngân sách.":"."),
+              "Each committed "+metric+" costs less"+(y.compareTo(x)>0?", but total spend would rise.":".")));
+        } else if (now.compareTo(old)>0) {
+          add("tradeoff",t("Mỗi "+metric+" cam kết tốn nhiều hơn"+(y.compareTo(x)<0?" dù tổng phí giảm.":"."),
+              "Each committed "+metric+" costs more"+(y.compareTo(x)<0?" despite the lower fee.":".")));
+        }
+        add("efficiency",t("Chi phí mỗi ","Cost per ")+metric+trend(old,now)
+            +(old.compareTo(now)==0?unit(now):unit(old)+" → "+unit(now)+percent(x.multiply(l),y.multiply(k)))+". "
+            +t("Đây là KPI cam kết, kết quả thực tế có thể khác.","Actual performance may differ from this target."));
+      } else add("no_kpi",t("Thiếu KPI dương cùng đơn vị nên chưa thể so sánh hiệu quả theo KPI.",
+          "Comparable positive KPI targets are unavailable."));
+    }
     if (!Objects.equals(a.get("terms"),b.get("terms")))
       add("terms",t("Điều khoản đã đổi. Hãy đối chiếu phạm vi công việc, thanh toán và quyền sử dụng nội dung.",
           "Terms changed. Review scope, payment and content rights."));

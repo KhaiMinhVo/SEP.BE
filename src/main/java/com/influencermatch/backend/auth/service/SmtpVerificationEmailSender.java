@@ -45,7 +45,7 @@ public class SmtpVerificationEmailSender implements VerificationEmailSender {
 
   @Override
   public void sendSignatureCode(String email, String code, String name, String campaign, String brand, String fee) {
-    deliver(email, "[InfluencerMatch] Mã xác thực chữ ký hợp đồng", """
+    deliverHtml(email, "[InfluencerMatch] Mã xác thực chữ ký hợp đồng", """
         Xin chào %s,
 
         Bạn vừa thực hiện ký hợp đồng hợp tác trên InfluencerMatch.
@@ -56,7 +56,7 @@ public class SmtpVerificationEmailSender implements VerificationEmailSender {
         Mã xác thực của bạn là %s
         Mã có hiệu lực trong 5 phút. Không chia sẻ mã này cho bất kỳ ai.
         Nếu bạn không thực hiện thao tác trên, hãy liên hệ bộ phận hỗ trợ.
-        """.formatted(name, campaign, brand, fee, code));
+        """.formatted(name, campaign, brand, fee, code), SignatureCodeEmail.html(name, campaign, brand, fee, code));
   }
   @Override
   public void sendContractCode(String email,String code) {
@@ -102,6 +102,26 @@ public class SmtpVerificationEmailSender implements VerificationEmailSender {
   }
 
   private void deliverHtml(String email, String subject, String text, String html) {
+    deliverHtml(email, subject, text, html, null);
+  }
+
+  @Override
+  public void sendSignedContract(String email, byte[] pdf) {
+    String title = "Hợp đồng hợp tác đã hoàn tất";
+    String text = "Cả hai bên đã ký và xác thực OTP thành công. Bản PDF đã ký được đính kèm email này.";
+    deliverHtml(email, "[InfluencerMatch] " + title, text, """
+        <div style="background:#f5f3ff;padding:24px;font:15px/1.6 Arial,sans-serif;color:#20203d">
+          <div style="max-width:540px;margin:auto;background:white;padding:28px;border-radius:16px">
+            <strong style="color:#6929db;font-size:22px">InfluencerMatch</strong>
+            <h2>%s</h2><p>%s</p>
+            <p style="background:#e7faf3;color:#08664c;padding:14px;border-radius:10px">✓ Đã xác thực cả hai chữ ký</p>
+            <p>Vui lòng lưu tài liệu ở nơi an toàn và chỉ chia sẻ với người có quyền truy cập.</p>
+          </div>
+        </div>
+        """.formatted(title,text),pdf);
+  }
+
+  private void deliverHtml(String email, String subject, String text, String html, byte[] pdf) {
     requireConfigured();
     try {
       var message = sender.getObject().createMimeMessage();
@@ -111,6 +131,8 @@ public class SmtpVerificationEmailSender implements VerificationEmailSender {
       helper.setReplyTo(CooperationInvitationEmail.SUPPORT);
       helper.setSubject(subject);
       helper.setText(text, html);
+      if (pdf != null) helper.addAttachment("hop-dong-da-ky.pdf",
+          new org.springframework.core.io.ByteArrayResource(pdf), "application/pdf");
       sender.getObject().send(message);
     } catch (MailException | jakarta.mail.MessagingException | java.io.UnsupportedEncodingException ex) {
       throw new BusinessException(ErrorCode.EMAIL_DELIVERY_UNAVAILABLE, "Unable to send email. Please try again.");

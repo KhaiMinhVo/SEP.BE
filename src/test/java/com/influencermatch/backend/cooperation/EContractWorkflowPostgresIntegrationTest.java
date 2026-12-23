@@ -27,10 +27,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.mock.mockito.MockBean;
 import org.springframework.test.context.TestPropertySource;
 
-@TestPropertySource(properties={"ECONTRACT_WEBHOOK_SECRET=integration-test-only",
+@TestPropertySource(properties={"ECONTRACT_REDIRECT_ENABLED=true","ECONTRACT_WEBHOOK_SECRET=integration-test-only",
     "CONTRACT_OTP_HMAC_KEY=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8="})
 class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport {
   @Override boolean confirmImmediately() { return false; }
+  @org.springframework.beans.factory.annotation.Autowired EContractCompletionMail completionMail;
   @MockBean com.influencermatch.backend.auth.service.VerificationEmailSender mail;
   @MockBean EContractClient provider;
   @MockBean CollaborationVideoStorage storage;
@@ -59,8 +60,7 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     request(brand,path+"/proposals/send",body,200,"send-once");
     request(owner,portal+"/accept",Map.of("expectedRevision",2),409);
     terms.put("expectedRevision",4);
-    terms.put("kpiType","VIEWS");
-    terms.put("kpiTarget",8000);
+    terms.put("kpis",List.of(Map.of("type","VIEWS","target",8000), Map.of("type","LIKES","target",500)));
     request(owner,portal+"/counteroffers",terms,200);
     var current = call(owner,get(portal),null,200).path("data");
     assertThat(current.path("brandResponseCount").asInt()).isOne();
@@ -69,6 +69,8 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
     var accepted = request(brand,path+"/accept-counteroffer",Map.of("expectedRevision",5),200);
     assertThat(accepted.path("status").asText()).isEqualTo("CONFIRMED");
     assertThat(accepted.path("creatorResponseCount").asInt()).isEqualTo(2);
+    assertThat(jdbc.queryForObject("select jsonb_array_length(committed_kpis) from collaboration where id=?",
+        Integer.class, UUID.fromString(accepted.path("collaborationId").asText()))).isEqualTo(2);
   }
 
   private JsonNode askAboutContract(UUID collaboration, String question) throws Exception {
@@ -137,6 +139,7 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
         "select (provider_data->'payload')::text from cooperation_econtract_attempt where id=?",
         String.class, UUID.fromString(attempt)));
     assertThat(payload.path("templateId").asText()).isEqualTo("sys_test");
+    assertThat(payload.path("redirectUrl").asText()).contains("/contracts/return/");
     var variables = payload.path("templateValues");
     assertThat(variables.size()).isEqualTo(29);
     for (String name : List.of("client_name","client_address","client_tax_code","client_rep",
@@ -255,6 +258,8 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
       request(owner,path+"/otp/verify",creatorCode,409);
       assertThat(verified.path("creatorOtpVerified").asBoolean()).isTrue();
     }
+    completionMail.dispatch();
+    verify(mail,never()).sendSignedContract(anyString(),any());
     byte[] signed=pdf.render("Hợp đồng đã ký",List.of("Bản demo"));
     when(storage.readContractPdf(signedKey)).thenReturn(signed);
     when(provider.pdf(secondRemote,true)).thenReturn(signed);
@@ -297,7 +302,9 @@ class EContractWorkflowPostgresIntegrationTest extends ExecutionScenarioSupport 
         .isEqualTo("BUDGET_EXCEEDED");
     assertThat(call(high.creator(),post(high.creatorPath()+"/decline"),Map.of("expectedRevision",high.revision()),409)
         .path("code").asText()).isEqualTo("INVITATION_BUDGET_EXPIRED");
+    for (int i=0;i<3;i++) completionMail.dispatch();
     for (var signer : List.of(brand, owner)) {
+      verify(mail,times(otpRequired ? 1 : 0)).sendSignedContract(eq(signer.getEmail()),eq(signed));
       mvc.perform(get(path + "/document").header("Authorization", "Bearer " + jwt.generateToken(signer)))
           .andExpect(status().isOk())
           .andExpect(content().contentType("application/pdf"))

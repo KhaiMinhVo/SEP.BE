@@ -39,8 +39,33 @@ class EContractClient {
   }
 
   JsonNode post(String path, Object body, String key, Object... args) {
-    return request(() -> http.post().uri(path, args).header("Idempotency-Key", key)
-        .body(body).retrieve().body(JsonNode.class));
+    return request(() -> {
+      try {
+        return send(path, body, key, args);
+      } catch (org.springframework.web.client.HttpClientErrorException rejected) {
+        if (!"/contracts/send".equals(path) || !(body instanceof com.fasterxml.jackson.databind.node.ObjectNode draft)
+            || !draft.hasNonNull("redirectUrl") || !redirectRejected(rejected.getStatusCode().value(),
+                rejected.getResponseBodyAsString())) throw rejected;
+        org.slf4j.LoggerFactory.getLogger(EContractClient.class)
+            .warn("Provider rejected redirect URL. Retrying draft without automatic return.");
+        var fallback = draft.deepCopy();
+        fallback.remove("redirectUrl");
+        return send(path, fallback, key + "-no-redirect", args);
+      }
+    });
+  }
+
+  static boolean redirectRejected(int status, String detail) {
+    if (status != 400 && status != 422) return false;
+    String message = detail.toLowerCase(java.util.Locale.ROOT);
+    return message.contains("redirect") && (message.contains("allow") || message.contains("invalid")
+        || message.contains("domain") || message.contains("whitelist") || message.contains("not registered")
+        || message.contains("not permitted") || message.contains("should not exist"));
+  }
+
+  private JsonNode send(String path, Object body, String key, Object... args) {
+    return http.post().uri(path, args).header("Idempotency-Key", key)
+        .body(body).retrieve().body(JsonNode.class);
   }
 
   byte[] pdf(String providerId, boolean signed) {
@@ -52,6 +77,9 @@ class EContractClient {
     try {
       return operation.get();
     } catch (RestClientException failure) {
+      String reason = failure instanceof org.springframework.web.client.RestClientResponseException response
+          ? response.getStatusCode().toString() : failure.getClass().getSimpleName();
+      org.slf4j.LoggerFactory.getLogger(EContractClient.class).warn("eContract request failed: {}",reason);
       throw new BusinessException(ErrorCode.ECONTRACT_UNAVAILABLE, "Không thể hoàn tất yêu cầu với eContract. Vui lòng thử lại.");
     }
   }

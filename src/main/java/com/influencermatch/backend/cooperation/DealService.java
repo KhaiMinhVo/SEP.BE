@@ -432,7 +432,7 @@ public class DealService {
 
   // A saved OFFER is private until issued. Old deals may only retain the audit event.
   private List<Map<String,Object>> proposalRows(Object id) {
-    return store.db.queryForList("""
+    var rows = store.db.queryForList("""
         select p.*, case when p.kind='COUNTEROFFER' then p.created_at else coalesce(
           (select min(i.created_at) from cooperation_invitation i where i.deal_id=p.deal_id
             and i.kind='COLLABORATION_OFFER' and i.proposal_revision=p.revision),
@@ -442,10 +442,17 @@ public class DealService {
         ) end as sent_at
         from cooperation_proposal p where p.deal_id=? order by p.revision
         """, id);
+    // Ownership changes and unpublished drafts advance the deal revision only.
+    int published = 0;
+    for (var row : rows) {
+      if (row.get("sent_at") != null) row.put("display_version", ++published);
+    }
+    return rows;
   }
 
   private static boolean changed(Map<String,Object> before, Map<String,Object> after) {
-    for (String field : List.of("fee","currency","terms","kpi_type","kpi_target","deliverables")) {
+    if (!KpiMetrics.read(before).equals(KpiMetrics.read(after))) return true;
+    for (String field : List.of("fee","currency","terms","deliverables")) {
       Object a = before.get(field), b = after.get(field);
       if (a instanceof BigDecimal x && b instanceof BigDecimal y) {
         if (x.compareTo(y) != 0) return true;
@@ -577,11 +584,13 @@ public class DealService {
     var view = new LinkedHashMap<String, Object>();
     view.put("id", p.get("id"));
     view.put("revision", p.get("revision"));
+    view.put("displayVersion", p.get("display_version"));
     view.put("kind", p.get("kind"));
     view.put("fee", p.get("fee"));
     view.put("currency", p.get("currency"));
     view.put("terms", p.get("terms"));
     view.put("deliverables", store.decode(p.get("deliverables")));
+    view.put("kpis", KpiMetrics.read(p));
     view.put("kpiType", p.get("kpi_type"));
     view.put("kpiTarget", p.get("kpi_target"));
     view.put("createdAt", p.get("created_at"));
@@ -890,12 +899,17 @@ public class DealService {
     checkRecipient(d, request.recipientVersion(), null);
     currentOwnership(d);
     validateProposal(id, request);
+    var metrics = KpiMetrics.normalize(request.kpis(), request.kpiType(), request.kpiTarget());
+    var prior = proposalRows(id);
+    if (request.kpis() == null && !prior.isEmpty() && KpiMetrics.read(prior.getLast()).size() > 1)
+      throw conflict("Reload this multi-KPI proposal before editing");
+    var single = metrics.size() == 1 ? metrics.getFirst() : null;
     contactPolicy.requirePreviouslyEvaluated(uuid(d.get("campaign_id")), store.members(id).stream().map(row -> uuid(row.get("creator_id"))).toList());
     long revision = store.revision(d) + 1;
     invalidate(id);
     store.db.update(
-        "insert into cooperation_proposal(id,deal_id,revision,author_id,kind,fee,currency,deliverables,terms,created_at,kpi_type,kpi_target)"
-            + " values(?,?,?,?,?,?,?,?::jsonb,?,?,?,?)",
+        "insert into cooperation_proposal(id,deal_id,revision,author_id,kind,fee,currency,deliverables,terms,created_at,kpi_type,kpi_target,kpis)"
+            + " values(?,?,?,?,?,?,?,?::jsonb,?,?,?,?,?::jsonb)",
         UUID.randomUUID(),
         id,
         revision,
@@ -906,8 +920,8 @@ public class DealService {
         store.encode(request.deliverables()),
         request.terms().trim(),
         store.time(),
-        request.kpiType(),
-        request.kpiTarget());
+        single == null ? null : single.type(),
+        single == null ? null : single.target(), request.kpis() == null ? null : store.encode(metrics));
     store.db.update(
         "update cooperation_deal set"
             + " revision=?,status='NEGOTIATING',accepted_revision=null,accepted_by=null,accepted_at=null,updated_at=?"
@@ -1327,8 +1341,8 @@ public class DealService {
     UUID collaboration = UUID.randomUUID();
     store.db.update(
         "insert into"
-            + " collaboration(id,relationship_id,campaign_id,creator_id,master_id,agreed_fee,currency,status,payment_status,note,updated_at,committed_kpi_type,committed_kpi_target,contract_policy)"
-            + " values(?,?,?,?,?,?,?,'PLANNED','PENDING',?,?,?,?,?)",
+            + " collaboration(id,relationship_id,campaign_id,creator_id,master_id,agreed_fee,currency,status,payment_status,note,updated_at,committed_kpi_type,committed_kpi_target,committed_kpis,contract_policy)"
+            + " values(?,?,?,?,?,?,?,'PLANNED','PENDING',?,?,?,?,?::jsonb,?)",
         collaboration,
         primary.get("relationship_id"),
         campaign,
@@ -1339,7 +1353,7 @@ public class DealService {
         p.get("terms"),
         store.time(),
         p.get("kpi_type"),
-        p.get("kpi_target"), request.contractPolicy() == null ? "NONE" : request.contractPolicy());
+        p.get("kpi_target"), Objects.toString(p.get("kpis"), null), request.contractPolicy() == null ? "NONE" : request.contractPolicy());
     for (var m : members)
       store.db.update(
           "insert into collaboration_channel values(?,?,?)",
@@ -1929,6 +1943,7 @@ public class DealService {
             assignment.put("fee", p.get("fee"));
             assignment.put("currency", p.get("currency"));
             assignment.put("terms", p.get("terms"));
+            assignment.put("kpis", KpiMetrics.read(p));
             assignment.put("kpiType", p.get("kpi_type"));
             assignment.put("kpiTarget", p.get("kpi_target"));
             return assignment;

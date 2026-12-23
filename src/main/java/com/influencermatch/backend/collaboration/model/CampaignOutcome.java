@@ -36,6 +36,9 @@ public class CampaignOutcome {
   @Column(precision = 19, scale = 2)
   private BigDecimal kpiActual;
 
+  @Column(name = "kpi_achievement_rate", precision = 12, scale = 10)
+  private BigDecimal kpiAchievementRate;
+
   private Long views;
 
   private Long clicks;

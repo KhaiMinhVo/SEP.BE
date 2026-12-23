@@ -141,7 +141,7 @@ public class CampaignController {
   @org.springframework.security.access.prepost.PreAuthorize("hasAuthority('SEARCH_CREATOR')")
   public ApiResponse<PageResponse<CreatorDiscoveryResponse>> discover(
       @PathVariable UUID id,
-      @ModelAttribute CreatorDiscoveryFilterRequest filter,
+      @jakarta.validation.Valid @ModelAttribute CreatorDiscoveryFilterRequest filter,
       @RequestParam(defaultValue = "0") int page,
       @RequestParam(defaultValue = "20") int size,
       Authentication auth) {

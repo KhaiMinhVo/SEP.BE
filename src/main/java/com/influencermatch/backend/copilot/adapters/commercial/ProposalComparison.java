@@ -1,5 +1,7 @@
 package com.influencermatch.backend.copilot.adapters.commercial;
 
+import com.influencermatch.backend.cooperation.KpiMetrics;
+
 import com.fasterxml.jackson.databind.JsonNode;
 import com.influencermatch.backend.copilot.dto.CopilotSectionDto;
 import java.math.*;
@@ -76,10 +78,12 @@ final class ProposalComparison {
   private List<List<String>> changes(Map<String,Object> a,Map<String,Object> b) {
     List<List<String>> rows=new ArrayList<>();
     metric(rows,t("Thù lao","Fee"),num(a.get("fee")),num(b.get("fee")),true);
-    if (Objects.equals(a.get("kpiType"),b.get("kpiType")))
-      metric(rows,"KPI · "+Objects.toString(b.get("kpiType"),"—"),num(a.get("kpiTarget")),num(b.get("kpiTarget")),false);
-    else rows.add(List.of("KPI",Objects.toString(a.get("kpiType"),"—")+" "+number(num(a.get("kpiTarget"))),
-        Objects.toString(b.get("kpiType"),"—")+" "+number(num(b.get("kpiTarget")))));
+    var oldTargets = KpiMetrics.targets(a);
+    var newTargets = KpiMetrics.targets(b);
+    var metrics = new java.util.LinkedHashSet<>(oldTargets.keySet());
+    metrics.addAll(newTargets.keySet());
+    for (String type : metrics)
+      metric(rows, "KPI · " + type, oldTargets.get(type), newTargets.get(type), false);
     if (!Objects.equals(a.get("terms"),b.get("terms")))
       rows.add(List.of(t("Điều khoản","Terms"),Objects.toString(a.get("terms"),"—"),Objects.toString(b.get("terms"),"—")));
     var before=items(a);
@@ -109,8 +113,8 @@ final class ProposalComparison {
   }
 
   String current(Map<String,Object> p,String field,List<CopilotSectionDto> sections) {
-    if ("kpi".equals(field)) return p.get("kpiTarget")==null?t("Chưa có KPI cam kết.","No KPI commitment.")
-        : "KPI · "+p.get("kpiType")+" "+number(num(p.get("kpiTarget")));
+    if ("kpi".equals(field)) return KpiMetrics.targets(p).isEmpty()?t("Chưa có KPI cam kết.","No KPI commitment.")
+        : "KPI · "+KpiMetrics.summary(p);
     if ("terms".equals(field)) return Objects.toString(p.get("terms"),t("Chưa có điều khoản.","Terms unavailable."));
     if ("due".equals(field) || "items".equals(field)) {
       var rows=items(p).values().stream().map(i->List.of(display(i,"contentType"),display(i,"quantity"),display(i,"dueAt"))).toList();

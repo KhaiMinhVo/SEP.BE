@@ -65,7 +65,7 @@ public class CreatorDiscoveryController {
     @Operation(summary = "Discover creators for campaign", description = "Retrieves exact campaign matches first. If fewer than five exist, progressively expands campaign location, follower range and related topics. Explicit UI filters, platforms and data quality remain mandatory. Expanded results disclose isSimilarFallback and expansionReasons. Four-Memory/TOPSIS scoring runs separately on the shortlist.")
     public ResponseEntity<ApiResponse<Page<Map<String, Object>>>> discoverCreators(
             @PathVariable UUID campaignId,
-            @ParameterObject @ModelAttribute DiscoverySearchRequest searchRequest) {
+            @ParameterObject @jakarta.validation.Valid @ModelAttribute DiscoverySearchRequest searchRequest) {
             
         // Validate page size to prevent Spring Data JPA IllegalArgumentException
         if (searchRequest.getSize() == null || searchRequest.getSize() < 1) {

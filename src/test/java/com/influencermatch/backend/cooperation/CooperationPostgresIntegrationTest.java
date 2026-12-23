@@ -215,6 +215,52 @@ class CooperationPostgresIntegrationTest extends PostgresApiTestSupport {
             .toList());
   }
 
+  @Test
+  void multipleTargetsRoundTripAndRejectLegacyOverwrite() throws Exception {
+    var channels = List.of(channel(true));
+    UUID id = prepared(channels,100000);
+    var body = new java.util.HashMap<>(proposal(2,channels,110000));
+    var targets = List.of("VIEWS","LIKES","COMMENTS","SHARES","CLICKS").stream()
+        .map(type -> Map.of("type",type,"target",123)).toList();
+    body.put("kpis",targets);
+    String path = root()+"/"+id;
+    call(brand,post(path+"/proposals").header("Idempotency-Key","multi"),body,200);
+    var stored = call(brand,get(path),null,200).at("/data/proposal/kpis");
+    assertThat(stored.size()).isEqualTo(5);
+    assertThat(stored.get(0).path("target").asInt()).isEqualTo(123);
+    call(brand,post(path+"/proposals").header("Idempotency-Key","old-client"),proposal(3,channels,120000),409);
+  }
+
+  @Test
+  void publishedVersionsIgnoreDealRevisionGapsAndUnsentDrafts() throws Exception {
+    var channel = channel(true);
+    var channels = List.of(channel);
+    UUID id = prepared(channels, 100000);
+    String brandPath = root() + "/" + id;
+    String creatorPath = "/creators/portal/cooperation-deals/" + id;
+    var draft = call(brand, get(brandPath), null, 200).path("data").path("proposal");
+    assertThat(draft.hasNonNull("displayVersion")).isFalse();
+    published(id, 2);
+    jdbc.update("update cooperation_deal set revision=3 where id=?", id);
+    call(creator, post(creatorPath + "/counteroffers").header("Idempotency-Key", "counter-version"),
+        proposal(3, channels, 150000), 200);
+    var detail = call(brand, get(brandPath), null, 200).path("data");
+    assertThat(detail.at("/previousSentProposal/displayVersion").asInt()).isEqualTo(1);
+    assertThat(detail.at("/lastSentProposal/displayVersion").asInt()).isEqualTo(2);
+    assertThat(detail.at("/proposal/revision").asInt()).isEqualTo(4);
+    call(brand, post(brandPath + "/proposals/prepare-signature").header("Idempotency-Key", "new-draft"),
+        proposal(4, channels, 170000), 200);
+    var history = call(brand, get(brandPath + "/history"), null, 200).at("/data/proposals");
+    var visible = call(creator, get(creatorPath + "/history"), null, 200).at("/data/proposals");
+    assertThat(history.size()).isEqualTo(3);
+    assertThat(history.get(2).hasNonNull("displayVersion")).isFalse();
+    assertThat(visible.size()).isEqualTo(2);
+    for (int i = 0; i < 2; i++) {
+      assertThat(history.get(i).path("displayVersion").asInt()).isEqualTo(i + 1);
+      assertThat(visible.get(i).path("displayVersion").asInt()).isEqualTo(i + 1);
+    }
+  }
+
   UUID prepared(List<Creator> channels, int fee) throws Exception {
     var rels = new ArrayList<UUID>();
     for (var c : channels) rels.add(relationship(c));

@@ -153,7 +153,9 @@ public class AdminPaymentService {
                 ? user.getFullName()
                 : (brand != null ? brand.getBusinessName() : "Khách hàng"))
         .userEmail(user != null ? user.getEmail() : "")
-        .plan(sub != null ? sub.contractPlanName() : "Gói dịch vụ")
+        .plan(payment.getTopupKind() != null
+            ? "Mua thêm " + payment.getTopupUnits() + " " + payment.getTopupKind()
+            : sub != null ? sub.contractPlanName() : "Gói dịch vụ")
         .amount(payment.getAmount())
         .currency(payment.getCurrency() != null ? payment.getCurrency() : "VND")
         .gateway(payment.getPaymentGateway() != null ? payment.getPaymentGateway() : "VNPAY")

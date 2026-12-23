@@ -72,6 +72,7 @@ public interface CreatorRepository extends JpaRepository<Creator, UUID> {
               + "1 - (c.embedding <=> cast(:queryVector as vector)) AS similarity "
               + "FROM creator c "
               + "WHERE c.embedding IS NOT NULL AND c.discovery_hidden = false "
+              + "AND " + CreatorDiscoveryEligibility.SCREENED
               + "ORDER BY c.embedding <=> cast(:queryVector as vector) ASC "
               + "LIMIT :limit",
       nativeQuery = true)

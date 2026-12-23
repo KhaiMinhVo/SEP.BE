@@ -34,6 +34,36 @@ class SmtpVerificationEmailSenderTest {
     assertThat(mime.getSubject()).isEqualTo(EmailVerificationTemplate.SUBJECT).doesNotContain("000042");
     assertThat(mimeContent(mime)).contains("text/plain", "text/html", "UTF-8", "000042", "10 phút", "mã mới nhất", "Không chia sẻ");
   }
+  @Test void completionMailAttachesTheStoredPdf() throws Exception {
+    when(provider.getIfAvailable()).thenReturn(mail);
+    when(provider.getObject()).thenReturn(mail);
+    var mime = new jakarta.mail.internet.MimeMessage(jakarta.mail.Session.getInstance(new java.util.Properties()));
+    when(mail.createMimeMessage()).thenReturn(mime);
+    byte[] pdf = "%PDF-1.7 test".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+    new SmtpVerificationEmailSender(provider,true,"smtp.test","from@example.test",secret)
+        .sendSignedContract("to@example.test",pdf);
+    verify(mail).send(mime);
+    mime.saveChanges();
+    var attachment = ((jakarta.mail.Multipart)mime.getContent()).getBodyPart(1);
+    assertThat(attachment.getFileName()).isEqualTo("hop-dong-da-ky.pdf");
+    assertThat(attachment.getContentType()).startsWith("application/pdf");
+    assertThat(attachment.getInputStream().readAllBytes()).isEqualTo(pdf);
+  }
+  @Test void signatureEmailHasPlainAndEscapedHtmlAlternatives() throws Exception {
+    when(provider.getIfAvailable()).thenReturn(mail);
+    when(provider.getObject()).thenReturn(mail);
+    var mime = new jakarta.mail.internet.MimeMessage(jakarta.mail.Session.getInstance(new java.util.Properties()));
+    when(mail.createMimeMessage()).thenReturn(mime);
+    new SmtpVerificationEmailSender(provider,true,"smtp.test","from@example.test",secret)
+        .sendSignatureCode("to@example.test","001234","Khải","<Sale>","A & B","3.330.000 VNĐ");
+    verify(mail).send(mime);
+    mime.saveChanges();
+    assertThat(mime.getSubject()).doesNotContain("001234");
+    assertThat(mimeContent(mime)).contains("text/plain","text/html","&lt;Sale&gt;","A &amp; B","5 phút","001234");
+    assertThat(SignatureCodeEmail.html("Khải","<Sale>","A & B","3.330.000 VNĐ","001234"))
+        .doesNotContain("<Sale>").containsOnlyOnce("001234");
+  }
+
   @Test void smtpErrorsAreMappedWithoutLeakingServerDetails() {
     when(provider.getIfAvailable()).thenReturn(mail);when(provider.getObject()).thenReturn(mail);
     var mime = new jakarta.mail.internet.MimeMessage(jakarta.mail.Session.getInstance(new java.util.Properties()));

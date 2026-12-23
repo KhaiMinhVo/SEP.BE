@@ -30,7 +30,7 @@ class RefundServiceTest {
   final AuditService audit = mock(AuditService.class);
   final Clock clock = Clock.fixed(Instant.parse("2026-11-18T03:00:00Z"), ZoneId.systemDefault());
   final RefundService service = new RefundService(payments, subscriptions, brands, em, audit, clock);
-  final LocalDateTime now = LocalDateTime.now(clock);
+  final LocalDateTime now = LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
   final com.influencermatch.backend.user.model.User owner = TestActors.user(Role.BRAND);
   Payment p;
   @BeforeEach void setup() {
@@ -51,6 +51,43 @@ class RefundServiceTest {
   void request() { service.request(p.getId(), new RefundRequest("Purchased by mistake")); }
   void approve() { admin(); service.approve(p.getId(), new RefundApprovalRequest("Unused, verified", null)); }
   RefundConfirmationRequest transfer() { return new RefundConfirmationRequest(new BigDecimal("100000"), "VND", "BANK-001"); }
+
+  @Test void unusedTopupRefundRemovesOnlyItsQuotaAndKeepsSubscription() {
+    p.setTopupKind("CAMPAIGN");
+    p.setTopupUnits(10);
+    p.setTopupApplied(true);
+    p.getSubscription().setPurchasedCampaignQuota(80);
+    p.getSubscription().setUsedCampaignQuota(69);
+    request();
+    approve();
+    service.confirm(p.getId(), transfer());
+    assertThat(p.getStatus()).isEqualTo(PaymentStatus.REFUNDED);
+    assertThat(p.getSubscription().getStatus()).isEqualTo(SubscriptionStatus.ACTIVE);
+    assertThat(p.getSubscription().getPurchasedCampaignQuota()).isEqualTo(70);
+    assertThat(p.getSubscription().isRefundHold()).isFalse();
+  }
+
+  @Test void usedTopupCannotBeRefunded() {
+    p.setTopupKind("CAMPAIGN");
+    p.setTopupUnits(10);
+    p.setTopupApplied(true);
+    p.getSubscription().setPurchasedCampaignQuota(80);
+    p.getSubscription().setUsedCampaignQuota(71);
+    assertThatThrownBy(this::request).isInstanceOf(ValidationException.class);
+  }
+  @Test void unappliedLateTopupCanBeRefundedWithoutChangingSubscription() {
+    p.setTopupKind("CAMPAIGN");
+    p.setTopupUnits(10);
+    p.getSubscription().setStatus(SubscriptionStatus.EXPIRED);
+    p.getSubscription().setPurchasedCampaignQuota(70);
+    request();
+    approve();
+    assertThat(p.getSubscription().isRefundHold()).isFalse();
+    service.confirm(p.getId(), transfer());
+    assertThat(p.getStatus()).isEqualTo(PaymentStatus.REFUNDED);
+    assertThat(p.getSubscription().getStatus()).isEqualTo(SubscriptionStatus.EXPIRED);
+    assertThat(p.getSubscription().getPurchasedCampaignQuota()).isEqualTo(70);
+  }
 
   @Test void fullWorkflowOnlyCancelsAndMarksRefundedAfterTransfer() {
     request(); assertThat(p.getRefundStatus()).isEqualTo(RefundStatus.REQUESTED);

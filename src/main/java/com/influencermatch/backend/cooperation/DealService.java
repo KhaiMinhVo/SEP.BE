@@ -432,7 +432,7 @@ public class DealService {
 
   // A saved OFFER is private until issued. Old deals may only retain the audit event.
   private List<Map<String,Object>> proposalRows(Object id) {
-    return store.db.queryForList("""
+    var rows = store.db.queryForList("""
         select p.*, case when p.kind='COUNTEROFFER' then p.created_at else coalesce(
           (select min(i.created_at) from cooperation_invitation i where i.deal_id=p.deal_id
             and i.kind='COLLABORATION_OFFER' and i.proposal_revision=p.revision),
@@ -442,6 +442,12 @@ public class DealService {
         ) end as sent_at
         from cooperation_proposal p where p.deal_id=? order by p.revision
         """, id);
+    // Ownership changes and unpublished drafts advance the deal revision only.
+    int published = 0;
+    for (var row : rows) {
+      if (row.get("sent_at") != null) row.put("display_version", ++published);
+    }
+    return rows;
   }
 
   private static boolean changed(Map<String,Object> before, Map<String,Object> after) {
@@ -577,6 +583,7 @@ public class DealService {
     var view = new LinkedHashMap<String, Object>();
     view.put("id", p.get("id"));
     view.put("revision", p.get("revision"));
+    view.put("displayVersion", p.get("display_version"));
     view.put("kind", p.get("kind"));
     view.put("fee", p.get("fee"));
     view.put("currency", p.get("currency"));

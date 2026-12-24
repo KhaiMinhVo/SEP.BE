@@ -226,15 +226,15 @@ public class M1HistoricalScorer {
         kNotApplicable = true;
         continue;
       }
-      if (!"AVAILABLE".equals(status)
-          || !ev.path("kpiActual").isNumber()
-          || !ev.path("kpiTarget").isNumber()
-          || ev.path("kpiTarget").asDouble() <= 0) {
+      if (!"AVAILABLE".equals(status)) {
+        continue;
+      }
+      Double kpiRatio = extractKpiRatio(ev);
+      if (kpiRatio == null) {
         continue;
       }
       kSamples++;
-      rawKSum += Math.max(0.0, Math.min(1.0,
-          ev.path("kpiActual").asDouble() / ev.path("kpiTarget").asDouble()));
+      rawKSum += kpiRatio;
       if (!"VERIFIED".equalsIgnoreCase(ev.path("kpiEvidenceQuality").asText()))
         warnings.add("K_SELF_REPORTED: KPI đạt được dùng giá trị raw; nguồn tự báo cáo không được xem là đã xác minh.");
     }
@@ -283,6 +283,38 @@ public class M1HistoricalScorer {
   private boolean componentSupported(int samples, int total) {
     return total > 0 && samples >= MIN_COMPONENT_SAMPLES
         && (long) samples * 100 >= (long) total * MIN_COMPONENT_COVERAGE_PERCENT;
+  }
+
+  private static Double extractKpiRatio(JsonNode ev) {
+    if (ev.path("kpiActual").isNumber()
+        && ev.path("kpiTarget").isNumber()
+        && ev.path("kpiTarget").asDouble() > 0) {
+      return Math.max(
+          0.0, Math.min(1.0, ev.path("kpiActual").asDouble() / ev.path("kpiTarget").asDouble()));
+    }
+    JsonNode results = ev.path("kpiResults");
+    if (results.isArray() && !results.isEmpty()) {
+      double sum = 0.0;
+      int count = 0;
+      for (JsonNode item : results) {
+        if (item.path("actual").isNumber()
+            && item.path("target").isNumber()
+            && item.path("target").asDouble() > 0) {
+          sum +=
+              Math.max(
+                  0.0,
+                  Math.min(1.0, item.path("actual").asDouble() / item.path("target").asDouble()));
+          count++;
+        }
+      }
+      if (count > 0) {
+        return sum / count;
+      }
+    }
+    if (ev.path("kpiAchievementRate").isNumber()) {
+      return Math.max(0.0, Math.min(1.0, ev.path("kpiAchievementRate").asDouble()));
+    }
+    return null;
   }
 
   private LocalDateTime parseTimestamp(JsonNode node, String field) {
